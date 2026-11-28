@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Define the exact named recovery administrator, organization policy revision
+  and confirmed TOTP generation binding for enforcement admission.
+
 - Define the explicit disabled organization enforcement policy and its own
   revision without enabling forced sign-in or inventing an absent policy.
 
