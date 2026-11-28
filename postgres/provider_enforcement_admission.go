@@ -18,7 +18,26 @@ import (
 	"github.com/faustbrian/go-sso"
 )
 
-const enforcementAdminAction = "org:sso-enforce"
+type enforcementAdminPurpose uint8
+
+const (
+	observeEnforcementUpdate enforcementAdminPurpose = iota + 1
+	observeBreakGlassIssue
+)
+
+func (p enforcementAdminPurpose) action(role organization.Role) authorization.Action {
+	switch p {
+	case observeEnforcementUpdate:
+		if role == organization.RoleOwner || role == organization.RoleAdministrator {
+			return "org:sso-enforce"
+		}
+	case observeBreakGlassIssue:
+		if role == organization.RoleOwner {
+			return "org:sso-break-glass"
+		}
+	}
+	return ""
+}
 
 // EnforcementUpdateAuthorization is the trusted owner of the exact policy
 // decision, its conservative expiry, and the original actor epoch. A change
@@ -80,6 +99,7 @@ type EnforcementAdminAdmission struct{ state *enforcementAdminEvidence }
 
 type enforcementAdminEvidence struct {
 	owner        *EnforcementAdminAdmissionService
+	purpose      enforcementAdminPurpose
 	session      session.GetResult
 	organization organization.CredentialAuthorityObservation
 	evaluated    time.Time
@@ -87,7 +107,7 @@ type enforcementAdminEvidence struct {
 }
 
 func (e *enforcementAdminEvidence) validAt(now time.Time) bool {
-	if now.Before(e.evaluated) || !now.Before(e.until) || e.session.ValidateAt(now) != nil {
+	if e.purpose.action(e.organization.Actor.Role) == "" || now.Before(e.evaluated) || !now.Before(e.until) || e.session.ValidateAt(now) != nil {
 		return false
 	}
 	q := organization.CredentialAuthorityQuery{TenantID: e.organization.TenantID, OrganizationID: e.organization.OrganizationID, ActorID: e.organization.Actor.UserID}
@@ -154,13 +174,20 @@ func (EnforcementAdminAdmissionService) MarshalText() ([]byte, error) {
 // password-plus-TOTP cookie path. It performs no I/O or migration and does not
 // add HTTP routes or change existing provider administration.
 func NewEnforcementAdminAdmissionService(pool *database.Pool, c EnforcementAdminAdmissionConfig) (*EnforcementAdminAdmissionService, error) {
-	if pool == nil || pool.Raw() == nil || c.Session.Validation.Clock == nil || c.Authorization == nil || c.PolicyVersion == 0 ||
-		c.MaximumDuration <= 0 || c.MaximumDuration > 5*time.Second || c.MaximumTOTPAge <= 0 || c.MaximumTOTPAge > 5*time.Minute ||
-		len(c.CSRFKeys) == 0 || len(c.CSRFKeys) > 4 {
+	if c.Authorization == nil {
 		return nil, sso.ErrInvalidInput
 	}
 	owner := reflect.ValueOf(c.Authorization)
 	if owner.Kind() == reflect.Pointer && owner.IsNil() {
+		return nil, sso.ErrInvalidInput
+	}
+	return newEnforcementAdminAdmissionService(pool, c)
+}
+
+func newEnforcementAdminAdmissionService(pool *database.Pool, c EnforcementAdminAdmissionConfig) (*EnforcementAdminAdmissionService, error) {
+	if pool == nil || pool.Raw() == nil || c.Session.Validation.Clock == nil || c.PolicyVersion == 0 ||
+		c.MaximumDuration <= 0 || c.MaximumDuration > 5*time.Second || c.MaximumTOTPAge <= 0 || c.MaximumTOTPAge > 5*time.Minute ||
+		len(c.CSRFKeys) == 0 || len(c.CSRFKeys) > 4 {
 		return nil, sso.ErrInvalidInput
 	}
 	keys := make(map[uint32]session.CSRFKey, len(c.CSRFKeys))
@@ -190,13 +217,20 @@ func NewEnforcementAdminAdmissionService(pool *database.Pool, c EnforcementAdmin
 // checks its exact synchronizer and named organization membership, and obtains
 // a fresh org:sso-enforce decision. Each authoritative deadline retains its
 // original anchor. There is no cache, session refresh or durable effect.
-func (s *EnforcementAdminAdmissionService) Observe(ctx context.Context, r EnforcementAdminRequest) (out EnforcementAdminAdmission, err error) {
+func (s *EnforcementAdminAdmissionService) Observe(ctx context.Context, r EnforcementAdminRequest) (EnforcementAdminAdmission, error) {
+	if s == nil || s.authorize == nil {
+		return EnforcementAdminAdmission{}, sso.ErrInvalidInput
+	}
+	return s.observe(ctx, r, observeEnforcementUpdate, s.authorize.ObserveEnforcementUpdateAuthorization)
+}
+
+func (s *EnforcementAdminAdmissionService) observe(ctx context.Context, r EnforcementAdminRequest, purpose enforcementAdminPurpose, authorize func(context.Context, authorization.DecisionContext, uint64) (ProviderUpdateAuthorizationEvidence, error)) (out EnforcementAdminAdmission, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = EnforcementAdminAdmission{}, sso.ErrUnavailable
 		}
 	}()
-	if s == nil || s.sessions == nil || ctx == nil || !providerID(string(r.TenantID)) || !providerID(string(r.OrganizationID)) {
+	if s == nil || s.sessions == nil || ctx == nil || authorize == nil || !providerID(string(r.TenantID)) || !providerID(string(r.OrganizationID)) {
 		return out, sso.ErrInvalidInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.maximum)
@@ -246,9 +280,9 @@ func (s *EnforcementAdminAdmissionService) Observe(ctx context.Context, r Enforc
 	}
 	evaluated := s.clock.Now()
 	primary, err := record.Lifetime(evaluated)
+	action := purpose.action(member.Actor.Role)
 	if err != nil || !primary.Fresh || evaluated.Before(started) || evaluated.Before(factor.VerifiedAt) ||
-		read.ValidateAt(evaluated) != nil || member.Validate(query, evaluated) != nil ||
-		member.Actor.Role != organization.RoleOwner && member.Actor.Role != organization.RoleAdministrator {
+		read.ValidateAt(evaluated) != nil || member.Validate(query, evaluated) != nil || action == "" {
 		return out, sso.ErrForbidden
 	}
 	remember, err := bound.Remember.Bindings()
@@ -262,10 +296,10 @@ func (s *EnforcementAdminAdmissionService) Observe(ctx context.Context, r Enforc
 	}
 	want := authorization.DecisionContext{PolicyRevision: s.policy, Request: authorization.Request{
 		Tenant: authorization.TenantID(r.TenantID), Subject: authorization.Subject{Kind: authorization.SubjectUser, ID: authorization.SubjectID(bound.UserID)},
-		Action: enforcementAdminAction, Resource: authorization.Resource{Type: "organization", ID: authorization.ResourceID(r.OrganizationID)},
+		Action: action, Resource: authorization.Resource{Type: "organization", ID: authorization.ResourceID(r.OrganizationID)},
 		Environment: authorization.Environment{Time: evaluated},
 	}}
-	policy, err := s.authorize.ObserveEnforcementUpdateAuthorization(ctx, want.Clone(), authority.Authorization.Version)
+	policy, err := authorize(ctx, want.Clone(), authority.Authorization.Version)
 	if err != nil {
 		return out, storeError(ctx, err)
 	}
@@ -275,7 +309,7 @@ func (s *EnforcementAdminAdmissionService) Observe(ctx context.Context, r Enforc
 	if !validEnforcementPolicyEvidence(want, authority.Authorization.Version, policy) {
 		return out, sso.ErrForbidden
 	}
-	claim := enforcementAdminEvidence{owner: s, session: read, organization: member, evaluated: evaluated, until: enforcementAdmissionDeadline(evaluated, until, policy.ValidUntil)}
+	claim := enforcementAdminEvidence{owner: s, purpose: purpose, session: read, organization: member, evaluated: evaluated, until: enforcementAdmissionDeadline(evaluated, until, policy.ValidUntil)}
 	if !claim.validAt(s.clock.Now()) {
 		return out, sso.ErrForbidden
 	}

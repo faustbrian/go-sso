@@ -1215,6 +1215,21 @@ Neither rewrites ciphertext, PKCE custody or indexes. Leave the expanded schema
 in place during code rollback; an OIDC-only constraint cannot be restored while
 OAuth rows exist.
 
+## Emergency recovery grant issuance
+
+Select `NewBreakGlassIssueService` explicitly after installing the native
+organization enforcement, command, audit, and capability issuance schemas.
+Give it a dedicated `identity.sso.break-glass` capability issuer, an envelope
+key, and an authorization owner for `org:sso-break-glass`. Pass the original
+owner's fresh password/TOTP cookie and CSRF synchronizer only after checking
+the trusted browser origin. Supply the expected enforcement revision, named
+active recipient and reason.
+
+Keep the original command ID. The first acknowledged commit can reveal its
+15-minute credential through one synchronous callback; a matching retry or
+receipt recovery cannot reveal it again. The issue service does not consume
+the credential, create a session, change policy, or mount HTTP routes.
+
 ## Domain recovery
 
 The exact original safe organization `CommandBinding` is compare-and-set before

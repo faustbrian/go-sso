@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Issue an organization-scoped, one-use SSO recovery grant to a named active
+  recipient. Require the current owner's fresh password/TOTP and explicit
+  permission; reveal only on the original acknowledged commit. Recovery
+  returns the audit receipt, never the credential.
+
 - Fence the original SSO enforcement administrator through both protected
   callbacks. Session, CSRF, factor, credential, membership and policy evidence
   must still match and may not extend their original deadline.

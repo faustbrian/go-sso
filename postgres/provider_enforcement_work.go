@@ -27,7 +27,7 @@ var enforcementAdminContributor = kernel.ContributorDescriptor{Owner: "sso/postg
 // the same session. It neither updates policy nor renews any observation.
 func (s *EnforcementAdminAdmissionService) RequireForUpdate(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, command identity.Command, admission EnforcementAdminAdmission, csrf session.CSRFToken) error {
 	claim := admission.state
-	if ctx == nil || s == nil || claim == nil || claim.owner != s || s.clock == nil || !claim.validAt(s.clock.Now()) {
+	if ctx == nil || s == nil || claim == nil || claim.owner != s || claim.purpose != observeEnforcementUpdate || s.clock == nil || !claim.validAt(s.clock.Now()) {
 		return identity.ForbiddenError{}
 	}
 	if err := w.RequireFeatureExecutionCommand(ctx, owner, command); err != nil {
@@ -41,6 +41,18 @@ func (s *EnforcementAdminAdmissionService) RequireForUpdate(ctx context.Context,
 		authorization.Revision(binding.PolicyVersion) != s.policy {
 		return identity.ForbiddenError{}
 	}
+	return s.requireObservedActor(ctx, w, owner, binding, claim, csrf, func(actor identity.UserID, factorID string, expected mfapg.TOTPSessionFactorState) error {
+		return mfapg.RequireSSOEnforcementRecoveryTOTP(ctx, w, owner, command, actor, factorID, expected)
+	})
+}
+
+// The SSO native caller selects and validates the exact operation first.
+func (s *EnforcementAdminAdmissionService) requireObservedActor(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, binding identity.CommandBinding, claim *enforcementAdminEvidence, csrf session.CSRFToken, requireFactor func(identity.UserID, string, mfapg.TOTPSessionFactorState) error) error {
+	actor := claim.organization.Actor.UserID
+	if binding.TenantID != claim.organization.TenantID || binding.ActorKind != authorization.SubjectUser || binding.ActorID != identity.ActorID(actor) ||
+		binding.RecordID != string(claim.organization.OrganizationID) || authorization.Revision(binding.PolicyVersion) != s.policy {
+		return identity.ForbiddenError{}
+	}
 	record := claim.session.Session
 	synchronizer, err := record.CSRFState().Bindings()
 	if err != nil {
@@ -50,7 +62,11 @@ func (s *EnforcementAdminAdmissionService) RequireForUpdate(ctx context.Context,
 	if !ok || record.CSRFState().Check(synchronizer.Binding, csrf, key) != nil {
 		return identity.ForbiddenError{}
 	}
-	directory, credential, policy, err := sessionpg.OriginalMFAPasswordSessionAdmission(s.profile, record, binding)
+	// The local read key names the authenticated actor. The immutable command
+	// remains bound to the operation's original user, which can be a recipient.
+	actorBinding := binding
+	actorBinding.UserID = actor
+	directory, credential, policy, err := sessionpg.OriginalMFAPasswordSessionAdmission(s.profile, record, actorBinding)
 	if err != nil {
 		return err
 	}
@@ -67,7 +83,7 @@ func (s *EnforcementAdminAdmissionService) RequireForUpdate(ctx context.Context,
 	if err := w.RequireActiveActorAuthorization(ctx, owner, policy); err != nil {
 		return err
 	}
-	if err := mfapg.RequireSSOEnforcementRecoveryTOTP(ctx, w, owner, command, binding.UserID, factor.FactorID, mfapg.TOTPSessionFactorState{
+	if err := requireFactor(actor, factor.FactorID, mfapg.TOTPSessionFactorState{
 		EnrollmentVersion: factor.EnrollmentVersion, AuthorityVersion: factor.FactorAuthorityVersion,
 	}); err != nil {
 		return err
