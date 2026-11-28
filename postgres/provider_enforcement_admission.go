@@ -79,6 +79,7 @@ func (EnforcementAdminRequest) MarshalText() ([]byte, error) {
 type EnforcementAdminAdmission struct{ state *enforcementAdminEvidence }
 
 type enforcementAdminEvidence struct {
+	owner        *EnforcementAdminAdmissionService
 	session      session.GetResult
 	organization organization.CredentialAuthorityObservation
 	evaluated    time.Time
@@ -128,6 +129,8 @@ func (EnforcementAdminAdmission) MarshalText() ([]byte, error) {
 type EnforcementAdminAdmissionService struct {
 	sessions     *session.SessionService
 	organization *organizationpg.Repository
+	sessionStore sessionpg.Config
+	profile      sessionpg.IdentifierAdmissionConfig
 	clock        clock.Clock
 	authorize    EnforcementUpdateAuthorization
 	policy       authorization.Revision
@@ -177,7 +180,8 @@ func NewEnforcementAdminAdmissionService(pool *database.Pool, c EnforcementAdmin
 		return nil, sso.ErrInvalidInput
 	}
 	return &EnforcementAdminAdmissionService{
-		sessions: sessions, organization: organizations, clock: c.Session.Validation.Clock, authorize: c.Authorization,
+		sessions: sessions, organization: organizations, sessionStore: c.Session.Repository, profile: c.Session.Profile,
+		clock: c.Session.Validation.Clock, authorize: c.Authorization,
 		policy: authorization.Revision(c.PolicyVersion), maximum: c.MaximumDuration, factorAge: c.MaximumTOTPAge, csrfKeys: keys,
 	}, nil
 }
@@ -271,7 +275,7 @@ func (s *EnforcementAdminAdmissionService) Observe(ctx context.Context, r Enforc
 	if !validEnforcementPolicyEvidence(want, authority.Authorization.Version, policy) {
 		return out, sso.ErrForbidden
 	}
-	claim := enforcementAdminEvidence{session: read, organization: member, evaluated: evaluated, until: enforcementAdmissionDeadline(evaluated, until, policy.ValidUntil)}
+	claim := enforcementAdminEvidence{owner: s, session: read, organization: member, evaluated: evaluated, until: enforcementAdmissionDeadline(evaluated, until, policy.ValidUntil)}
 	if !claim.validAt(s.clock.Now()) {
 		return out, sso.ErrForbidden
 	}

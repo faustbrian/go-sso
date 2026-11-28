@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fence the original SSO enforcement administrator through both protected
+  callbacks. Session, CSRF, factor, credential, membership and policy evidence
+  must still match and may not extend their original deadline.
+
 - Observe a native organization's SSO enforcement administrator using the
   original password and TOTP cookie, session CSRF, current membership and
   exact permission. The observation does not change or enforce policy.
