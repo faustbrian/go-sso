@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Define the explicit disabled organization enforcement policy and its own
+  revision without enabling forced sign-in or inventing an absent policy.
+
 - Bind directory User admission to its exact source revision and distinct
   child receipt without selecting policy or changing existing Group-only
   and deprovisioning batch commitments. Unknown admission outcomes retain
