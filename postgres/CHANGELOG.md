@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Observe a native organization's SSO enforcement administrator using the
+  original password and TOTP cookie, session CSRF, current membership and
+  exact permission. The observation does not change or enforce policy.
+
 - Opt into provider reads with the persisted organization enforcement
   revision. An authorized provider registration initializes the disabled
   baseline atomically without resetting existing policy.
