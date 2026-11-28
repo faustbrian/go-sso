@@ -68,6 +68,7 @@ type ProviderService struct {
 	samlOrigin           string
 	samlValidator        sso.SAMLRegistrationValidator
 	samlSigningValidator sso.SAMLSigningCredentialValidator
+	enforcementMetadata  bool
 }
 
 func (ProviderService) Format(s fmt.State, _ rune) {
@@ -118,6 +119,20 @@ func NewProviderService(pool *database.Pool, c ProviderServiceConfig, a organiza
 		return nil, sso.ErrInvalidInput
 	}
 	return &ProviderService{pool: pool, config: c, authentication: a, network: network, directory: directory}, nil
+}
+
+// WithEnforcementPolicyMetadata returns an opt-in copy. Install
+// ProviderEnforcementMigrationSource first. Subsequent provider registration
+// initializes the organization's disabled policy in its existing transaction
+// only when absent. Get and List require the persisted revision; this option
+// does not enforce SSO, alter password sign-in or mount routes.
+func (s *ProviderService) WithEnforcementPolicyMetadata() (*ProviderService, error) {
+	if s == nil || s.pool == nil || s.directoryBrowser != nil {
+		return nil, sso.ErrInvalidInput
+	}
+	selected := *s
+	selected.enforcementMetadata = true
+	return &selected, nil
 }
 
 func providerID(v string) bool {
@@ -220,15 +235,31 @@ func (s *ProviderService) providerMetadataSelect() string {
 	return columns
 }
 
+func (s *ProviderService) providerMetadataQuery(exact bool) string {
+	query := s.providerMetadataSelect() + ` FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2`
+	if s.enforcementMetadata {
+		query = s.providerMetadataSelect() + `,e.version::text,e.mode FROM sso_providers.providers p
+LEFT JOIN sso_providers.enforcement_policies e ON e.tenant_id=p.tenant_id AND e.organization_id=p.organization_id
+WHERE p.tenant_id=$1 AND p.organization_id=$2`
+	}
+	if exact {
+		return query + ` AND provider_id=$3`
+	}
+	return query + ` AND provider_id>$3 ORDER BY provider_id LIMIT $4`
+}
+
 func (s *ProviderService) scanProviderMetadata(row interface{ Scan(...any) error }, organizationID string) (sso.Provider, error) {
 	p := sso.Provider{OrganizationID: organizationID, Protocol: providerProtocolOIDC, VerifiedDomains: []string{}}
 	var mappingVersion, providerVersion string
-	var err error
+	var policyVersion, policyMode *string
+	fields := []any{&p.ID, &mappingVersion, &providerVersion, &p.Enabled}
 	if s.oauthRegistration || s.samlOrigin != "" {
-		err = row.Scan(&p.ID, &mappingVersion, &providerVersion, &p.Enabled, &p.Protocol)
-	} else {
-		err = row.Scan(&p.ID, &mappingVersion, &providerVersion, &p.Enabled)
+		fields = append(fields, &p.Protocol)
 	}
+	if s.enforcementMetadata {
+		fields = append(fields, &policyVersion, &policyMode)
+	}
+	err := row.Scan(fields...)
 	if err != nil {
 		return sso.Provider{}, err
 	}
@@ -243,11 +274,32 @@ func (s *ProviderService) scanProviderMetadata(row interface{ Scan(...any) error
 	if p.Version, err = strconv.ParseUint(providerVersion, 10, 64); err != nil || p.Version == 0 {
 		return sso.Provider{}, sso.ErrUnavailable
 	}
+	if s.enforcementMetadata {
+		if policyVersion == nil || policyMode == nil {
+			return sso.Provider{}, sso.ErrUnavailable
+		}
+		version, err := strconv.ParseUint(*policyVersion, 10, 64)
+		if err != nil {
+			return sso.Provider{}, sso.ErrUnavailable
+		}
+		mode, err := sso.ParseEnforcementMode(*policyMode)
+		if err != nil {
+			return sso.Provider{}, sso.ErrUnavailable
+		}
+		policy, err := sso.NewEnforcementPolicy(sso.EnforcementPolicySpec{
+			TenantID: s.authentication.TenantID, OrganizationID: organization.ID(organizationID), Version: version, Mode: mode,
+		})
+		if err != nil {
+			return sso.Provider{}, sso.ErrUnavailable
+		}
+		spec, _ := policy.Spec()
+		p.EnforcementVersion = spec.Version
+	}
 	return p, nil
 }
 
 func (s *ProviderService) read(ctx context.Context, organizationID string, cursor sso.ProviderID, limit uint32) ([]sso.Provider, error) {
-	rows, err := s.pool.Raw().Query(ctx, s.providerMetadataSelect()+` FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2 AND provider_id>$3 ORDER BY provider_id LIMIT $4`, string(s.authentication.TenantID), organizationID, string(cursor), int32(limit))
+	rows, err := s.pool.Raw().Query(ctx, s.providerMetadataQuery(false), string(s.authentication.TenantID), organizationID, string(cursor), int32(limit))
 	if err != nil {
 		return nil, providerError(ctx, err)
 	}
@@ -278,7 +330,7 @@ func (s *ProviderService) ProviderGet(ctx context.Context, r sso.ProviderGetRequ
 	if _, err := s.admit(ctx, r.OrganizationID, "org:sso-read"); err != nil {
 		return sso.ProviderGetResult{}, err
 	}
-	row := s.pool.Raw().QueryRow(ctx, s.providerMetadataSelect()+` FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, string(s.authentication.TenantID), r.OrganizationID, string(r.ProviderID))
+	row := s.pool.Raw().QueryRow(ctx, s.providerMetadataQuery(true), string(s.authentication.TenantID), r.OrganizationID, string(r.ProviderID))
 	p, err := s.scanProviderMetadata(row, r.OrganizationID)
 	if err != nil {
 		return sso.ProviderGetResult{}, providerError(ctx, err)

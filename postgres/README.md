@@ -1133,6 +1133,26 @@ opaque ID cursor and limits of 1 through 100. Current authority is checked befor
 querying and again before disclosure; a cursor grants no authority. Requested
 domains remain pending, `Enabled` is false and `VerifiedDomains` is empty.
 
+### Organization enforcement revision in provider reads
+
+Apply `ProviderEnforcementMigrationSource` after the provider schema, with an
+unused version in the existing migration ledger. The new table starts empty
+and does not modify existing providers. Code rollback can retain it.
+
+Use `WithEnforcementPolicyMetadata` to select the new profile. The first
+authorized provider registration initializes its organization's explicit
+disabled policy at version 1 in the same transaction as the provider, audit
+and outbox. Subsequent registrations and retries do not reset policy. A replay
+of a legacy registration does not initialize it. Existing organizations with
+no row are ready after their first new opt-in registration; no synthetic
+revision is reported for older providers while policy is absent.
+
+Selected `ProviderGet` and `ProviderList` report the real independent
+`EnforcementVersion` from the same tenant and organization. A missing or
+invalid policy with a matching provider withholds metadata. The legacy profile,
+registration receipts, sign-in, credentials and routing do not change. This
+baseline cannot require SSO or change recovery access.
+
 ## Disabled static OAuth2 provider registration
 
 After the provider and provider-metadata migrations, apply both steps of

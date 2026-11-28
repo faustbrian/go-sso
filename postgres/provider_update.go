@@ -267,5 +267,8 @@ func (p *ProviderContributor) writeProvider(ctx context.Context, w kernel.Work, 
 	if n != 1 {
 		return identity.ConflictError{}
 	}
+	if p.update == nil && p.service.enforcementMetadata {
+		return ensureProviderEnforcement(ctx, w, b.TenantID, p.request.OrganizationID)
+	}
 	return nil
 }

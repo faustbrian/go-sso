@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Opt into provider reads with the persisted organization enforcement
+  revision. An authorized provider registration initializes the disabled
+  baseline atomically without resetting existing policy.
+
 - Preview an ordered mixed batch of User, Group and role drift under
   separate authorization. Report current state without simulating Apply;
   changed observations return no partial report.
