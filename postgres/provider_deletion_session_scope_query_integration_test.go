@@ -408,8 +408,34 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/source-manifest/"+mismatch.name, readProviderDeletionSessionSourceManifestSQL,
 				miss, false, nil, 0)
 		}
+		event := sha256.Sum256(fmt.Appendf(nil, "session-scope-event-%d", scope.number))
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/acknowledgement/owner-lock", lockProviderDeletionSessionAcknowledgementOwnerSQL,
+			args, true, []any{providerProtocolSAML, fmt.Sprintf("%x", event), int16(1)}, 1)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/acknowledgement/post-command-owner", selectProviderDeletionSessionAcknowledgementOwnerSQL,
+			[]any{cascade[:16], "1", providerDeletionRequested}, false, []any{fmt.Sprintf("%x", event), int64(contract.Version)}, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"nonmatching-generation", 4, "2"}, {"consumer-contract-version", 6, int64(2)},
+			{"consumer-contract-fingerprint", 7, bytes.Repeat([]byte{0x78}, 32)},
+		} {
+			miss := slices.Clone(args)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/acknowledgement/owner-lock/"+mismatch.name,
+				lockProviderDeletionSessionAcknowledgementOwnerSQL, miss, true, nil, 0)
+		}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/acknowledgement/manifest-lock", lockProviderDeletionSessionAcknowledgementManifestSQL,
+			[]any{cascade[:16], "1"}, true, []any{int16(1), providerProtocolSAML, int16(3)}, 1)
+		source := sha256.Sum256(fmt.Appendf(nil, "session-settlement-source-%d", scope.number))
+		for _, stream := range []ProviderDeletionSessionSource{ProviderDeletionSessionSP, ProviderDeletionSessionIDP} {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, fmt.Sprintf("%s/acknowledgement/progress-lock/stream-%d", scope.name, stream),
+				readProviderDeletionSessionSettlementSQL+" FOR SHARE", []any{cascade[:16], "1", int16(stream)}, true,
+				[]any{int64(7), base64.RawURLEncoding.EncodeToString(source[:16]), int64(scope.number), scope.number%2 == 0}, 1)
+		}
 	}
-	t.Log("New statements have no predecessor: incremental scope, settlement, link and source-manifest statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest and acknowledgement evidence statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
 }
 
 func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want []any, wantAffected int64) {
@@ -463,6 +489,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 			if !work {
 				wantOID, wantFormat = pgtype.NumericOID, pgtype.TextFormatCode
 				if sql == readProviderDeletionSessionSourceManifestSQL && i != 4 {
+					wantOID = pgtype.TextOID
+				}
+				if sql == selectProviderDeletionSessionAcknowledgementOwnerSQL && i == 2 {
 					wantOID = pgtype.TextOID
 				}
 			}

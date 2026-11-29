@@ -983,6 +983,21 @@ prefix and original operator, without creating another session revocation.
 The profile makes no provider calls, performs no hard deletion,
 and does not acknowledge the `identity/session` consumer.
 
+To record the session owner's terminal acknowledgement, also apply the session
+adapter's `SSOProviderDeletionAcknowledgementMigrationSource`. Opt in with
+`WithProviderDeletionSessionAcknowledgement`, supplying the current evidence
+key version and all still-retained verification keys. Call
+`AcknowledgeProviderDeletionSession` for the exact provider, cascade and
+generation. The service requires all frozen streams to be exhausted and
+rechecks their durable checkpoints under the native write transaction. An
+unsettled required stream returns a conflict without reserving a command.
+Unknown results expose no provisional signature: retry with the original
+arguments. A proved noncommit may be selected explicitly by the same operator
+to create a successor. A committed result includes the signed session receipt
+and the covered source revisions. The provider and its owner-managed consumer
+rows remain pending; applying that receipt and finalizing the provider are
+separate operations. No provider request or new HTTP route is required.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

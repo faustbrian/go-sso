@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Acknowledge the exact provider-deletion session checkpoint only after all
+  frozen sources are proved exhausted. Recover the original signed session
+  receipt without finalizing the provider or other consumers.
+
 - Freeze the required session source streams in opt-in provider deletion
   admission. Preserve legacy tombstones without guessing applicability.
 
