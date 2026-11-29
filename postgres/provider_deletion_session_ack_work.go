@@ -45,10 +45,14 @@ type providerDeletionSessionAckPhase struct {
 	organizationApplication  *providerDeletionOrganizationApplicationEvidence
 	scimRetirement           *providerDeletionSCIMRetirementWork
 	scimSettlement           *providerDeletionSCIMSettlementWork
+	scimMembership           *providerDeletionSCIMMembershipWork
 	resume                   identity.CommandID
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.scimMembership != nil {
+		return organizationpg.SSOProviderDeletionDirectoryMembershipRemovalDescriptor()
+	}
 	if p.scimSettlement != nil {
 		return scimpg.SSOProviderConnectionSettlementDescriptor()
 	}
@@ -81,6 +85,9 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.scimMembership != nil {
+		return organizationpg.SSOProviderDeletionDirectoryMembershipRemovalOperation()
+	}
 	if p.scimSettlement != nil {
 		return scimpg.SSOProviderConnectionSettlementOperation()
 	}
@@ -112,6 +119,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.scimMembership != nil {
+		return p.scimMembership.scope.Transition()
+	}
 	if p.scimSettlement != nil {
 		return p.scimSettlement.scope.Transition()
 	}
@@ -140,6 +150,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.scimMembership != nil {
+		return "sso/provider-deletion-remove-scim-membership/v1"
+	}
 	if p.scimSettlement != nil {
 		return "sso/provider-deletion-scim-connection-settlement/v1"
 	}
@@ -172,6 +185,9 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 }
 
 func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.scimMembership != nil {
+		return "directory_membership_removal"
+	}
 	if p.scimSettlement != nil {
 		return "scim_connection_settlement"
 	}
@@ -195,6 +211,9 @@ func (p *providerDeletionSessionAckPhase) subjectType() string {
 
 func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	fields := p.scope.Fields()
+	if p.scimMembership != nil {
+		fields = append([]identity.FeatureField(nil), p.scimMembership.fields...)
+	}
 	if p.scimSettlement != nil {
 		fields = append([]identity.FeatureField(nil), p.scimSettlement.fields...)
 	}
@@ -223,7 +242,9 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	if p.audit != nil {
 		failedField = "provider.failed-audit-ack-command"
 	}
-	if p.scimSettlement != nil {
+	if p.scimMembership != nil {
+		failedField = "provider.failed-scim-membership-removal-command"
+	} else if p.scimSettlement != nil {
 		failedField = "provider.failed-scim-connection-settlement-command"
 	} else if p.scimRetirement != nil {
 		failedField = "provider.failed-scim-connection-retirement-command"
@@ -246,6 +267,9 @@ func (p *providerDeletionSessionAckPhase) requestScope(actor identity.UserID) ke
 func (p *providerDeletionSessionAckPhase) commandBinding(scope kernel.RequestKeyScope, id identity.CommandID) identity.CommandBinding {
 	op := p.registration().Operation
 	record := string(p.scope.CascadeID)
+	if p.scimMembership != nil {
+		record = p.scimMembership.scope.RecordID()
+	}
 	if p.scimSettlement != nil {
 		record = p.scimSettlement.scope.RecordID()
 	}
@@ -287,6 +311,10 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 		scimSource = p.scimSettlement.sourceVersion
 		scimEvent = p.scimSettlement.event
 	}
+	var scimMembership *organizationpg.SSOProviderDeletionDirectoryMembershipRemovalScope
+	if p.scimMembership != nil {
+		scimMembership = &p.scimMembership.scope
+	}
 	wire, err := json.Marshal(struct {
 		Namespace      string
 		Actor          kernel.RequestKeyScope
@@ -296,12 +324,13 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 		Intent         [32]byte
 		Target         sessionpg.SSOProviderDeletionAcknowledgementScope
 		PolicyID       string
-		OrgRoles       *organizationpg.SSOProviderDeletionRoleRetirementScope `json:",omitempty"`
-		SCIMTarget     *scimpg.SSOProviderDeletionConnectionRetirementScope   `json:",omitempty"`
-		SCIMSource     uint64                                                 `json:",omitempty"`
-		SCIMSettlement *scimpg.SSOProviderConnectionSettlementScope           `json:",omitempty"`
-		SCIMEvent      string                                                 `json:",omitempty"`
-	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID, retirementScope, scimTarget, scimSource, scimSettlement, scimEvent})
+		OrgRoles       *organizationpg.SSOProviderDeletionRoleRetirementScope             `json:",omitempty"`
+		SCIMTarget     *scimpg.SSOProviderDeletionConnectionRetirementScope               `json:",omitempty"`
+		SCIMSource     uint64                                                             `json:",omitempty"`
+		SCIMSettlement *scimpg.SSOProviderConnectionSettlementScope                       `json:",omitempty"`
+		SCIMEvent      string                                                             `json:",omitempty"`
+		SCIMMembership *organizationpg.SSOProviderDeletionDirectoryMembershipRemovalScope `json:",omitempty"`
+	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID, retirementScope, scimTarget, scimSource, scimSettlement, scimEvent, scimMembership})
 	if err != nil {
 		return envelope.Context{}, sso.ErrUnavailable
 	}
@@ -430,6 +459,9 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 	}
 	if p.scimRetirement != nil {
 		selector = p.scimRetirement.appendSelector(selector)
+	}
+	if p.scimMembership != nil {
+		selector = p.scimMembership.appendSelector(selector)
 	}
 	if p.scimSettlement != nil {
 		selector = append(selector, 0)
@@ -560,6 +592,12 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 	if err != nil || c != p.command || b != p.binding || registration != p.registration() || transition != p.transition() {
 		return identity.ForbiddenError{}
 	}
+	if p.scimMembership != nil {
+		if err := requireProviderAdminSessionIdentity(ctx, w, p, c, p.service.config, p.admission, b); err != nil {
+			return err
+		}
+		return p.service.config.Organizations.RequireSSOProviderDirectoryMembershipRemoval(ctx, w, p, c, p.scimMembership.scope, p.admission.organization, p.scimMembership.result)
+	}
 	if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, b, true); err != nil {
 		return err
 	}
@@ -584,6 +622,9 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
 		return identity.FeatureReceipt{}, err
+	}
+	if p.scimMembership != nil {
+		return p.applySCIMMembershipRemoval(ctx, w, c)
 	}
 	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
 		return identity.FeatureReceipt{}, err
@@ -634,6 +675,11 @@ func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context
 		// The atomically committed native journal is the only positive
 		// original result. Current connection state cannot resolve an
 		// unfinished journal, including after another operator retired it.
+		return kernel.RecoveryUnknown, nil
+	}
+	if p.scimMembership != nil {
+		// Current member/SCIM state cannot prove an original commit. Only the
+		// atomically committed coordinator journal supplies that result.
 		return kernel.RecoveryUnknown, nil
 	}
 	if p.cache != nil {

@@ -634,6 +634,24 @@ func requireProviderAdminSession(ctx context.Context, w kernel.Work, owner kerne
 }
 
 func requireProviderAdminSessionWithFence(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, c identity.Command, config ProviderServiceConfig, a providerAdmission, binding identity.CommandBinding, fresh, deletionWriteLock bool) error {
+	if err := requireProviderAdminSessionIdentity(ctx, w, owner, c, config, a, binding); err != nil {
+		return err
+	}
+	var err error
+	if deletionWriteLock {
+		err = config.Organizations.RequireProviderDeletionAuthority(ctx, w, owner, c, a.organization)
+	} else {
+		err = config.Organizations.RequireCredentialAuthority(ctx, w, owner, a.organization)
+	}
+	if err != nil {
+		return err
+	}
+	return requireProviderAdminSessionDeadline(ctx, w, a, fresh)
+}
+
+// Organization mutations may need NO KEY UPDATE before a credential SHARE
+// fence. Keep identity locks first without forcing an organization lock upgrade.
+func requireProviderAdminSessionIdentity(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, c identity.Command, config ProviderServiceConfig, a providerAdmission, binding identity.CommandBinding) error {
 	spec, err := a.session.Session.Bindings()
 	if err != nil {
 		return identity.ForbiddenError{}
@@ -673,14 +691,10 @@ func requireProviderAdminSessionWithFence(ctx context.Context, w kernel.Work, ow
 	if err = sessionpg.RequireSession(ctx, w, config.Session, a.session.Session); err != nil {
 		return err
 	}
-	if deletionWriteLock {
-		err = config.Organizations.RequireProviderDeletionAuthority(ctx, w, owner, c, a.organization)
-	} else {
-		err = config.Organizations.RequireCredentialAuthority(ctx, w, owner, a.organization)
-	}
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+func requireProviderAdminSessionDeadline(ctx context.Context, w kernel.Work, a providerAdmission, fresh bool) error {
 	at, err := w.DatabaseTime(ctx)
 	if err != nil {
 		return err

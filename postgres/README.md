@@ -1110,6 +1110,16 @@ result. Audit and lifecycle records identify the connection while the command
 still binds the original deletion. Existing data and legal holds are
 preserved. This retires one connection, not the SCIM consumer.
 
+With the same selection and the native organization directory membership
+history installed, call `RemoveProviderSCIMMembership` for the ordinary
+member's last active managed SCIM contribution. Supply the exact revoked
+connection version, retained User generation, member incarnation and grant
+version. The original SSO command rechecks the retained `RemoveMembership`
+policy while retiring the grant and withdrawing only that organization's
+membership and permissions. Other active contributions block the operation.
+The global user, SCIM resources, legal holds and consumer states are
+unchanged. Repeat the same authorized arguments after an uncertain commit.
+
 To settle the consumer, install the SCIM admission fence and settlement
 history, then both phases of `ProviderDeletionSCIMConsumerMigrationSource`
 after the existing authorization application migration. Select

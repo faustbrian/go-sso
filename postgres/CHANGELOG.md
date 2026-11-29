@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Remove an ordinary member's last managed SCIM contribution during provider
+  deletion when the revoked connection retained the removal policy. Scope the
+  access change to the selected organization and retain the original receipt.
+
 - Settle bounded SCIM retirement batches during provider deletion. Sign only
   the SCIM acknowledgement, in the terminal checkpoint transaction, and
   recover its original receipt after an uncertain commit.

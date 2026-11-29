@@ -148,19 +148,26 @@ func TestNativeProviderDeletionSCIMConsumerQueryScale(t *testing.T) {
 		args := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested, int64(contract.Version), contract.Fingerprint[:]}
 		want := []any{"4", fmt.Sprintf("%x", event[:]), "pending", nil, nil, nil, nil}
 		for _, mode := range []struct {
-			name, sql string
-			work      bool
+			name, sql  string
+			work       bool
+			membership bool
 		}{
-			{"preflight", selectProviderDeletionSCIMConsumerSQL, false},
-			{"work", lockProviderDeletionSCIMConsumerSQL, true},
+			{"preflight", selectProviderDeletionSCIMConsumerSQL, false, false},
+			{"work", lockProviderDeletionSCIMConsumerSQL, true, false},
+			{"membership-preflight", selectProviderDeletionSCIMMembershipSourceSQL, false, true},
+			{"membership-work", lockProviderDeletionSCIMMembershipSourceSQL, true, true},
 		} {
-			measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/"+mode.name, mode.sql, args, mode.work, want, 1)
+			expected := want
+			if mode.membership {
+				expected = []any{"4", "1"}
+			}
+			measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/"+mode.name, mode.sql, args, mode.work, expected, 1)
 			for _, mismatch := range []struct {
 				name  string
 				index int
 				value any
 			}{
-				{"tenant", 0, "absent"}, {"provider", 2, "absent"},
+				{"tenant", 0, "absent"}, {"organization", 1, "absent"}, {"provider", 2, "absent"},
 				{"cascade", 3, bytes.Repeat([]byte{0x71}, 16)}, {"generation", 4, "2"},
 				{"event", 5, "unrelated.event.v1"}, {"contract-version", 6, int64(2)},
 				{"contract-fingerprint", 7, bytes.Repeat([]byte{0x72}, 32)},
