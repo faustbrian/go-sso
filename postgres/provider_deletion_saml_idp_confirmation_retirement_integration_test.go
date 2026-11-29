@@ -203,6 +203,22 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 		Scan(&fenced, &intact); err != nil || !fenced || !intact {
 		t.Fatal("prove the committed deletion fence retained the exact unstarted arrival", err)
 	}
+	assertUnresolvedSessionCandidate := func() {
+		t.Helper()
+		page, err := admin.ListProviderDeletionSessionCandidates(f.ctx, x.profile.ProviderID, deleted.Cascade.CascadeID,
+			deleted.Cascade.Generation, ssopg.ProviderDeletionSessionCandidateQuery{Source: ssopg.ProviderDeletionSessionIDP, Limit: 1})
+		if err != nil || len(page.Candidates) != 1 || page.NextAfter != "" {
+			t.Fatal("discover exactly the retained original IdP arrival without a continuation", err)
+		}
+		candidate := page.Candidates[0]
+		if candidate.SourceCommandID != pending.CommandID || candidate.IssuanceCommandID != "" || candidate.State != ssopg.ProviderDeletionSessionUnresolved {
+			t.Fatal("pending or retired confirmation custody must not establish session issuance")
+		}
+	}
+	if state == "unstarted" {
+		installProviderDeletionInventoryIndexes(t, f, ssopg.ProviderDeletionSessionInventoryMigrationSource{SAMLIDPVersion: 861})
+		assertUnresolvedSessionCandidate()
+	}
 	retirer, ok := any(admin).(unstartedSAMLIDPConfirmationRetirer)
 	if !ok {
 		t.Fatal("native deletion cannot retire genuine unstarted IdP confirmation custody")
@@ -273,6 +289,7 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 				t.Fatal("retirement repeat replaced the original terminal correlation")
 			}
 		}
+		assertUnresolvedSessionCandidate()
 		got, err := confirmation.Confirm(f.ctx, request)
 		assertNativeSAMLCallbackWithholdsIssuance(t, got)
 		if !errors.Is(err, sso.ErrForbidden) || got.Completion.Outcome == identity.CommitOutcomeCommitted || verifications != 1 {

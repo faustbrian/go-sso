@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- List bounded provider-deletion session candidates by original SP or IdP source.
+  Match durable issuance receipts without scanning sessions. Preserve unresolved
+  rows, provider scope, and pending deletion consumers.
+
 - Durably revoke one original provider-issued session for its exact deletion
   generation. Preserve the source session record, other providers' sessions,
   and all pending deletion consumers, including when legal hold is in effect.

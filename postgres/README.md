@@ -926,6 +926,19 @@ The operation revokes authority even under legal hold, retains the original
 record and journal, and does not revoke the family, alter other providers'
 sessions, or acknowledge the session consumer.
 
+Before selecting `ListProviderDeletionSessionCandidates`, install the relevant
+index from `ProviderDeletionSessionInventoryMigrationSource` through the
+caller's migration runner. A missing or invalid index denies discovery rather
+than starting a broad scan. Page the SP stream for OIDC, OAuth2, and SAML; page
+the IdP stream separately when IdP-initiated SAML is configured. Start with
+empty `After`, then pass each returned `NextAfter` unchanged. The cursor is a
+source position, not a receipt or authorization token.
+
+Only a candidate with a matching durable issuance receipt supplies an issuance
+command to revoke. A pending or terminal-looking source without that evidence
+remains unresolved. Keep paging even when no row in a page is issued. Do not
+acknowledge the session consumer merely because the source streams end.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

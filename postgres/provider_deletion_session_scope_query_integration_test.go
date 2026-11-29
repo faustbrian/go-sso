@@ -43,6 +43,7 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 	for _, source := range []migrations.Source{
 		kernel.AccountMigrationSource{Version: 22, Base: kernel.CredentialMigrationSource{Version: 21, Base: kernel.MigrationSource{}}},
 		ProviderMigrationSource{Version: 320}, ProviderUpdateMigrationSource{Version: 321}, ProviderEnableMigrationSource{Version: 323},
+		LoginTransactionMigrationSource{Version: 324},
 		ProviderProtocolMigrationSource{Version: 330, ValidationVersion: 331},
 		ProviderSAMLProtocolMigrationSource{Version: 334, ValidationVersion: 335},
 		ProviderDeletionMigrationSource{Version: 410, ValidationVersion: 411}, ProviderDeletionAdmissionMigrationSource{Version: 412},
@@ -56,6 +57,11 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 				t.Fatal("install actual provider and account scope schema", err)
 			}
 		}
+	}
+	// Prepare the exact catalog entry in this rollback-only fixture. The
+	// inventory page suite separately executes the actual concurrent builds.
+	if _, err := tx.Exec(ctx, strings.Replace(providerDeletionSessionSPInventorySQL, " CONCURRENTLY", "", 1)); err != nil {
+		t.Fatal("install the empty scope-fixture index", err)
 	}
 	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'; SET LOCAL lock_timeout='1s'"); err != nil {
 		t.Fatal(err)
@@ -165,6 +171,15 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 			namespace: scope.namespace, contract: contract}
 		phase.original.Authentication.CredentialID = fmt.Sprintf("session-scope-credential-%d", scope.number)
 		phase.original.Authentication.CredentialVersion = 1
+		inventory := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:], ProviderDeletionSessionSP.index()}
+		measureProviderDeletionInventoryScope(t, ctx, tx, scope.name+"/ready", inventory, true, true)
+		missingIndex := slices.Clone(inventory)
+		missingIndex[8] = "sso_providers.inventory_index_not_installed"
+		measureProviderDeletionInventoryScope(t, ctx, tx, scope.name+"/missing-index", missingIndex, true, false)
+		wrongManifest := slices.Clone(inventory)
+		wrongManifest[7] = bytes.Repeat([]byte{0x78}, 32)
+		measureProviderDeletionInventoryScope(t, ctx, tx, scope.name+"/manifest-miss", wrongManifest, false, false)
 		for _, mode := range []struct {
 			name, sql string
 			work      bool
@@ -200,6 +215,34 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 		}
 	}
 	t.Log("New statements have no predecessor: incremental scope statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+}
+
+func measureProviderDeletionInventoryScope(t *testing.T, ctx context.Context, tx pgx.Tx, name string, args []any, found, ready bool) {
+	t.Helper()
+	query := providerDeletionSessionInventoryScopeSQL
+	t.Logf("inventory-scope=%s typed-bindings=[%T %T %T %T %T %T %T %T %T] SQL=%s", name,
+		args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], query)
+	for sample := 0; sample < 4; sample++ {
+		var protocol string
+		var indexReady bool
+		started := time.Now()
+		err := tx.QueryRow(ctx, query, args...).Scan(&protocol, &indexReady)
+		elapsed := time.Since(started)
+		if (found && (err != nil || protocol != providerProtocolSAML || ready != indexReady)) || (!found && err != pgx.ErrNoRows) {
+			t.Fatal("inventory scope returned the wrong status/index readiness", name, err)
+		}
+		var raw []byte
+		if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+query, args...).Scan(&raw); err != nil {
+			t.Fatal("explain exact inventory scope with native bindings", name, err)
+		}
+		var plans []struct{ Plan enforcementMutationQueryPlan }
+		if err := json.Unmarshal(raw, &plans); err != nil || len(plans) != 1 || plans[0].Plan.SharedHit+plans[0].Plan.SharedRead > 80 {
+			t.Fatalf("inventory scope exceeded bounded catalog/provider work (%s): %v %s", name, err, raw)
+		}
+		if sample > 0 {
+			t.Logf("inventory-scope=%s warm_sample=%d client=%s (not full operation) exact_plan=%s", name, sample, elapsed, raw)
+		}
+	}
 }
 
 func measureProviderDeletionSessionScope(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want int) {
