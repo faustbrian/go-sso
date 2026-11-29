@@ -434,6 +434,17 @@ acknowledgements.
 
 ### Native SAML logout response settlement
 
+After deploying the native request and response tables, apply both steps of
+`SAMLLogoutRequestRetirementMigrationSource` before enabling request retirement.
+The first step expands the existing request table without rewriting it; the
+second validates the new constraint separately. Existing writers still insert
+live requests, and cleared ciphertext is not recoverable on code rollback.
+A current deletion administrator can call `RetireSettledSAMLLogoutRequest`
+for the exact original logout start during its provider's pending deletion.
+It erases only a request without RelayState that has a durable signed response.
+The original request key and response receipt survive, including signed failure;
+this does not attest that a remote session ended. Both legal holds deny cleanup.
+
 Apply `SAMLLogoutResponseMigrationSource` after the outbound request migration,
 before calling `SettleResponse` on the selected `WithProviderRedirect` service.
 The migration creates an empty receipt table and two unique indexes, with a

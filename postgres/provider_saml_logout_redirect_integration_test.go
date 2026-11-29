@@ -88,6 +88,9 @@ func assertNativeSAMLLogoutProviderRequest(t *testing.T, failReservation bool, r
 	installSAMLIDPStorage(t, f, ssopg.SAMLLogoutRequestMigrationSource{Version: 436})
 	if idpKey != nil {
 		installSAMLIDPStorage(t, f, ssopg.SAMLLogoutResponseMigrationSource{Version: 437})
+		if responseStatus.Code == saml.LogoutStatusSuccess && responseStatus.Subcode == "" && len(loseCommit) == 0 {
+			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutRequestRetirementMigrationSource{Version: 438, ValidationVersion: 439})
+		}
 	}
 	custody, err := ssopg.NewSAMLLogoutSubjectCustody(ssopg.SAMLLogoutSubjectCustodyConfig{
 		KeyReference: loginConfig.KeyReference, CurrentMatchKey: 1, MatchKeys: map[uint32][32]byte{1: {0xa2}},

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Clear one settled outbound SAML logout request without RelayState after
+  provider deletion. Preserve its signed response and original request key.
+  Keep unsettled requests and requests under legal hold unchanged.
+
 - Clear one original SAML logout subject after its matching native local
   logout and provider deletion commit. Retain redacted retry correlation,
   respect legal holds, and leave remote logout and deletion acknowledgements

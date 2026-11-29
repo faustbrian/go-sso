@@ -77,7 +77,9 @@ func TestNativeSAMLLogoutRelayStateSettlesPartialWithoutContinuation(t *testing.
 
 type nativeSAMLLogoutRelayResponseCheck func(context.Context, *ssopg.ProviderSAMLLogoutRedirectService, ssopg.StaticSAMLLoginProfile, *rsa.PrivateKey, ssopg.ProviderSAMLLogoutRedirectResult, string)
 
-func assertNativeSAMLLogoutRelayState(t *testing.T, failReservation bool, checkResponse nativeSAMLLogoutRelayResponseCheck) {
+type nativeSAMLLogoutRelayAfterDenial func(*nativeSAMLCallbackFixture, *ssopg.ProviderSAMLLogoutRedirectService, identity.CommandID)
+
+func assertNativeSAMLLogoutRelayState(t *testing.T, failReservation bool, checkResponse nativeSAMLLogoutRelayResponseCheck, afterDenial ...nativeSAMLLogoutRelayAfterDenial) {
 	t.Helper()
 	key, bundle := nativeSAMLLogoutSigningBundle(t)
 	defer clear(bundle)
@@ -198,6 +200,7 @@ func assertNativeSAMLLogoutRelayState(t *testing.T, failReservation bool, checkR
 	if err != nil {
 		t.Fatal("select installed provider's exact SLO endpoint", err)
 	}
+	withoutRelay := service
 	for _, shared := range []kernel.RequestKeyConfig{loginConfig.RequestKeys, localKeys} {
 		if answered, err := service.WithRelayState(shared); !errors.Is(err, sso.ErrInvalidInput) || answered != nil {
 			t.Fatal("relay selection accepted a sign-in or local logout namespace", err)
@@ -286,6 +289,9 @@ func assertNativeSAMLLogoutRelayState(t *testing.T, failReservation bool, checkR
 	denied, err := service.Start(ctx, request, browser)
 	if _, exposed := denied.ProviderRedirect(); exposed || err == nil || denied.LocalRevocation != got.LocalRevocation {
 		t.Fatal("changed current route disclosed original wire or erased local acknowledgement", err)
+	}
+	for _, after := range afterDenial {
+		after(x, withoutRelay, got.Completion.Binding.CommandID)
 	}
 }
 

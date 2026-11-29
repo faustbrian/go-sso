@@ -21,6 +21,7 @@ type providerCustodyRetirement struct {
 	terminal       []byte
 	idpPending     [16]byte
 	logoutSubject  *samlLogoutSubjectRetirement
+	logoutRequest  *samlLogoutRequestRetirement
 }
 
 type providerCustodyRetirementBasis uint8
@@ -30,6 +31,7 @@ const (
 	providerLoginRetirementReconciledSAML
 	providerLoginRetirementUnclaimedSAMLIDP
 	providerRetirementSAMLLogoutSubject
+	providerRetirementSAMLLogoutRequest
 )
 
 // The committed deletion effect binds the tombstone to this exact provider.

@@ -93,26 +93,39 @@ func (s *ProviderLoginService) readSAMLLogoutRequest(ctx context.Context, tenant
 	if row.requestID() != id {
 		return samlLogoutRequestRow{}, samlLogoutRequestBinding{}, false, identity.ForbiddenError{}
 	}
-	aad, err := row.aad()
+	payload, err := s.openSAMLLogoutRequest(ctx, row, wire)
 	if err != nil {
 		return samlLogoutRequestRow{}, samlLogoutRequestBinding{}, false, err
+	}
+	row.envelopeDigest = sha256.Sum256(wire)
+	return row, payload, true, nil
+}
+
+func (s *ProviderLoginService) openSAMLLogoutRequest(ctx context.Context, row samlLogoutRequestRow, wire []byte) (samlLogoutRequestBinding, error) {
+	// Retired custody retains its parent key but must never be reopened or
+	// treated as absent by an old request path.
+	if len(wire) == 0 {
+		return samlLogoutRequestBinding{}, identity.ForbiddenError{}
+	}
+	aad, err := row.aad()
+	if err != nil {
+		return samlLogoutRequestBinding{}, err
 	}
 	plain, err := s.payload.open(ctx, aad, wire, samlLogoutRequestWireMaximum, samlLogoutRequestPlainMaximum)
 	defer clear(plain)
 	if err != nil {
-		return samlLogoutRequestRow{}, samlLogoutRequestBinding{}, false, err
+		return samlLogoutRequestBinding{}, err
 	}
 	var payload samlLogoutRequestBinding
 	if providerLoginPayloadDecode(plain, &payload) != nil {
-		return samlLogoutRequestRow{}, samlLogoutRequestBinding{}, false, identity.ForbiddenError{}
+		return samlLogoutRequestBinding{}, identity.ForbiddenError{}
 	}
 	encoded, err := providerLoginPayloadEncode(payload)
 	defer clear(encoded)
 	if err != nil || !bytes.Equal(encoded, plain) {
-		return samlLogoutRequestRow{}, samlLogoutRequestBinding{}, false, identity.ForbiddenError{}
+		return samlLogoutRequestBinding{}, identity.ForbiddenError{}
 	}
-	row.envelopeDigest = sha256.Sum256(wire)
-	return row, payload, true, nil
+	return payload, nil
 }
 
 // The provider fence and the committed native command are part of the insert,

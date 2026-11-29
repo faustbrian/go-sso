@@ -87,6 +87,9 @@ func (p *providerCustodyRetirementPhase) Descriptor() kernel.ContributorDescript
 	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
 		return kernel.SSOSAMLLogoutSubjectRetirementDescriptor()
 	}
+	if p.prepared.basis == providerRetirementSAMLLogoutRequest {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.saml-logout-request-retirement", Version: 1}
+	}
 	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-login-retirement", Version: 1}
 }
 
@@ -109,6 +112,8 @@ func (p *providerCustodyRetirementPhase) operation() identity.FeatureOperation {
 		action, schema = "identity.sso.saml-idp-confirmation.retire-unstarted", "sso-saml-idp-confirmation-retirement-v1"
 	case providerRetirementSAMLLogoutSubject:
 		return kernel.SSOSAMLLogoutSubjectRetirementOperation()
+	case providerRetirementSAMLLogoutRequest:
+		action, schema = "identity.sso.saml-logout-request.retire", "sso-saml-logout-request-retirement-v1"
 	default:
 		return identity.FeatureOperation{}
 	}
@@ -120,12 +125,18 @@ func (p *providerCustodyRetirementPhase) lifecycle() kernel.LifecyclePlan {
 	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
 		return kernel.SSOSAMLLogoutSubjectRetirementLifecycle()
 	}
+	if p.prepared.basis == providerRetirementSAMLLogoutRequest {
+		return kernel.LifecyclePlan{EventType: "sso.saml_logout_request.retired.v1", AfterVersion: 1}
+	}
 	return kernel.LifecyclePlan{EventType: "sso.provider_login.retired.v1", AfterVersion: 1}
 }
 
 func (p *providerCustodyRetirementPhase) subjectType() string {
 	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
 		return "sso_saml_logout_subject"
+	}
+	if p.prepared.basis == providerRetirementSAMLLogoutRequest {
+		return "sso_saml_logout_request"
 	}
 	return providerLoginRetirementSubject
 }
@@ -141,7 +152,8 @@ func (p *providerCustodyRetirementPhase) execute(ctx context.Context, cascade or
 		return identity.ForbiddenError{}
 	}
 	digest := identity.FeatureField{Name: "provider.pending-binding-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.prepared.originalDigest[:]}}
-	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
+	switch p.prepared.basis {
+	case providerRetirementSAMLLogoutSubject:
 		if p.prepared.logoutSubject == nil {
 			return identity.ForbiddenError{}
 		}
@@ -151,7 +163,17 @@ func (p *providerCustodyRetirementPhase) execute(ctx context.Context, cascade or
 		}
 		fields = append(fields, proof...)
 		digest.Name = "provider.subject-envelope-sha256"
-	} else {
+	case providerRetirementSAMLLogoutRequest:
+		proof := p.prepared.logoutRequest
+		if proof == nil {
+			return identity.ForbiddenError{}
+		}
+		digest.Name = "provider.logout-request-envelope-sha256"
+		fields = append(fields,
+			identity.FeatureField{Name: "provider.logout-response-id-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: proof.responseID[:]}},
+			identity.FeatureField{Name: "provider.logout-response-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: proof.response[:]}},
+		)
+	default:
 		fields = append(fields, identity.FeatureField{Name: "provider.callback-command",
 			Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.prepared.callback)}})
 	}
@@ -288,6 +310,9 @@ func (p *providerCustodyRetirementPhase) ApplyFeature(ctx context.Context, w ker
 	}
 	if prepared.basis == providerRetirementSAMLLogoutSubject {
 		return p.applySAMLLogoutSubjectRetirement(ctx, w, c)
+	}
+	if prepared.basis == providerRetirementSAMLLogoutRequest {
+		return p.applySAMLLogoutRequestRetirement(ctx, w)
 	}
 	switch prepared.protocol {
 	case providerProtocolOIDC, providerProtocolOAuth2, providerProtocolSAML:
