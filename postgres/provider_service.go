@@ -20,6 +20,7 @@ import (
 	organization "github.com/faustbrian/go-organization"
 	organizationpg "github.com/faustbrian/go-organization/postgres"
 	database "github.com/faustbrian/go-postgres"
+	scimpg "github.com/faustbrian/go-scim/postgres"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
 )
@@ -76,6 +77,7 @@ type ProviderService struct {
 	deletionOrganizationRoles bool
 	deletionOrganizationAck   *ProviderDeletionOrganizationAcknowledgementConfig
 	deletionAuthorizationAck  *ProviderDeletionAuthorizationAcknowledgementConfig
+	deletionSCIM              *scimpg.ManagedConnectionService
 	oauthRegistration         bool
 	samlOrigin                string
 	samlValidator             sso.SAMLRegistrationValidator

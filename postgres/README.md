@@ -1099,6 +1099,17 @@ the same authorized request after an uncertain reply. The native permission
 path already excludes inactive provider role sources; this does not revoke
 unrelated grants, advance subject epochs, or acknowledge authorization/valkey.
 
+To retire an exact managed SCIM connection, install the native SCIM base and
+managed connection histories on the SSO primary, then select
+`WithProviderDeletionSCIMRetirement`. This creates a native SCIM adapter on the
+same primary; no issuance configuration or bearer material is needed. Call
+`RetireProviderSCIMConnection` with the admitted provider, cascade and
+generation and the exact connection ID and expected version. Retrying those
+arguments as the same authorized operator recovers the original native
+result. Audit and lifecycle records identify the connection while the command
+still binds the original deletion. Existing data and legal holds are
+preserved. This retires one connection, not the SCIM consumer.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

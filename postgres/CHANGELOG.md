@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Retire one exact managed SCIM connection from an admitted provider deletion
+  and recover the original native result without closing the SCIM consumer.
+
 - Apply the native authorization acknowledgement from the exact applied
   organization proof without changing unrelated grants or cache state.
 

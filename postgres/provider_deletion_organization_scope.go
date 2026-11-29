@@ -8,7 +8,7 @@ import (
 
 const selectProviderDeletionOrganizationSourceSQL = `SELECT c.aggregate_version::text,COALESCE(p.metadata_mapping_version,p.mapping_version)::text` + providerDeletionOrganizationScopeSQL
 
-const providerDeletionOrganizationScopeSQL = `
+const providerDeletionOriginalSourceSQL = `
  FROM sso_providers.providers p
  JOIN sso_providers.provider_deletion_cascades c ON c.cascade_id=p.deletion_cascade_id AND c.generation=$5::numeric
  JOIN sso_providers.command_effects e ON e.command_id=c.command_id
@@ -16,7 +16,9 @@ const providerDeletionOrganizationScopeSQL = `
  JOIN sso_providers.provider_deletion_consumers u ON (u.cascade_id,u.generation)=(c.cascade_id,c.generation)
  WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND NOT p.enabled
  AND p.deletion_cascade_id=$4 AND p.metadata_version=c.aggregate_version AND c.state='pending'
- AND c.manifest_version='identity-lifecycle-consumers-v1' AND c.trigger_event_type=$6 AND c.trigger_schema_version=1
+ AND c.manifest_version='identity-lifecycle-consumers-v1' AND c.trigger_event_type=$6 AND c.trigger_schema_version=1`
+
+const providerDeletionOrganizationScopeSQL = providerDeletionOriginalSourceSQL + `
  AND u.consumer_id='organization' AND u.state IN ('pending','applied')
  AND u.contract_version=$7 AND u.contract_fingerprint=$8`
 

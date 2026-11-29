@@ -883,6 +883,30 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 		if err := tx.QueryRow(ctx, organizationSourceSnapshotSQL, args[:5]...).Scan(&after); err != nil || !bytes.Equal(before, after) {
 			t.Fatal("organization source read changed provider mapping, hold metadata or admitted consumer", scope.name, err)
 		}
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{
+			{"open", selectProviderDeletionSCIMSourceSQL, false},
+			{"protected-share", lockProviderDeletionSCIMSourceSQL, true},
+		} {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/scim-source/"+mode.name, mode.sql,
+				args, mode.work, []any{"4"}, 1)
+			for _, mismatch := range []struct {
+				name  string
+				index int
+				value any
+			}{
+				{"organization", 1, "session-scope-absent"}, {"provider", 2, "session-scope-absent"},
+				{"cascade", 3, bytes.Repeat([]byte{0x65}, 16)}, {"generation", 4, "2"},
+				{"consumer-contract", 7, bytes.Repeat([]byte{0x78}, 32)},
+			} {
+				miss := slices.Clone(args)
+				miss[mismatch.index] = mismatch.value
+				measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/scim-source/"+mode.name+"/"+mismatch.name,
+					mode.sql, miss, mode.work, nil, 0)
+			}
+		}
 	}
 	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'"); err != nil {
 		t.Fatal(err)
@@ -1198,6 +1222,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 					wantOID = pgtype.TextOID
 				}
 				if (sql == selectProviderDeletionOrganizationSourceSQL || sql == selectProviderDeletionOrganizationConsumerApplicationSQL) && i != 4 {
+					wantOID = pgtype.TextOID
+				}
+				if sql == selectProviderDeletionSCIMSourceSQL && i != 4 {
 					wantOID = pgtype.TextOID
 				}
 			}
