@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sign and apply the SSO consumer acknowledgement for a never-enabled OIDC
+  provider after its original installed credential retirement is proven.
+  Recover the same signed result without settling sibling consumers.
+
 - Erase the initial installed credential of a never-enabled static OIDC
   provider after permanent deletion, preserving held material and original
   rotation recovery.

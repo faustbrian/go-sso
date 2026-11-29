@@ -271,7 +271,11 @@ func (p *providerDeletionSessionAckPhase) recoverSCIMOrganizationApplication(ctx
 }
 
 func requireSCIMOrganizationGuard(ctx context.Context, w providerDeletionAuthorizationQuery) error {
-	rows, err := w.Query(ctx, providerDeletionSCIMOrganizationGuardSQL)
+	return requireProviderDeletionConsumerGuard(ctx, w, providerDeletionSCIMOrganizationGuardSQL)
+}
+
+func requireProviderDeletionConsumerGuard(ctx context.Context, w providerDeletionAuthorizationQuery, query string) error {
+	rows, err := w.Query(ctx, query)
 	if err != nil {
 		return err
 	}

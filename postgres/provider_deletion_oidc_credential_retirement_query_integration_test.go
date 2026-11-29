@@ -41,6 +41,14 @@ func TestNativeProviderDeletionOIDCCredentialRetirementQueryScale(t *testing.T) 
 		ProviderUpdateMigrationSource{Version: 321}, ProviderCredentialsMigrationSource{Version: 322},
 		ProviderEnableMigrationSource{Version: 323}, ProviderProtocolMigrationSource{Version: 330, ValidationVersion: 331},
 		ProviderDeletionMigrationSource{Version: 410, ValidationVersion: 411}, ProviderDeletionAdmissionMigrationSource{Version: 412},
+		ProviderDeletionSessionConsumerMigrationSource{Version: 413, ValidationVersion: 414},
+		ProviderDeletionSessionCacheConsumerMigrationSource{Version: 415, ValidationVersion: 416},
+		ProviderDeletionAuditConsumerMigrationSource{Version: 417, ValidationVersion: 418},
+		ProviderDeletionOrganizationConsumerMigrationSource{Version: 419, ValidationVersion: 420},
+		ProviderDeletionAuthorizationConsumerMigrationSource{Version: 421, ValidationVersion: 422},
+		ProviderDeletionSCIMConsumerMigrationSource{Version: 423, ValidationVersion: 424},
+		ProviderDeletionSCIMOrganizationConsumerMigrationSource{Version: 425, ValidationVersion: 426},
+		ProviderDeletionSSOConsumerMigrationSource{Version: 427, ValidationVersion: 428},
 	} {
 		history, err := source.Load(ctx)
 		if err != nil {
@@ -85,6 +93,20 @@ func TestNativeProviderDeletionOIDCCredentialRetirementQueryScale(t *testing.T) 
  SELECT substring(sha256(convert_to('oidc-credential-cost-rotation-'||n::text,'UTF8')) FROM 1 FOR 16),
  CASE WHEN n<=16000 THEN $1::text ELSE 'oidc-credential-cost-cold-'||(1+(n-16001)%100)::text END,
  'identity.sso.provider.credentials-rotate','committed',1,1,decode(repeat('31',16),'hex'),
+ statement_timestamp()+interval '1 second',statement_timestamp(),statement_timestamp(),statement_timestamp(),
+ 1,'committed',decode('01','hex'),statement_timestamp() FROM generate_series(1,20000) n`,
+		`INSERT INTO identity.identity_command_id_claims
+ (command_id,tenant_id,purpose,fingerprint,fingerprint_key_version,safe_fields)
+ SELECT substring(sha256(convert_to('oidc-credential-cost-retirement-'||n::text,'UTF8')) FROM 1 FOR 16),
+ CASE WHEN n<=16000 THEN $1::text ELSE 'oidc-credential-cost-cold-'||(1+(n-16001)%100)::text END,
+ 'identity.sso.provider-deletion.retire-oidc-credential',sha256(convert_to('oidc-credential-cost-retirement-claim-'||n::text,'UTF8')),1,decode('01','hex')
+ FROM generate_series(1,20000) n`,
+		`INSERT INTO identity.commands
+ (command_id,tenant_id,purpose,state,generation,attempt,lease_owner,lease_until,heartbeat_at,created_at,updated_at,
+ result_version,terminal_class,result,terminal_at)
+ SELECT substring(sha256(convert_to('oidc-credential-cost-retirement-'||n::text,'UTF8')) FROM 1 FOR 16),
+ CASE WHEN n<=16000 THEN $1::text ELSE 'oidc-credential-cost-cold-'||(1+(n-16001)%100)::text END,
+ 'identity.sso.provider-deletion.retire-oidc-credential','committed',1,1,decode(repeat('32',16),'hex'),
  statement_timestamp()+interval '1 second',statement_timestamp(),statement_timestamp(),statement_timestamp(),
  1,'committed',decode('01','hex'),statement_timestamp() FROM generate_series(1,20000) n`,
 		`INSERT INTO sso_providers.credential_effects
@@ -141,17 +163,31 @@ func TestNativeProviderDeletionOIDCCredentialRetirementQueryScale(t *testing.T) 
 		t.Fatal(err)
 	}
 	var engine string
-	var installed, effects, commands, cascades, consumers, hot int
+	var installed, effects, commands, retirements, cascades, consumers, hot int
 	if err := tx.QueryRow(ctx, `SELECT current_setting('server_version'),
  (SELECT count(*) FROM sso_providers.credentials),
  (SELECT count(*) FROM sso_providers.credential_effects),
  (SELECT count(*) FROM identity.commands WHERE purpose='identity.sso.provider.credentials-rotate' AND state='committed'),
+ (SELECT count(*) FROM identity.commands WHERE purpose='identity.sso.provider-deletion.retire-oidc-credential' AND state='committed'),
  (SELECT count(*) FROM sso_providers.provider_deletion_cascades),
  (SELECT count(*) FROM sso_providers.provider_deletion_consumers),
- (SELECT count(*) FROM sso_providers.credentials WHERE tenant_id=$1)`, tenant).Scan(&engine, &installed, &effects, &commands, &cascades, &consumers, &hot); err != nil || installed != 20000 || effects != 20000 || commands != 20000 || cascades != 20000 || consumers != 180000 || hot != 16000 {
+ (SELECT count(*) FROM sso_providers.credentials WHERE tenant_id=$1)`, tenant).Scan(&engine, &installed, &effects, &commands, &retirements, &cascades, &consumers, &hot); err != nil || installed != 20000 || effects != 20000 || commands != 20000 || retirements != 20000 || cascades != 20000 || consumers != 180000 || hot != 16000 {
 		t.Fatal("inspect exact credential-retirement query population", err)
 	}
-	t.Logf("PostgreSQL=%s installed=%d rotation-effects=%d committed-rotations=%d cascades=%d consumers=%d; hot-tenant=%d, 100 cold tenants with 40 scopes each; 2048-byte synthetic envelopes; real migrations/FKs/CHECKs, normal planner and refreshed statistics; isolated warm serial measurements, no competing load; excludes public admission, pool acquisition and commit", engine, installed, effects, commands, cascades, consumers, hot)
+	t.Logf("PostgreSQL=%s installed=%d rotation-effects=%d committed-rotations=%d simulated-retirements=%d cascades=%d consumers=%d; hot-tenant=%d, 100 cold tenants with 40 scopes each; 2048-byte synthetic envelopes; real migrations/FKs/CHECKs, normal planner and refreshed statistics; isolated warm serial measurements, no competing load; excludes public admission, pool acquisition and commit", engine, installed, effects, commands, retirements, cascades, consumers, hot)
+	var guardPlan []byte
+	if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+providerDeletionSSOOIDCAcknowledgementGuardSQL).Scan(&guardPlan); err != nil {
+		t.Fatal("explain actual validated SSO acknowledgement catalog guard", err)
+	}
+	t.Logf("sso-acknowledgement-guard-plan=%s", guardPlan)
+	for range 5 {
+		started := time.Now()
+		var guarded bool
+		if err := tx.QueryRow(ctx, providerDeletionSSOOIDCAcknowledgementGuardSQL).Scan(&guarded); err != nil || !guarded {
+			t.Fatal("actual SSO proof migration/retention guard did not admit measurement", err)
+		}
+		t.Logf("sso-acknowledgement-guard elapsed=%s; no parameters, warmed native catalog read, excludes EXPLAIN/setup", time.Since(started))
+	}
 	for _, scope := range []struct {
 		name, tenant, organization string
 		number                     int
@@ -199,6 +235,101 @@ func TestNativeProviderDeletionOIDCCredentialRetirementQueryScale(t *testing.T) 
 		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/erase/scope-miss", retireInstalledProviderOIDCCredentialSQL, append(slices.Clone(missing), digest[:]), true, nil, 0)
 		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/erase/digest-miss", retireInstalledProviderOIDCCredentialSQL, append(slices.Clone(key), bytes.Repeat([]byte{0x76}, 32)), true, nil, 0)
 		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/any-installed/miss", selectAnyInstalledProviderOIDCCredentialSQL, missing, true, []any{false}, 1)
+
+		// Keep every prior retirement measurement intact. Only this scope's
+		// installed row is absent during the new acknowledgement measurements;
+		// rollback restores it and the pending consumer before the next scope.
+		if _, err := tx.Exec(ctx, "SAVEPOINT oidc_sso_acknowledgement_scope"); err != nil {
+			t.Fatal(err)
+		}
+		changed, err := tx.Exec(ctx, retireInstalledProviderOIDCCredentialSQL, append(slices.Clone(key), digest[:])...)
+		if err != nil || changed.RowsAffected() != 1 {
+			t.Fatal("represent selected retired custody inside rollback-only acknowledgement fixture", err)
+		}
+		retirement := sha256.Sum256(fmt.Appendf(nil, "oidc-credential-cost-retirement-%d", scope.number))
+		proof := append(slices.Clone(args), retirement[:16])
+		pending := []any{fmt.Sprintf("%x", event[:]), "pending", nil, nil, nil, nil, nil}
+		foreignNumber := 16000
+		if scope.name == "dense" {
+			foreignNumber = 19901
+		}
+		foreignRetirement := sha256.Sum256(fmt.Appendf(nil, "oidc-credential-cost-retirement-%d", foreignNumber))
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+			want      []any
+		}{
+			{"event-preparation", `SELECT c.trigger_event_id` + providerDeletionSSOOIDCProofScopeSQL, false, []any{fmt.Sprintf("%x", event[:])}},
+			{"pending-read", selectProviderDeletionSSOOIDCAcknowledgementSQL, false, pending},
+			{"pending-locked-work", lockProviderDeletionSSOOIDCAcknowledgementSQL, true, pending},
+		} {
+			measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/sso-ack/"+mode.name, mode.sql, proof, mode.work, mode.want, 1)
+			for _, mismatch := range []struct {
+				name  string
+				index int
+				value any
+			}{
+				{"scope-miss", 1, "oidc-credential-cost-absent"},
+				{"retirement-absent", 10, bytes.Repeat([]byte{0x77}, 16)},
+				{"foreign-retirement-tenant", 10, foreignRetirement[:16]},
+			} {
+				miss := slices.Clone(proof)
+				miss[mismatch.index] = mismatch.value
+				measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/sso-ack/"+mode.name+"/"+mismatch.name, mode.sql, miss, mode.work, nil, 0)
+			}
+		}
+		var consumerBefore []byte
+		const consumerScopeSnapshot = `SELECT jsonb_agg(to_jsonb(u) ORDER BY consumer_id)
+ FROM sso_providers.provider_deletion_consumers u WHERE cascade_id=$1 AND generation=1`
+		if err := tx.QueryRow(ctx, consumerScopeSnapshot, cascade[:16]).Scan(&consumerBefore); err != nil {
+			t.Fatal("retain exact nine-consumer predecessor before acknowledgement update samples", err)
+		}
+		application := sha256.Sum256(fmt.Appendf(nil, "oidc-credential-cost-sso-application-%d", scope.number))
+		var at time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		wire := bytes.Repeat([]byte{0x71}, 375)
+		update := []any{cascade[:16], "1", int64(contract.Version), contract.Fingerprint[:], application[:16], at, int64(7), wire, retirement[:16]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/sso-ack/update", updateProviderDeletionSSOOIDCAcknowledgementSQL, update, true, nil, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"cascade-miss", 0, bytes.Repeat([]byte{0x78}, 16)},
+			{"contract-miss", 3, bytes.Repeat([]byte{0x79}, 32)},
+		} {
+			miss := slices.Clone(update)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/sso-ack/update/"+mismatch.name, updateProviderDeletionSSOOIDCAcknowledgementSQL, miss, true, nil, 0)
+		}
+		var restored []byte
+		if err := tx.QueryRow(ctx, consumerScopeSnapshot, cascade[:16]).Scan(&restored); err != nil || !bytes.Equal(consumerBefore, restored) {
+			t.Fatal("rollback-only acknowledgement update samples changed a consumer or sibling", err)
+		}
+		changed, err = tx.Exec(ctx, updateProviderDeletionSSOOIDCAcknowledgementSQL, update...)
+		if err != nil || changed.RowsAffected() != 1 {
+			t.Fatal("construct actual applied SQL row shape for retained-proof reads", err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT applied_at FROM sso_providers.provider_deletion_consumers WHERE cascade_id=$1 AND consumer_id='sso'`, cascade[:16]).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		applied := []any{fmt.Sprintf("%x", event[:]), "applied", application[:16], at, int64(7), wire, retirement[:16]}
+		measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/sso-ack/applied-read", selectProviderDeletionSSOOIDCAcknowledgementSQL, proof, false, applied, 1)
+		measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/sso-ack/applied-locked-work", lockProviderDeletionSSOOIDCAcknowledgementSQL, proof, true, applied, 1)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/sso-ack/update/already-applied", updateProviderDeletionSSOOIDCAcknowledgementSQL, update, true, nil, 0)
+		var siblings bool
+		if err := tx.QueryRow(ctx, `SELECT count(*)=8 AND bool_and(state='pending') FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=1 AND consumer_id<>'sso'`, cascade[:16]).Scan(&siblings); err != nil || !siblings {
+			t.Fatal("applied-row cost fixture changed another admitted consumer", err)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT oidc_sso_acknowledgement_scope; RELEASE SAVEPOINT oidc_sso_acknowledgement_scope"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.QueryRow(ctx, consumerScopeSnapshot, cascade[:16]).Scan(&restored); err != nil || !bytes.Equal(consumerBefore, restored) {
+			t.Fatal("acknowledgement read/write fixture retained provisional proof", err)
+		}
 	}
 	var retained int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM sso_providers.credentials`).Scan(&retained); err != nil || retained != installed {

@@ -55,6 +55,9 @@ type providerDeletionSessionAckPhase struct {
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.acknowledgesSSOOIDC() {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-sso-oidc-ack", Version: 1}
+	}
 	if p.oidcCredential != nil {
 		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-retire-oidc-credential", Version: 1}
 	}
@@ -105,6 +108,11 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.acknowledgesSSOOIDC() {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-sso-oidc-ack",
+			SchemaID: "sso-provider-deletion-apply-sso-oidc-ack-v1", SchemaVersion: 1,
+			RecordRequirement: identity.FeatureRecordRequired, SubjectRequirement: identity.FeatureSubjectUser, VersionPolicy: identity.FeatureVersionSequential}
+	}
 	if p.oidcCredential != nil {
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.retire-oidc-credential",
 			SchemaID: "sso-provider-deletion-retire-oidc-credential-v1", SchemaVersion: 1,
@@ -156,6 +164,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.acknowledgesSSOOIDC() {
+		return kernel.LifecyclePlan{EventType: "sso.provider_internal.applied.v1", AfterVersion: 1}
+	}
 	if p.oidcCredential != nil {
 		return kernel.LifecyclePlan{EventType: "sso.provider_oidc_credential.retired.v1", AfterVersion: 1}
 	}
@@ -202,6 +213,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.acknowledgesSSOOIDC() {
+		return "sso/provider-deletion-apply-sso-oidc-ack/v1"
+	}
 	if p.oidcCredential != nil {
 		return "sso/provider-deletion-retire-oidc-credential/v1"
 	}
@@ -252,6 +266,9 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 }
 
 func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.acknowledgesSSOOIDC() {
+		return "sso_provider_internal_settlement"
+	}
 	if p.oidcCredential != nil {
 		return "sso_provider_oidc_credential"
 	}
@@ -298,6 +315,9 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 			identity.FeatureField{Name: "provider.oidc-credential-original-rotation", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.oidcCredential.rotation)}},
 			identity.FeatureField{Name: "provider.oidc-credential-deletion-event", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: p.oidcCredential.event}})
 	}
+	if p.acknowledgesSSOOIDC() {
+		fields = append(fields, identity.FeatureField{Name: "provider.oidc-credential-retirement", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.oidcCredential.retirement)}})
+	}
 	if p.scimOrganization != nil {
 		fields = append([]identity.FeatureField(nil), p.scimOrganization.fields...)
 	}
@@ -338,7 +358,9 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	if p.audit != nil {
 		failedField = "provider.failed-audit-ack-command"
 	}
-	if p.oidcCredential != nil {
+	if p.acknowledgesSSOOIDC() {
+		failedField = "provider.failed-sso-oidc-ack-command"
+	} else if p.oidcCredential != nil {
 		failedField = "provider.failed-oidc-credential-retirement-command"
 	} else if p.scimOrganization != nil {
 		failedField = "provider.failed-scim-organization-ack-command"
@@ -438,6 +460,9 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 	var oidcCredential string
 	if p.oidcCredential != nil {
 		oidcCredential = string(p.oidcCredential.rotation) + "\x00" + p.oidcCredential.event
+	}
+	if p.acknowledgesSSOOIDC() {
+		oidcCredential += "\x00" + string(p.oidcCredential.retirement)
 	}
 	wire, err := json.Marshal(struct {
 		Namespace           string
@@ -582,6 +607,9 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 		strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed))
 	if p.oidcCredential != nil {
 		selector = append(append(selector, 0), p.oidcCredential.rotation...)
+	}
+	if p.acknowledgesSSOOIDC() {
+		selector = append(append(selector, 0), p.oidcCredential.retirement...)
 	}
 	if p.orgRoles != nil {
 		selector = append(selector, 0)
@@ -749,6 +777,9 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 	if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, b, true); err != nil {
 		return err
 	}
+	if p.acknowledgesSSOOIDC() {
+		return p.checkSSOOIDCAcknowledgement(ctx, w)
+	}
 	if p.oidcCredential != nil {
 		return p.checkOIDCCredentialRetirement(ctx, w)
 	}
@@ -777,6 +808,9 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 	if p.oidcCredential != nil {
 		if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, p.binding, true); err != nil {
 			return identity.FeatureReceipt{}, err
+		}
+		if p.acknowledgesSSOOIDC() {
+			return p.applySSOOIDCAcknowledgement(ctx, w)
 		}
 		return p.applyOIDCCredentialRetirement(ctx, w)
 	}

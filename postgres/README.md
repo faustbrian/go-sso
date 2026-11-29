@@ -892,6 +892,19 @@ active provider, different history, and either a current or frozen legal hold.
 It preserves the rotation receipt and all consumer states. Retry an uncertain
 commit with the same arguments to recover the original retirement result.
 
+To settle SSO's own consumer for that profile, first complete both phases of
+`ProviderDeletionSSOConsumerMigrationSource` after the SCIM organization
+consumer migration. Select `WithProviderDeletionSSOOIDCAcknowledgement` with
+the SSO signing key and retained verification keys. The operator who retired
+the credential passes both original native command IDs to
+`ApplyProviderDeletionSSOOIDCAcknowledgement`. Keep the original request-key
+and envelope verification material until recovery is no longer required.
+The never-enabled history proves that SSO login, logout and its encrypted
+preparation, runtime directory synchronization and provider token custody did
+not begin. That does not settle SCIM or any other independent owner. An
+uncertain commit returns no proof; repeat the same input to recover the
+original signed acknowledgement. The provider remains deletion-pending.
+
 Install the existing provider protocol and enablement histories and the
 organization and SSO provider-role source projections. Apply
 `organization/postgres.ProviderRoleSourceDeletionMigrationSource`,

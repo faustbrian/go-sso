@@ -7,9 +7,15 @@ import (
 	identity "github.com/faustbrian/go-identity"
 )
 
-// Verify both the signed event and the native row that owns it. The proof
-// codec alone does not say which command applied the consumer.
 func verifyProviderDeletionSCIMOrganizationProof(stored storedProviderDeletionSCIMConsumer, expected identity.LifecycleAcknowledgementSpecV1,
+	command identity.CommandID, keys map[uint32]identity.LifecycleAcknowledgementEvidenceKey,
+) (identity.LifecycleAcknowledgementV1, error) {
+	return verifySignedProviderDeletionConsumerProof(stored, expected, command, keys)
+}
+
+// The signed event must match the native row that owns it. The proof codec
+// alone does not say which command applied the consumer.
+func verifySignedProviderDeletionConsumerProof(stored storedProviderDeletionSCIMConsumer, expected identity.LifecycleAcknowledgementSpecV1,
 	command identity.CommandID, keys map[uint32]identity.LifecycleAcknowledgementEvidenceKey,
 ) (identity.LifecycleAcknowledgementV1, error) {
 	var zero identity.LifecycleAcknowledgementV1

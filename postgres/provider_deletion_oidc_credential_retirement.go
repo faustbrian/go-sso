@@ -60,8 +60,13 @@ func (s *ProviderService) RetireProviderOIDCCredential(ctx context.Context, prov
 }
 
 type providerDeletionOIDCCredentialWork struct {
-	rotation identity.CommandID
-	event    string
+	rotation   identity.CommandID
+	retirement identity.CommandID
+	event      string
+}
+
+func (p *providerDeletionSessionAckPhase) acknowledgesSSOOIDC() bool {
+	return p.oidcCredential != nil && p.oidcCredential.retirement != ""
 }
 
 func (p *providerDeletionSessionAckPhase) oidcCredentialScopeArgs() []any {
@@ -76,13 +81,15 @@ func (p *providerDeletionSessionAckPhase) oidcCredentialScopeArgs() []any {
 // Native enablement advances the version, so creation at 1, first rotation at
 // 2, and the permanent deletion at 3 exclude that path. The initial rotation's
 // credential effect and command are durably anchored to the exact provider.
-const selectProviderOIDCCredentialRetirementSQL = `SELECT c.trigger_event_id` + providerDeletionOriginalSourceSQL + `
+const providerOIDCCredentialDeletionScopeSQL = providerDeletionOriginalSourceSQL + `
  AND p.protocol='oidc' AND c.aggregate_version=3 AND p.enablement_credential_generation IS NULL
  AND NOT p.deletion_legal_hold AND NOT c.legal_hold AND p.deletion_legal_hold_version>=c.legal_hold_version
- AND u.consumer_id='sso' AND u.state='pending' AND u.contract_version=$7 AND u.contract_fingerprint=$8
+ AND u.consumer_id='sso' AND u.contract_version=$7 AND u.contract_fingerprint=$8
  AND EXISTS (SELECT 1 FROM sso_providers.credential_effects r JOIN identity.commands j
  ON j.command_id=$9 AND j.tenant_id=r.tenant_id AND j.purpose='identity.sso.provider.credentials-rotate' AND j.state='committed'
  WHERE r.command_id=$10 AND (r.tenant_id,r.organization_id,r.provider_id)=(p.tenant_id,p.organization_id,p.provider_id) AND r.generation=1)`
+
+const selectProviderOIDCCredentialRetirementSQL = `SELECT c.trigger_event_id` + providerOIDCCredentialDeletionScopeSQL + ` AND u.state='pending'`
 
 const lockProviderOIDCCredentialRetirementSQL = selectProviderOIDCCredentialRetirementSQL + ` FOR UPDATE OF p FOR SHARE OF c,e,u`
 
