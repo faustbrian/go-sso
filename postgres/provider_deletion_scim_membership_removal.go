@@ -39,6 +39,26 @@ type ProviderDeletionSCIMMembershipTarget struct {
 func (s *ProviderService) RemoveProviderSCIMMembership(ctx context.Context, provider sso.ProviderID,
 	cascade organization.CascadeID, generation uint64, target ProviderDeletionSCIMMembershipTarget, failed identity.CommandID,
 ) (identity.CommandResult, error) {
+	return s.withdrawProviderSCIMMembership(ctx, provider, cascade, generation, target, failed, false)
+}
+
+// RetireProviderSCIMMembershipSource withdraws one exact contribution under its
+// retained managed SCIM removal policy while another current grant remains.
+// Another connection of the deleted provider qualifies here only to keep the
+// existing member intact until the last-source operation. If this is the last
+// current grant, use RemoveProviderSCIMMembership instead. The service must be
+// selected with WithProviderDeletionSCIMRetirement and authenticate a current
+// deletion operator. Retry unknown commits with identical arguments; failed
+// identifies a proved noncommit of this operation and target.
+func (s *ProviderService) RetireProviderSCIMMembershipSource(ctx context.Context, provider sso.ProviderID,
+	cascade organization.CascadeID, generation uint64, target ProviderDeletionSCIMMembershipTarget, failed identity.CommandID,
+) (identity.CommandResult, error) {
+	return s.withdrawProviderSCIMMembership(ctx, provider, cascade, generation, target, failed, true)
+}
+
+func (s *ProviderService) withdrawProviderSCIMMembership(ctx context.Context, provider sso.ProviderID,
+	cascade organization.CascadeID, generation uint64, target ProviderDeletionSCIMMembershipTarget, failed identity.CommandID, sourceOnly bool,
+) (identity.CommandResult, error) {
 	var zero identity.CommandResult
 	parsed, err := s.parseProviderDeletionOrganizationInput(ctx, provider, cascade, generation, target.ContributionVersion, failed)
 	if err != nil {
@@ -78,7 +98,7 @@ func (s *ProviderService) RemoveProviderSCIMMembership(ctx context.Context, prov
 	if err != nil {
 		return zero, providerError(ctx, err)
 	}
-	phase.scimMembership = &providerDeletionSCIMMembershipWork{scope: scope, fields: fields}
+	phase.scimMembership = &providerDeletionSCIMMembershipWork{scope: scope, fields: fields, sourceOnly: sourceOnly}
 	result, err := phase.execute(ctx)
 	if err != nil {
 		return result, err
@@ -90,9 +110,11 @@ func (s *ProviderService) RemoveProviderSCIMMembership(ctx context.Context, prov
 }
 
 type providerDeletionSCIMMembershipWork struct {
-	scope  organizationpg.SSOProviderDeletionDirectoryMembershipRemovalScope
-	fields []identity.FeatureField
-	result organizationpg.SSOProviderDeletionDirectoryMembershipRemovalResult
+	scope        organizationpg.SSOProviderDeletionDirectoryMembershipRemovalScope
+	fields       []identity.FeatureField
+	sourceOnly   bool
+	result       organizationpg.SSOProviderDeletionDirectoryMembershipRemovalResult
+	sourceResult organizationpg.SSOProviderDeletionDirectoryMembershipSourceRetirementResult
 }
 
 func (p providerDeletionSCIMMembershipWork) appendSelector(selector []byte) []byte {
@@ -147,7 +169,13 @@ func (p *providerDeletionSessionAckPhase) RequireSSOProviderDeletionDirectoryMem
 	if err := p.requireSCIMMembershipSource(rows, s); err != nil {
 		return err
 	}
-	if err := p.service.deletionSCIM.RequireSSOProviderDeletionManagedMembershipRemovalPolicy(ctx, w, p, c, scimMembershipPolicyScope(s)); err != nil {
+	policyScope := scimMembershipPolicyScope(s)
+	if p.scimMembership.sourceOnly {
+		err = p.service.deletionSCIM.RequireSSOProviderDeletionManagedMembershipSourceRetirementPolicy(ctx, w, p, c, policyScope)
+	} else {
+		err = p.service.deletionSCIM.RequireSSOProviderDeletionManagedMembershipRemovalPolicy(ctx, w, p, c, policyScope)
+	}
+	if err != nil {
 		return err
 	}
 	return requireProviderAdminSessionDeadline(ctx, w, p.admission, true)
@@ -174,15 +202,34 @@ func (p *providerDeletionSessionAckPhase) requireSCIMMembershipSource(rows *kern
 	return nil
 }
 
-func (p *providerDeletionSessionAckPhase) applySCIMMembershipRemoval(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
+func (p *providerDeletionSessionAckPhase) applySCIMMembershipWithdrawal(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	if err := requireProviderAdminSessionIdentity(ctx, w, p, c, p.service.config, p.admission, p.binding); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	work := p.scimMembership
+	if work.sourceOnly {
+		result, err := p.service.config.Organizations.RetireSSOProviderDirectoryMembershipSource(ctx, w, p, c, work.scope, p.admission.organization)
+		if err != nil {
+			return identity.FeatureReceipt{}, err
+		}
+		work.sourceResult = result
+		return identity.FeatureReceipt{Operation: p.operation(), BeforeVersion: work.scope.ExpectedVersion, AfterVersion: result.Version}, nil
+	}
 	result, err := p.service.config.Organizations.RemoveSSOProviderDirectoryMembership(ctx, w, p, c, work.scope, p.admission.organization)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	work.result = result
 	return identity.FeatureReceipt{Operation: p.operation(), BeforeVersion: work.scope.ExpectedVersion, AfterVersion: result.Version}, nil
+}
+
+func (p *providerDeletionSessionAckPhase) checkSCIMMembershipWithdrawal(ctx context.Context, w kernel.Work, c identity.Command) error {
+	if err := requireProviderAdminSessionIdentity(ctx, w, p, c, p.service.config, p.admission, p.binding); err != nil {
+		return err
+	}
+	work := p.scimMembership
+	if work.sourceOnly {
+		return p.service.config.Organizations.RequireSSOProviderDirectoryMembershipSourceRetirement(ctx, w, p, c, work.scope, p.admission.organization, work.sourceResult)
+	}
+	return p.service.config.Organizations.RequireSSOProviderDirectoryMembershipRemoval(ctx, w, p, c, work.scope, p.admission.organization, work.result)
 }

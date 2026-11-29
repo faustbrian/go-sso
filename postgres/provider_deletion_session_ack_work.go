@@ -64,6 +64,9 @@ func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescrip
 		return organizationpg.SSOProviderDeletionDirectoryTeamGrantRetirementDescriptor()
 	}
 	if p.scimMembership != nil {
+		if p.scimMembership.sourceOnly {
+			return organizationpg.SSOProviderDeletionDirectoryMembershipSourceRetirementDescriptor()
+		}
 		return organizationpg.SSOProviderDeletionDirectoryMembershipRemovalDescriptor()
 	}
 	if p.scimSettlement != nil {
@@ -108,6 +111,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 		return organizationpg.SSOProviderDeletionDirectoryTeamGrantRetirementOperation()
 	}
 	if p.scimMembership != nil {
+		if p.scimMembership.sourceOnly {
+			return organizationpg.SSOProviderDeletionDirectoryMembershipSourceRetirementOperation()
+		}
 		return organizationpg.SSOProviderDeletionDirectoryMembershipRemovalOperation()
 	}
 	if p.scimSettlement != nil {
@@ -151,6 +157,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 		return p.scimDirectoryTeam.scope.Transition()
 	}
 	if p.scimMembership != nil {
+		if p.scimMembership.sourceOnly {
+			return organizationpg.SSOProviderDeletionDirectoryMembershipSourceRetirementTransition(p.scimMembership.scope)
+		}
 		return p.scimMembership.scope.Transition()
 	}
 	if p.scimSettlement != nil {
@@ -191,6 +200,9 @@ func (p *providerDeletionSessionAckPhase) profile() string {
 		return "sso/provider-deletion-retire-scim-directory-team-grant/v1"
 	}
 	if p.scimMembership != nil {
+		if p.scimMembership.sourceOnly {
+			return "sso/provider-deletion-retire-scim-membership-source/v1"
+		}
 		return "sso/provider-deletion-remove-scim-membership/v1"
 	}
 	if p.scimSettlement != nil {
@@ -235,6 +247,9 @@ func (p *providerDeletionSessionAckPhase) subjectType() string {
 		return "directory_team_grant_retirement"
 	}
 	if p.scimMembership != nil {
+		if p.scimMembership.sourceOnly {
+			return "directory_membership_source_retirement"
+		}
 		return "directory_membership_removal"
 	}
 	if p.scimSettlement != nil {
@@ -306,6 +321,8 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 		failedField = "provider.failed-scim-membership-grant-retirement-command"
 	} else if p.scimDirectoryTeam != nil {
 		failedField = "provider.failed-scim-directory-team-retirement-command"
+	} else if p.scimMembership != nil && p.scimMembership.sourceOnly {
+		failedField = "provider.failed-scim-membership-source-retirement-command"
 	} else if p.scimMembership != nil {
 		failedField = "provider.failed-scim-membership-removal-command"
 	} else if p.scimSettlement != nil {
@@ -694,10 +711,7 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 		return p.checkSCIMDirectoryTeamRetirement(ctx, w, c)
 	}
 	if p.scimMembership != nil {
-		if err := requireProviderAdminSessionIdentity(ctx, w, p, c, p.service.config, p.admission, b); err != nil {
-			return err
-		}
-		return p.service.config.Organizations.RequireSSOProviderDirectoryMembershipRemoval(ctx, w, p, c, p.scimMembership.scope, p.admission.organization, p.scimMembership.result)
+		return p.checkSCIMMembershipWithdrawal(ctx, w, c)
 	}
 	if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, b, true); err != nil {
 		return err
@@ -734,7 +748,7 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 		return p.applySCIMDirectoryTeamRetirement(ctx, w, c)
 	}
 	if p.scimMembership != nil {
-		return p.applySCIMMembershipRemoval(ctx, w, c)
+		return p.applySCIMMembershipWithdrawal(ctx, w, c)
 	}
 	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
 		return identity.FeatureReceipt{}, err

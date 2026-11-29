@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Retire a non-final managed SCIM membership grant from a deleted provider
+  without interrupting access before the authorized last-source removal.
+
 - Sign and apply the independent SCIM organization acknowledgement only after
   both protected directory grant inventories are exhausted. Recover the
   original signed proof after an uncertain commit.

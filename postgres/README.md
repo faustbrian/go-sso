@@ -1137,6 +1137,13 @@ surviving contribution from a distinct active provider; another connection of
 the deleted provider does not qualify. Both actions use the original native
 journal for replay. An empty observation is never a settlement receipt.
 
+If two managed connections of the same deleted provider contributed to an
+ordinary member, call `RetireProviderSCIMMembershipSource` on a prepared
+target while another current grant remains. The selected connection must
+retain its remove-membership policy. This retires only the selected source;
+then use `RemoveProviderSCIMMembership` on the last source to revoke scoped
+membership access. Each operation has distinct original-command recovery.
+
 To acknowledge the directory consumer, install both phases of
 `ProviderDeletionSCIMOrganizationConsumerMigrationSource` after validating the
 SCIM core consumer migration. Install the organization inventory guards and
