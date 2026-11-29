@@ -553,6 +553,7 @@ func TestNativeProviderDeletionSessionCacheBatchRetainsConfirmedPrefix(t *testin
 	installSAMLIDPStorage(t, f, sessionpg.SSOProviderDeletionAcknowledgementMigrationSource{Schema: "organization_sessions", Version: 869})
 	installSAMLIDPStorage(t, f, ssopg.ProviderDeletionSessionConsumerMigrationSource{Version: 870, ValidationVersion: 871})
 	installSAMLIDPStorage(t, f, ssopg.ProviderDeletionSessionCacheProgressMigrationSource{Version: 872})
+	installSAMLIDPStorage(t, f, ssopg.ProviderDeletionSessionCacheConsumerMigrationSource{Version: 873, ValidationVersion: 874})
 	key, err := identity.NewLifecycleAcknowledgementEvidenceKey(7, [32]byte{0x71, 0x28, 0x39})
 	if err != nil {
 		t.Fatal(err)
@@ -560,17 +561,9 @@ func TestNativeProviderDeletionSessionCacheBatchRetainsConfirmedPrefix(t *testin
 	config := ssopg.ProviderDeletionSessionAcknowledgementConfig{
 		CurrentKeyVersion: 7, Keys: map[uint32]identity.LifecycleAcknowledgementEvidenceKey{7: key},
 	}
-	reconstruct := func() *ssopg.ProviderService {
+	selectService := func(base *ssopg.ProviderService, deny bool) *ssopg.ProviderService {
 		t.Helper()
-		base, err := ssopg.NewProviderService(f.pool, x.start.enable.config, f.auth(string(tenant), "owner"), "127.0.0.1")
-		if err != nil {
-			t.Fatal("reconstruct the original provider administrator", err)
-		}
-		base, err = base.ForOrganization(string(profile.OrganizationID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		selected := selectProviderDeletionSessionSourceManifest(t, nativeProviderDeletionService(t, base, false))
+		selected := selectProviderDeletionSessionSourceManifest(t, nativeProviderDeletionService(t, base, deny))
 		selected, err = selected.WithProviderDeletionSessionSettlement()
 		if err != nil {
 			t.Fatal("select native session settlement", err)
@@ -584,6 +577,18 @@ func TestNativeProviderDeletionSessionCacheBatchRetainsConfirmedPrefix(t *testin
 			t.Fatal("select provider-owner application of the original receipt", err)
 		}
 		return selected
+	}
+	reconstruct := func() *ssopg.ProviderService {
+		t.Helper()
+		base, err := ssopg.NewProviderService(f.pool, x.start.enable.config, f.auth(string(tenant), "owner"), "127.0.0.1")
+		if err != nil {
+			t.Fatal("reconstruct the original provider administrator", err)
+		}
+		base, err = base.ForOrganization(string(profile.OrganizationID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return selectService(base, false)
 	}
 	admin := reconstruct()
 	deleted, err := admin.ProviderDelete(ctx, sso.ProviderDeleteRequest{ProviderID: string(profile.ProviderID), ExpectedVersion: profile.ProviderVersion})
@@ -653,6 +658,46 @@ func TestNativeProviderDeletionSessionCacheBatchRetainsConfirmedPrefix(t *testin
 		}
 		return selected
 	}
+	selectCacheClosure := func(base *ssopg.ProviderService, boundary *nativeProviderDeletionCacheInvalidator) *ssopg.ProviderService {
+		t.Helper()
+		selected, err := base.WithProviderDeletionSessionCacheInvalidation(boundary)
+		if err != nil {
+			t.Fatal("select the exact cache projection for consumer application", err)
+		}
+		selected, err = selected.WithProviderDeletionSessionCacheConsumerApplication()
+		if err != nil {
+			t.Fatal("select the independent cache consumer application", err)
+		}
+		return selected
+	}
+	readClosureState := func() []byte {
+		t.Helper()
+		var state []byte
+		if err := f.pool.Raw().QueryRow(ctx, `SELECT jsonb_build_object(
+ 'consumers',(SELECT jsonb_agg(to_jsonb(u) ORDER BY u.consumer_id) FROM sso_providers.provider_deletion_consumers u WHERE u.cascade_id=$1),
+ 'commands',(SELECT jsonb_agg(to_jsonb(j) ORDER BY j.command_id) FROM identity.commands j),
+ 'audits',(SELECT jsonb_agg(to_jsonb(a) ORDER BY to_jsonb(a)::text) FROM audit.records a),
+ 'events',(SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM outbox_messages m))`, rawCascade).Scan(&state); err != nil {
+			t.Fatal("observe cache consumer application and native command effects", err)
+		}
+		return state
+	}
+	assertClosureRejected := func(service *ssopg.ProviderService, provider sso.ProviderID, cascade organization.CascadeID, generation uint64, want error) {
+		t.Helper()
+		before := readClosureState()
+		calls := append([]nativeProviderDeletionCacheKey(nil), cache.calls...)
+		defer clear(before)
+		result, err := service.ApplyProviderDeletionSessionCacheAcknowledgement(ctx, provider, cascade, generation, "")
+		if !errors.Is(err, want) || !reflect.DeepEqual(result, ssopg.ProviderDeletionSessionCacheConsumerApplicationResult{}) {
+			t.Fatal("premature or unauthorized cache application must return no provisional acknowledgement", err)
+		}
+		after := readClosureState()
+		defer clear(after)
+		if !bytes.Equal(before, after) || !reflect.DeepEqual(calls, cache.calls) || x.posts.Load() != 2 {
+			t.Fatal("rejected cache application changed a consumer, reserved a command or performed external IO")
+		}
+	}
+	assertClosureRejected(selectCacheClosure(reconstruct(), cache), profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, sso.ErrConflict)
 	assertNativeProgress := func(progress ssopg.ProviderDeletionSessionCacheProgress, checkpoint identity.CommandResult) {
 		t.Helper()
 		rawCommand := nativeSAMLRetirementIDBytes(t, string(checkpoint.Binding.CommandID))
@@ -741,6 +786,7 @@ func TestNativeProviderDeletionSessionCacheBatchRetainsConfirmedPrefix(t *testin
 		t.Fatal("the authorized native successor must commit only the original confirmed prefix without repeating either cache effect", err)
 	}
 	assertNativeProgress(partial.Progress, partial.Checkpoint)
+	assertClosureRejected(selectCacheClosure(reconstruct(), cache), profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, sso.ErrConflict)
 	settled, err := selectCache().SettleProviderDeletionSessionCacheBatch(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
 		ssopg.ProviderDeletionSessionCacheInvalidationQuery{Limit: 2, ExpectedRevision: 1})
 	wantFinal := ssopg.ProviderDeletionSessionCacheProgress{Revision: 2, InvalidatedCount: 2, After: page.Targets[1].IssuanceCommandID, Exhausted: true}
@@ -750,6 +796,143 @@ func TestNativeProviderDeletionSessionCacheBatchRetainsConfirmedPrefix(t *testin
 		t.Fatal("a reconstructed retry must revisit only the unconfirmed second target and advance the native row to revision two", err)
 	}
 	assertNativeProgress(settled.Progress, settled.Checkpoint)
+	for _, scope := range []struct {
+		provider   sso.ProviderID
+		cascade    organization.CascadeID
+		generation uint64
+	}{
+		{"another-provider", deleted.Cascade.CascadeID, deleted.Cascade.Generation},
+		{profile.ProviderID, organization.CascadeID(commandID(t)), deleted.Cascade.Generation},
+		{profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation + 1},
+	} {
+		assertClosureRejected(selectCacheClosure(reconstruct(), cache), scope.provider, scope.cascade, scope.generation, sso.ErrForbidden)
+	}
+	deniedClosure := selectCacheClosure(selectService(reconstruct(), true), cache)
+	assertClosureRejected(deniedClosure, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, sso.ErrForbidden)
+	foreignCache := &nativeProviderDeletionCacheInvalidator{digest: [32]byte{0x95}}
+	assertClosureRejected(selectCacheClosure(reconstruct(), foreignCache), profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, sso.ErrConflict)
+	if len(foreignCache.calls) != 0 {
+		t.Fatal("a foreign projection must not perform cache IO during consumer application")
+	}
+	readClosureAuthority := func() []byte {
+		t.Helper()
+		var state []byte
+		if err := f.pool.Raw().QueryRow(ctx, `SELECT jsonb_build_object(
+ 'provider',(SELECT to_jsonb(p) FROM sso_providers.providers p WHERE p.tenant_id=$1 AND p.provider_id=$2),
+ 'cascade',(SELECT to_jsonb(c) FROM sso_providers.provider_deletion_cascades c WHERE c.cascade_id=$3),
+ 'other_consumers',(SELECT jsonb_agg(to_jsonb(u) ORDER BY u.consumer_id) FROM sso_providers.provider_deletion_consumers u WHERE u.cascade_id=$3 AND u.consumer_id<>'identity/session/valkey'),
+ 'manifest',(SELECT to_jsonb(m) FROM sso_providers.provider_deletion_session_source_manifests m WHERE m.cascade_id=$3),
+ 'session_progress',(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.stream) FROM sso_providers.provider_deletion_session_progress p WHERE p.cascade_id=$3),
+ 'cache_progress',(SELECT to_jsonb(p) FROM sso_providers.provider_deletion_session_cache_progress p WHERE p.cascade_id=$3),
+ 'session_receipt',(SELECT to_jsonb(a) FROM organization_sessions.sso_provider_deletion_acknowledgements a WHERE a.tenant_id=$1 AND a.cascade_id=$3),
+ 'revocation_links',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.issuance_command_id) FROM sso_providers.provider_deletion_session_revocation_links l WHERE l.cascade_id=$3),
+ 'sessions',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.session_id) FROM organization_sessions.sessions s WHERE s.tenant_id=$1),
+ 'families',(SELECT jsonb_agg(to_jsonb(g) ORDER BY g.family_id) FROM organization_sessions.families g WHERE g.tenant_id=$1),
+ 'issuances',(SELECT jsonb_agg(to_jsonb(i) ORDER BY i.command_id) FROM organization_sessions.session_issuances i WHERE i.tenant_id=$1),
+ 'revocations',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.command_id) FROM organization_sessions.session_revocations r WHERE r.tenant_id=$1))`, tenant, profile.ProviderID, rawCascade).Scan(&state); err != nil {
+			t.Fatal("observe the original checkpoint, session proof and independently pending consumers before cache application", err)
+		}
+		return state
+	}
+	closureAuthority := readClosureAuthority()
+	defer clear(closureAuthority)
+	assertClosureAuthority := func() {
+		t.Helper()
+		after := readClosureAuthority()
+		defer clear(after)
+		if !bytes.Equal(closureAuthority, after) || x.posts.Load() != 2 ||
+			!reflect.DeepEqual(cache.calls, []nativeProviderDeletionCacheKey{firstKey, secondKey, secondKey}) ||
+			!cache.entries[operatorKey] || len(cache.entries) != 1 {
+			t.Fatal("cache application changed the original session proof, checkpoint, siblings, sentinel or performed external IO")
+		}
+	}
+	lossPool, fault := providerLossPool(t, f, "UPDATE sso_providers.provider_deletion_consumers")
+	lossBase, err := ssopg.NewProviderService(lossPool, x.start.enable.config, f.auth(string(tenant), "owner"), "127.0.0.1")
+	if err != nil {
+		t.Fatal("compose cache application through the native lost-COMMIT-response boundary", err)
+	}
+	lossBase, err = lossBase.ForOrganization(string(profile.OrganizationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost, err := selectCacheClosure(selectService(lossBase, false), cache).ApplyProviderDeletionSessionCacheAcknowledgement(ctx,
+		profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, "")
+	var unknown identity.UnknownCommitError
+	if !fault.seen.Load() || !fault.lost.Load() || !errors.As(err, &unknown) || unknown.CommandID == "" ||
+		lost.Command.Outcome != identity.CommitOutcomeUnknown || lost.Command.Binding.CommandID != unknown.CommandID || lost.Acknowledgement.Valid() {
+		t.Fatal("a lost native COMMIT reply must retain only the unknown command without exposing a provisional cache acknowledgement", err)
+	}
+	assertClosureAuthority()
+	result, err := selectCacheClosure(reconstruct(), cache).ApplyProviderDeletionSessionCacheAcknowledgement(ctx,
+		profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, "")
+	if err != nil || result.Command.Validate() != nil || result.Command.Outcome != identity.CommitOutcomeCommitted ||
+		result.Command.Binding != lost.Command.Binding || result.Command.Binding.CommandID != unknown.CommandID ||
+		result.Command.Feature == nil || result.Command.Feature.BeforeVersion != 0 || result.Command.Feature.AfterVersion != 1 ||
+		!result.Acknowledgement.Valid() {
+		t.Fatal("recover the exact committed native cache application and its authenticated acknowledgement", err)
+	}
+	wire, err := result.Acknowledgement.MarshalBinary()
+	if err != nil {
+		t.Fatal("marshal the committed native cache acknowledgement", err)
+	}
+	defer clear(wire)
+	verified, err := identity.ParseLifecycleAcknowledgementV1(wire, key)
+	if err != nil {
+		t.Fatal("authenticate the native cache acknowledgement with the independently supplied evidence key", err)
+	}
+	record, original := verified.Record(), ack.Receipt.Acknowledgement.Record()
+	if record.CascadeID != original.CascadeID || record.Generation != deleted.Cascade.Generation || record.ConsumerID != "identity/session/valkey" ||
+		record.ContractVersion != 1 || record.EventProfile != original.EventProfile || record.EventID != original.EventID ||
+		record.EventSchemaMajor != original.EventSchemaMajor || record.EventSchemaMinor != original.EventSchemaMinor ||
+		record.CheckpointVersion != wantFinal.Revision || record.MutationVersion != wantFinal.Revision ||
+		record.Status != identity.LifecycleAcknowledgementApplied || record.LimitationCode != "" || record.EvidenceKeyVersion != 7 {
+		t.Fatal("the authenticated cache acknowledgement must bind only the exact admitted contract, trigger and exhausted checkpoint revision")
+	}
+	rawOwner := nativeSAMLRetirementIDBytes(t, string(result.Command.Binding.CommandID))
+	rawCheckpoint := nativeSAMLRetirementIDBytes(t, string(settled.Checkpoint.Binding.CommandID))
+	defer clear(rawOwner)
+	defer clear(rawCheckpoint)
+	var durableWire []byte
+	var applied bool
+	if err := f.pool.Raw().QueryRow(ctx, `SELECT u.cache_acknowledgement,
+ u.state='applied' AND u.applied_command_id=$4 AND u.contract_version=1
+ AND j.state='committed' AND j.tenant_id=$1 AND p.last_command_id=$5
+ AND p.revision=2 AND p.invalidated_count=2 AND p.exhausted AND p.projection_digest=$6
+ AND p.session_ack_digest=$7 AND p.after_issuance=$8
+ AND (SELECT count(*)=7 AND bool_and(v.state='pending') FROM sso_providers.provider_deletion_consumers v
+  WHERE v.cascade_id=u.cascade_id AND v.generation=u.generation AND v.consumer_id NOT IN ('identity/session','identity/session/valkey'))
+ AND NOT EXISTS(SELECT 1 FROM outbox_messages WHERE topic='enterprise_provider.deleted.v1')
+ FROM sso_providers.provider_deletion_consumers u
+ JOIN identity.commands j ON j.command_id=u.applied_command_id
+ JOIN sso_providers.provider_deletion_session_cache_progress p ON (p.cascade_id,p.generation)=(u.cascade_id,u.generation)
+ WHERE u.cascade_id=$2 AND u.generation=$3::numeric AND u.consumer_id='identity/session/valkey'`,
+		tenant, rawCascade, deleted.Cascade.Generation, rawOwner, rawCheckpoint, cache.digest[:], original.Digest[:], secondCursor).Scan(&durableWire, &applied); err != nil || !applied || !bytes.Equal(durableWire, wire) {
+		t.Fatal("retain the exact signed wire and original committed checkpoint while all seven siblings remain pending", err)
+	}
+	defer clear(durableWire)
+	assertClosureAuthority()
+	finalClosure := readClosureState()
+	defer clear(finalClosure)
+	assertClosureRejected(deniedClosure, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, sso.ErrForbidden)
+	for range 2 {
+		replayed, err := selectCacheClosure(reconstruct(), cache).ApplyProviderDeletionSessionCacheAcknowledgement(ctx,
+			profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, "")
+		if err != nil || !reflect.DeepEqual(replayed.Command, result.Command) {
+			t.Fatal("reconstruction must replay the original committed native cache application command", err)
+		}
+		replayedWire, err := replayed.Acknowledgement.MarshalBinary()
+		if err != nil || !bytes.Equal(replayedWire, wire) {
+			t.Fatal("reconstruction must return the byte-identical original cache acknowledgement", err)
+		}
+		clear(replayedWire)
+		after := readClosureState()
+		unchanged := bytes.Equal(finalClosure, after)
+		clear(after)
+		if !unchanged {
+			t.Fatal("cache acknowledgement replay duplicated native command effects or rewrote consumer proof")
+		}
+		assertClosureAuthority()
+	}
 }
 
 type nativeProviderDeletionCacheKey struct {

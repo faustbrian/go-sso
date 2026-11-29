@@ -88,6 +88,12 @@ func (s *ProviderService) ListProviderDeletionSessionCacheTargets(ctx context.Co
 func (s *ProviderService) openProviderDeletionSessionCacheTargetScope(ctx context.Context, provider sso.ProviderID,
 	cascade organization.CascadeID, parsed identity.CascadeID, generation uint64,
 ) (providerDeletionSessionCacheTargetScope, error) {
+	return s.openProviderDeletionSessionCacheScope(ctx, provider, cascade, parsed, generation, true)
+}
+
+func (s *ProviderService) openProviderDeletionSessionCacheScope(ctx context.Context, provider sso.ProviderID,
+	cascade organization.CascadeID, parsed identity.CascadeID, generation uint64, requirePending bool,
+) (providerDeletionSessionCacheTargetScope, error) {
 	var zero providerDeletionSessionCacheTargetScope
 	manifest, err := s.ObserveProviderDeletionSessionSourceManifest(ctx, provider, cascade, generation)
 	if err != nil {
@@ -109,15 +115,17 @@ func (s *ProviderService) openProviderDeletionSessionCacheTargetScope(ctx contex
 	if !valid {
 		return zero, sso.ErrUnavailable
 	}
-	cache := s.deletion.ConsumerContracts["identity/session/valkey"]
-	var pending bool
-	err = s.pool.Raw().QueryRow(ctx, selectPendingProviderDeletionSessionCacheConsumerSQL, raw,
-		strconv.FormatUint(generation, 10), int64(cache.Version), cache.Fingerprint[:]).Scan(&pending)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !pending {
-		return zero, sso.ErrForbidden
-	}
-	if err != nil {
-		return zero, providerError(ctx, err)
+	if requirePending {
+		cache := s.deletion.ConsumerContracts["identity/session/valkey"]
+		var pending bool
+		err = s.pool.Raw().QueryRow(ctx, selectPendingProviderDeletionSessionCacheConsumerSQL, raw,
+			strconv.FormatUint(generation, 10), int64(cache.Version), cache.Fingerprint[:]).Scan(&pending)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !pending {
+			return zero, sso.ErrForbidden
+		}
+		if err != nil {
+			return zero, providerError(ctx, err)
+		}
 	}
 	store, err := sessionpg.NewRepository(s.pool, s.config.Session)
 	if err != nil {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sign and apply the exact exhausted provider session cache acknowledgement.
+  Recover the original receipt without calling Valkey or closing siblings.
+
 - Invalidate bounded exact provider session cache targets against one selected
   Valkey projection. Persist confirmed progress without skipping unknown
   replies or closing the cache consumer.

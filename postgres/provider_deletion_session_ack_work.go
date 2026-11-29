@@ -23,6 +23,7 @@ import (
 
 const providerDeletionSessionAckProfile = "sso/provider-deletion-session-ack/v1"
 const providerDeletionSessionApplyProfile = "sso/provider-deletion-apply-session-ack/v1"
+const providerDeletionSessionCacheApplyProfile = "sso/provider-deletion-apply-session-cache-ack/v1"
 const providerDeletionSessionAckSubject = "sso_provider_session_settlement"
 
 type providerDeletionSessionAckPhase struct {
@@ -35,9 +36,13 @@ type providerDeletionSessionAckPhase struct {
 	binding      identity.CommandBinding
 	command      identity.Command
 	applyReceipt bool
+	cache        *providerDeletionSessionCacheConsumerEvidence
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.cache != nil {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-session-cache-ack", Version: 1}
+	}
 	if p.applyReceipt {
 		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-session-ack", Version: 1}
 	}
@@ -49,6 +54,10 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.cache != nil {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-session-cache-ack",
+			SchemaID: "sso-provider-deletion-apply-session-cache-ack-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+	}
 	if p.applyReceipt {
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-session-ack",
 			SchemaID: "sso-provider-deletion-apply-session-ack-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
@@ -57,6 +66,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.cache != nil {
+		return kernel.LifecyclePlan{EventType: "sso.provider_session_cache.applied.v1", BeforeVersion: 0, AfterVersion: 1}
+	}
 	if p.applyReceipt {
 		return kernel.LifecyclePlan{EventType: "sso.provider_session_settlement.applied.v1", BeforeVersion: 0, AfterVersion: 1}
 	}
@@ -64,6 +76,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.cache != nil {
+		return providerDeletionSessionCacheApplyProfile
+	}
 	if p.applyReceipt {
 		return providerDeletionSessionApplyProfile
 	}
@@ -76,6 +91,9 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 
 func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	fields := p.scope.Fields()
+	if p.cache != nil {
+		fields = append(fields, p.cache.fields()...)
+	}
 	if p.failed == "" {
 		return fields
 	}
@@ -358,6 +376,9 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
+	if p.cache != nil {
+		return p.applyCacheReceipt(ctx, w)
+	}
 	evidence, err := p.service.lockProviderDeletionSessionAcknowledgementEvidence(ctx, w, sso.ProviderID(p.scope.ProviderID), p.raw, p.scope.Generation, p.applyReceipt)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
@@ -375,6 +396,9 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
 	if b, _, _, err := w.FeatureScope(p); err != nil || b != p.binding {
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}
+	}
+	if p.cache != nil {
+		return p.recoverCacheReceipt(ctx, w)
 	}
 	if p.applyReceipt {
 		return p.recoverSessionReceiptApplication(ctx, w)

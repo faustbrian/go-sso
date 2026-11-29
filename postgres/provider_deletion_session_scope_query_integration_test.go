@@ -681,7 +681,87 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 				updateProviderDeletionSessionCacheProgressSQL, miss, true, nil, 0)
 		}
 	}
-	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement, consumer application, cache-link and cache-checkpoint statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'"); err != nil {
+		t.Fatal(err)
+	}
+	closureHistory, err := (ProviderDeletionSessionCacheConsumerMigrationSource{Version: 418, ValidationVersion: 419}).Load(ctx)
+	if err != nil || len(closureHistory) != 2 {
+		t.Fatal("load actual cache consumer closure history", err)
+	}
+	for _, step := range closureHistory {
+		if _, err := tx.Exec(ctx, step.UpSQL()); err != nil {
+			t.Fatal("install cache consumer closure on populated native owners", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='1s'; SET LOCAL lock_timeout='1s'"); err != nil {
+		t.Fatal(err)
+	}
+	for i, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		digest := sha256.Sum256(fmt.Appendf(nil, "session-application-digest-%d", scope.number))
+		event := sha256.Sum256(fmt.Appendf(nil, "session-scope-event-%d", scope.number))
+		args := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:], digest[:], int64(contract.Version), contract.Fingerprint[:], projection[:]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-closure/partial-progress", selectProviderDeletionSessionCacheConsumerApplicationSQL,
+			args, false, nil, 0)
+		checkpoint := sha256.Sum256(fmt.Appendf(nil, "session-cache-closure-checkpoint-%d", scope.number))
+		if tag, err := tx.Exec(ctx, updateProviderDeletionSessionCacheProgressSQL, cascade[:16], "1", projection[:], digest[:], int64(2),
+			cacheCursors[i][0], int64(1), true, checkpoint[:16], int64(1), cacheCursors[i][0], int64(1)); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("prepare the exact exhausted cache checkpoint", scope.name, err)
+		}
+		modes := []struct {
+			name, sql string
+			work      bool
+		}{
+			{"open", selectProviderDeletionSessionCacheConsumerApplicationSQL, false},
+			{"lock", lockProviderDeletionSessionCacheConsumerApplicationSQL, true},
+			{"recovery", recoverProviderDeletionSessionCacheConsumerApplicationSQL, true},
+		}
+		for _, mode := range modes {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-closure/"+mode.name+"/pending", mode.sql,
+				args, mode.work, []any{"pending", nil, nil, nil, nil, fmt.Sprintf("%x", event), int64(2), checkpoint[:16]}, 1)
+		}
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"foreign-projection", 11, bytes.Repeat([]byte{0x78}, 32)}, {"cache-contract", 9, int64(2)},
+		} {
+			miss := slices.Clone(args)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-closure/open/"+mismatch.name,
+				selectProviderDeletionSessionCacheConsumerApplicationSQL, miss, false, nil, 0)
+		}
+		command := sha256.Sum256(fmt.Appendf(nil, "session-cache-closure-application-%d", scope.number))
+		at := time.Date(2026, time.November, 29, 12, 0, 0, 123456000, time.UTC)
+		// Only SQL shape is measured here; native acceptance verifies canonical
+		// authenticated acknowledgements independently of this synthetic corpus.
+		wire := bytes.Repeat([]byte{0x42}, 375)
+		update := []any{cascade[:16], "1", int64(contract.Version), contract.Fingerprint[:], command[:16], at, int64(7), wire}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-closure/work-update", updateProviderDeletionSessionCacheConsumerApplicationSQL,
+			update, true, nil, 1)
+		wrongContract := slices.Clone(update)
+		wrongContract[2] = int64(2)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-closure/work-update/contract-miss", updateProviderDeletionSessionCacheConsumerApplicationSQL,
+			wrongContract, true, nil, 0)
+		if _, err := tx.Exec(ctx, "SAVEPOINT session_cache_closure_applied"); err != nil {
+			t.Fatal(err)
+		}
+		if tag, err := tx.Exec(ctx, updateProviderDeletionSessionCacheConsumerApplicationSQL, update...); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("prepare exact applied cache consumer metadata", scope.name, err)
+		}
+		for _, mode := range modes {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-closure/"+mode.name+"/applied", mode.sql,
+				args, mode.work, []any{"applied", command[:16], at, int64(7), wire, fmt.Sprintf("%x", event), int64(2), checkpoint[:16]}, 1)
+		}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-closure/work-update/already-applied", updateProviderDeletionSessionCacheConsumerApplicationSQL,
+			update, true, nil, 0)
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_cache_closure_applied; RELEASE SAVEPOINT session_cache_closure_applied"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement, consumer application, cache-link, cache-checkpoint and cache-closure statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
 }
 
 func measureProviderDeletionSessionCacheLinkPage(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, want [][2][]byte) {
@@ -794,6 +874,20 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 			t.Fatal("read exact cache checkpoint predecessor", name, cacheBeforeErr)
 		}
 	}
+	closureMutation := sql == updateProviderDeletionSessionCacheConsumerApplicationSQL
+	const closureSnapshotSQL = `SELECT to_jsonb(u),jsonb_build_object(
+ 'siblings',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.consumer_id) FROM sso_providers.provider_deletion_consumers s
+ WHERE (s.cascade_id,s.generation)=(u.cascade_id,u.generation) AND s.consumer_id<>'identity/session/valkey'),
+ 'progress',(SELECT to_jsonb(p) FROM sso_providers.provider_deletion_session_cache_progress p
+ WHERE (p.cascade_id,p.generation)=(u.cascade_id,u.generation)))
+ FROM sso_providers.provider_deletion_consumers u
+ WHERE u.cascade_id=$1 AND u.generation=$2::numeric AND u.consumer_id='identity/session/valkey'`
+	var closureBefore, closureOthers []byte
+	if closureMutation {
+		if err := tx.QueryRow(ctx, closureSnapshotSQL, args[:2]...).Scan(&closureBefore, &closureOthers); err != nil {
+			t.Fatal("read exact cache consumer and sibling/checkpoint predecessors", name, err)
+		}
+	}
 	codecs := tx.Conn().TypeMap()
 	values, oids, formats, types := make([][]byte, len(args)), make([]uint32, len(args)), make([]int16, len(args)), make([]string, len(args))
 	if work {
@@ -851,6 +945,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 					wantOID = pgtype.TextOID
 				}
 				if sql == selectProviderDeletionSessionApplicationSQL && i != 4 {
+					wantOID = pgtype.TextOID
+				}
+				if sql == selectProviderDeletionSessionCacheConsumerApplicationSQL && i != 4 {
 					wantOID = pgtype.TextOID
 				}
 			}
@@ -936,6 +1033,23 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		if err := rows.Err(); err != nil || count != wantRows || rows.CommandTag().RowsAffected() != wantAffected {
 			t.Fatal("wrong settlement row cardinality", name, count, wantRows, rows.CommandTag(), err)
 		}
+		if closureMutation {
+			var current, others []byte
+			if err := tx.QueryRow(ctx, closureSnapshotSQL, args[:2]...).Scan(&current, &others); err != nil ||
+				!bytes.Equal(others, closureOthers) || wantAffected == 0 && !bytes.Equal(current, closureBefore) {
+				t.Fatal("cache closure mutation changed an unrelated owner or denied proof", name, err)
+			}
+			if wantAffected == 1 {
+				var exact bool
+				if err := tx.QueryRow(ctx, `SELECT state='applied' AND contract_version=$3 AND contract_fingerprint=$4
+ AND applied_command_id=$5 AND applied_at=$6 AND cache_ack_key_version=$7 AND cache_acknowledgement=$8
+ AND session_ack_command_id IS NULL AND session_ack_digest IS NULL
+ FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='identity/session/valkey'`, args...).Scan(&exact); err != nil || !exact {
+					t.Fatal("native closure update did not retain exact optional key/wire metadata", name, err)
+				}
+			}
+		}
 		if cacheMutation {
 			expected, expectedErr := cacheBefore, cacheBeforeErr
 			if wantAffected == 1 {
@@ -996,6 +1110,13 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		}
 		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_settlement_sample; RELEASE SAVEPOINT session_settlement_sample"); err != nil {
 			t.Fatal(err)
+		}
+		if closureMutation {
+			var current, others []byte
+			if err := tx.QueryRow(ctx, closureSnapshotSQL, args[:2]...).Scan(&current, &others); err != nil ||
+				!bytes.Equal(current, closureBefore) || !bytes.Equal(others, closureOthers) {
+				t.Fatal("rolled-back cache closure mutation changed a consumer or checkpoint", name, err)
+			}
 		}
 		if cacheMutation {
 			var actual storedProviderDeletionSessionCacheProgress

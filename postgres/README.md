@@ -1035,6 +1035,17 @@ projection identity remain fixed; a stale revision or different projection
 cannot advance. Exhaustion proves progress for this projection, not consumer
 acknowledgement or provider deletion.
 
+To close only the cache consumer, install both phases of
+`ProviderDeletionSessionCacheConsumerMigrationSource` and select
+`WithProviderDeletionSessionCacheConsumerApplication` on the same configured
+projection. `ApplyProviderDeletionSessionCacheAcknowledgement` requires its
+exhausted checkpoint and the exact applied session receipt. It signs and
+records the cache acknowledgement in one native command without calling
+Valkey. An uncertain commit does not return provisional evidence; repeat
+the same request to recover the original receipt. Keep the original signing
+key available for its retention period. This does not finalize the provider
+or update any other consumer.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,
