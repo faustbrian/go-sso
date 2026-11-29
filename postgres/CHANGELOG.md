@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Extend unstarted provider-login retirement to OAuth2 and SP-initiated SAML.
+  OAuth2 clears its original verifier; SAML retires the executable RelayState
+  binding without creating PKCE custody. The same hold and callback-claim
+  checks apply to all three protocols.
+
 - Let an authorized deletion owner retire one original OIDC sign-in after
   provider deletion if its callback has never been claimed. Retain terminal
   correlation and remove the executable binding and verifier. Held or

@@ -43,6 +43,9 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 		ProviderEnableMigrationSource{Version: 323},
 		LoginTransactionMigrationSource{Version: 324},
 		ProviderProtocolMigrationSource{Version: 330, ValidationVersion: 331},
+		LoginTransactionProtocolMigrationSource{Version: 332, ValidationVersion: 333},
+		ProviderSAMLProtocolMigrationSource{Version: 334, ValidationVersion: 335},
+		LoginTransactionSAMLProtocolMigrationSource{Version: 336, ValidationVersion: 337},
 		ProviderDeletionMigrationSource{Version: 410, ValidationVersion: 411},
 		ProviderDeletionAdmissionMigrationSource{Version: 412},
 	} {
@@ -62,11 +65,12 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 	const tenant, provider = "deletion-cost-hot", "deletion-cost-provider"
 	if tag, err := tx.Exec(ctx, `INSERT INTO sso_providers.providers
  (tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains,
- metadata_version,metadata_configuration_envelope,metadata_mapping_version,deletion_cascade_id)
+ metadata_version,metadata_configuration_envelope,metadata_mapping_version,deletion_cascade_id,protocol)
  SELECT CASE WHEN n<=16000 THEN $1::text ELSE 'deletion-cost-cold-'||(1+(n-16001)%100)::text END,
  'deletion-cost-org-'||scope::text,$2,sha256(convert_to('deletion-cost-issuer-'||n::text,'UTF8')),
  decode('01','hex'),1,1,3,decode('01','hex'),1,
- CASE WHEN scope%2=0 THEN substring(sha256(convert_to('deletion-cost-cascade-'||n::text,'UTF8')) FROM 1 FOR 16) END
+ CASE WHEN scope%2=0 THEN substring(sha256(convert_to('deletion-cost-cascade-'||n::text,'UTF8')) FROM 1 FOR 16) END,
+ CASE n WHEN 15998 THEN 'oauth2' WHEN 15996 THEN 'saml' ELSE 'oidc' END
  FROM (SELECT n,CASE WHEN n<=16000 THEN n ELSE 1+(n-16001)/100 END scope FROM generate_series(1,20000) n) population`, tenant, provider); err != nil || tag.RowsAffected() != 20000 {
 		t.Fatal("seed dense and sparse provider predecessors and tombstones", err)
 	}
@@ -138,6 +142,28 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
  FROM generate_series(1,20000) n) population`, tenant, provider); err != nil || tag.RowsAffected() != 20000 {
 		t.Fatal("seed skewed active and terminal OIDC login history", err)
 	}
+	const denseProtocolLogins = 4001
+	const protocolPartitionLogins = denseProtocolLogins*2 + 1
+	if tag, err := tx.Exec(ctx, `INSERT INTO sso_providers.login_transactions
+ (tenant_id,organization_id,provider_id,provider_version,credential_generation,mapping_version,
+ start_command_id,callback_command_id,protocol,state_key_version,state_digest,pkce_key_version,pkce_commitment,
+ binding_envelope,verifier_envelope,issued_at,expires_at)
+ SELECT $1,'deletion-cost-org-'||organization::text,$2,2,1,1,
+ 'deletion-cost-login-start-'||n::text,'deletion-cost-login-callback-'||n::text,protocol,1,
+ sha256(convert_to('deletion-cost-login-state-'||n::text,'UTF8')),
+ CASE WHEN protocol<>'saml' THEN 1 END,
+ CASE WHEN protocol<>'saml' THEN sha256(convert_to('deletion-cost-login-pkce-'||n::text,'UTF8')) END,
+ decode(repeat(encode(sha256(convert_to('deletion-cost-login-binding-'||n::text,'UTF8')),'hex'),32),'hex'),
+ CASE WHEN protocol<>'saml' THEN decode(repeat('02',256),'hex') END,
+ statement_timestamp()-interval '1 minute',
+ statement_timestamp()+CASE WHEN protocol='saml' THEN interval '4 minutes' ELSE interval '9 minutes' END
+ FROM (
+   SELECT * FROM (VALUES (20001,15998,'oauth2'),(20002,15996,'saml'),(20003,15994,'oauth2')) selected(n,organization,protocol)
+   UNION ALL SELECT n,15998,'oauth2' FROM generate_series(20004,24003) n
+   UNION ALL SELECT n,15996,'saml' FROM generate_series(24004,28003) n
+ ) population`, tenant, provider); err != nil || tag.RowsAffected() != protocolPartitionLogins {
+		t.Fatal("seed OAuth2, no-PKCE SAML and provider/login protocol mismatch custody", err)
+	}
 	if _, err := tx.Exec(ctx, `ANALYZE sso_providers.providers; ANALYZE sso_providers.command_effects;
  ANALYZE sso_providers.provider_deletion_cascades; ANALYZE sso_providers.provider_deletion_consumers;
  ANALYZE sso_providers.login_transactions;
@@ -145,7 +171,7 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	var engine string
-	var total, dense, sparse, consumers, logins, activeLogins, denseLogins, sparseLogins int
+	var total, dense, sparse, consumers, logins, activeLogins, denseLogins, sparseLogins, denseOAuth2, denseSAML int
 	var columns, indexes []byte
 	if err := tx.QueryRow(ctx, `SELECT current_setting('server_version'),count(*),count(*) FILTER(WHERE tenant_id=$1),
  count(*) FILTER(WHERE tenant_id='deletion-cost-cold-1'),(SELECT count(*) FROM sso_providers.provider_deletion_consumers),
@@ -158,12 +184,14 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
  (SELECT count(*) FROM sso_providers.login_transactions),
  (SELECT count(*) FROM sso_providers.login_transactions WHERE completed_at IS NULL),
  (SELECT count(*) FROM sso_providers.login_transactions WHERE tenant_id=$1),
- (SELECT count(*) FROM sso_providers.login_transactions WHERE tenant_id='deletion-cost-cold-1')
- FROM sso_providers.providers`, tenant).Scan(&engine, &total, &dense, &sparse, &consumers, &columns, &indexes, &logins, &activeLogins, &denseLogins, &sparseLogins); err != nil || total != 20064 || dense != 16064 || sparse != 40 || consumers != 179982 || logins != 20000 || activeLogins != 15000 || denseLogins != 16000 || sparseLogins != 40 {
+	(SELECT count(*) FROM sso_providers.login_transactions WHERE tenant_id='deletion-cost-cold-1'),
+	(SELECT count(*) FROM sso_providers.login_transactions WHERE tenant_id=$1 AND organization_id='deletion-cost-org-15998' AND protocol='oauth2' AND completed_at IS NULL),
+	(SELECT count(*) FROM sso_providers.login_transactions WHERE tenant_id=$1 AND organization_id='deletion-cost-org-15996' AND protocol='saml' AND completed_at IS NULL)
+ FROM sso_providers.providers`, tenant).Scan(&engine, &total, &dense, &sparse, &consumers, &columns, &indexes, &logins, &activeLogins, &denseLogins, &sparseLogins, &denseOAuth2, &denseSAML); err != nil || total != 20064 || dense != 16064 || sparse != 40 || consumers != 179982 || logins != 20000+protocolPartitionLogins || activeLogins != 15000+protocolPartitionLogins || denseLogins != 16000+protocolPartitionLogins || sparseLogins != 40 || denseOAuth2 != denseProtocolLogins || denseSAML != denseProtocolLogins {
 		t.Fatal("inspect provider deletion statement distribution", total, dense, sparse, consumers, logins, activeLogins, denseLogins, sparseLogins, err)
 	}
 	t.Logf("PostgreSQL=%s providers=20064 effects=20002 cascades=20000, dense tenant=%d with 65 providers at its CAS target organization, 100 sparse tenants=%d each, consumers=%d; actual-column-types=%s actual-indexes=%s; normal planner, refreshed statistics, isolated connection, no competing load; synthetic statement costs, not production latency", engine, dense, sparse, consumers, columns, indexes)
-	t.Logf("OIDC login history=%d active=%d terminal=%d; dense tenant/provider=%d, 100 sparse tenant/providers=%d each; active binding=1024 bytes and verifier=256 bytes, terminal binding=256 bytes and verifier absent", logins, activeLogins, logins-activeLogins, denseLogins, sparseLogins)
+	t.Logf("login history=%d active=%d terminal=%d; 20000 OIDC rows, active dense OAuth2=%d and SAML=%d, one protocol mismatch; dense tenant=%d, 100 sparse tenant/providers=%d each; active binding=1024 bytes and PKCE verifier=256 bytes except no-PKCE SAML, terminal binding=256 bytes and verifier absent", logins, activeLogins, logins-activeLogins, denseOAuth2, denseSAML, denseLogins, sparseLogins)
 	for _, scope := range []struct {
 		name, tenant, predecessor, receipt string
 		batch                              int
@@ -244,6 +272,27 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 		measureProviderDeletionStatement(t, ctx, tx, "absent/predecessor", prepareProviderDeletionSQL, keys, 0)
 	}
 	for _, scope := range []struct {
+		name, protocol            string
+		organization, login, want int
+	}{
+		{"oauth2", "oauth2", 15998, 20001, 1},
+		{"saml-no-pkce", "saml", 15996, 20002, 1},
+		{"provider-login-protocol-mismatch", "oauth2", 15994, 20003, 0},
+	} {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "deletion-cost-cascade-%d", scope.organization))
+		prepare := []any{tenant, fmt.Sprintf("deletion-cost-org-%d", scope.organization), provider, cascade[:16], fmt.Sprintf("deletion-cost-login-start-%d", scope.login)}
+		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-prepare", prepareUnstartedProviderLoginSQL, prepare, scope.want)
+		binding := sha256.Sum256(fmt.Appendf(nil, "deletion-cost-login-binding-%d", scope.login))
+		original := sha256.Sum256(bytes.Repeat(binding[:], 32))
+		retire := append(slices.Clone(prepare), fmt.Sprintf("deletion-cost-login-callback-%d", scope.login), original[:], bytes.Repeat([]byte{3}, 256), scope.protocol)
+		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-write", retireUnstartedProviderLoginSQL, retire, scope.want)
+		if scope.want == 1 {
+			wrongProtocol := slices.Clone(retire)
+			wrongProtocol[8] = "oidc"
+			measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-write-protocol", retireUnstartedProviderLoginSQL, wrongProtocol, 0)
+		}
+	}
+	for _, scope := range []struct {
 		name, tenant, organization string
 		cascade, active, terminal  int
 	}{
@@ -255,7 +304,7 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-prepare", prepareUnstartedProviderLoginSQL, prepare, 1)
 		binding := sha256.Sum256(fmt.Appendf(nil, "deletion-cost-login-binding-%d", scope.active))
 		original := sha256.Sum256(bytes.Repeat(binding[:], 32))
-		retire := append(slices.Clone(prepare), fmt.Sprintf("deletion-cost-login-callback-%d", scope.active), original[:], bytes.Repeat([]byte{3}, 256))
+		retire := append(slices.Clone(prepare), fmt.Sprintf("deletion-cost-login-callback-%d", scope.active), original[:], bytes.Repeat([]byte{3}, 256), "oidc")
 		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-write", retireUnstartedProviderLoginSQL, retire, 1)
 		for _, mismatch := range []struct {
 			name  string
@@ -281,6 +330,9 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 		wrongDigest := slices.Clone(retire)
 		wrongDigest[6] = bytes.Repeat([]byte{9}, 32)
 		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-write-digest", retireUnstartedProviderLoginSQL, wrongDigest, 0)
+		wrongProtocol := slices.Clone(retire)
+		wrongProtocol[8] = "oauth2"
+		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-write-protocol", retireUnstartedProviderLoginSQL, wrongProtocol, 0)
 		terminalPrepare := slices.Clone(prepare)
 		terminalPrepare[4] = fmt.Sprintf("deletion-cost-login-start-%d", scope.terminal)
 		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/login-retirement-prepare-terminal", prepareUnstartedProviderLoginSQL, terminalPrepare, 1)
@@ -396,14 +448,14 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 				byStart := access.Index == "login_transactions_start_command_id_key" && strings.Contains(access.IndexCond, "start_command_id")
 				byCallback := sql == retireUnstartedProviderLoginSQL && access.Index == "login_transactions_callback_command_id_key" &&
 					strings.Contains(access.IndexCond, "callback_command_id")
-				// An absent organization can be rejected by the exact provider
-				// prefix without visiting a login. It cannot replace a keyed hit.
-				emptyScope := sql == retireUnstartedProviderLoginSQL && want == 0 && p.Rows == 0 && p.Filtered == 0 &&
-					access.Rows == 0 && access.Index == "login_transactions_active_provider_version_idx" &&
+				// A sparse scope may use the full provider index prefix, but
+				// it must examine no more rows than a unique-command lookup.
+				boundedScope := sql == retireUnstartedProviderLoginSQL && p.Rows+p.Filtered <= 1 && access.Rows <= 1 &&
+					access.Index == "login_transactions_active_provider_version_idx" &&
 					strings.Contains(access.IndexCond, "tenant_id") && strings.Contains(access.IndexCond, "organization_id") &&
 					strings.Contains(access.IndexCond, "provider_id")
-				if !byStart && !byCallback && !emptyScope {
-					t.Fatal("login retirement did not use a unique command lookup or reject an empty exact provider scope", name, p)
+				if !byStart && !byCallback && !boundedScope {
+					t.Fatal("login retirement did not use a unique command or bounded exact provider lookup", name, p)
 				}
 			}
 			for _, child := range p.Plans {
@@ -434,6 +486,16 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 			switch sql {
 			case prepareUnstartedProviderLoginSQL:
 				number := strings.TrimPrefix(args[4].(string), "deletion-cost-login-start-")
+				protocol := "oidc"
+				lifetime := 10 * time.Minute
+				if number == "20001" {
+					protocol = "oauth2"
+				} else if number == "20002" {
+					protocol, lifetime = "saml", 5*time.Minute
+				}
+				if len(values) != 19 || values[18] != protocol {
+					t.Fatal("login retirement preparation lost frozen protocol", name)
+				}
 				state := sha256.Sum256([]byte("deletion-cost-login-state-" + number))
 				pkce := sha256.Sum256([]byte("deletion-cost-login-pkce-" + number))
 				binding := sha256.Sum256([]byte("deletion-cost-login-binding-" + number))
@@ -442,9 +504,16 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 				if terminal {
 					repeats = 8
 				}
+				if protocol == "saml" {
+					if values[10] != nil || values[11] != nil || values[16] != false {
+						t.Fatal("SAML retirement preparation acquired PKCE custody", name)
+					}
+				} else if values[10] != int64(1) || !bytes.Equal(values[11].([]byte), pkce[:]) || values[16] != !terminal {
+					t.Fatal("PKCE retirement preparation lost exact verifier custody", name)
+				}
 				if values[0] != args[0] || values[1] != args[1] || values[2] != args[2] || values[3] != "2" || values[4] != "1" || values[5] != "1" || values[6] != args[4] || values[7] != "deletion-cost-login-callback-"+number ||
-					values[8] != int64(1) || !bytes.Equal(values[9].([]byte), state[:]) || values[10] != int64(1) || !bytes.Equal(values[11].([]byte), pkce[:]) || !bytes.Equal(values[12].([]byte), bytes.Repeat(binding[:], repeats)) ||
-					(values[15] != nil) != terminal || values[16] != !terminal || !values[14].(time.Time).Equal(values[13].(time.Time).Add(10*time.Minute)) {
+					values[8] != int64(1) || !bytes.Equal(values[9].([]byte), state[:]) || !bytes.Equal(values[12].([]byte), bytes.Repeat(binding[:], repeats)) ||
+					(values[15] != nil) != terminal || !values[14].(time.Time).Equal(values[13].(time.Time).Add(lifetime)) {
 					t.Fatal("login retirement preparation lost exact frozen custody", name)
 				}
 			case directoryLockDeletedProviderForSettlementSQL:
@@ -532,7 +601,7 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 					repeats = 8
 				}
 				original := sha256.Sum256([]byte("deletion-cost-login-binding-" + number))
-				if completed != terminal || verifierAbsent != terminal || !bytes.Equal(binding, bytes.Repeat(original[:], repeats)) {
+				if completed != terminal || verifierAbsent != (terminal || number == "20002") || !bytes.Equal(binding, bytes.Repeat(original[:], repeats)) {
 					t.Fatal("rejected login retirement changed custody", name)
 				}
 			}

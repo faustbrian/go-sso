@@ -24,9 +24,10 @@ func providerLoginRetirementOperation() identity.FeatureOperation {
 		SchemaID: "sso-provider-login-retirement-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
 }
 
-// RetireUnstartedProviderLogin replaces executable custody for one exact OIDC
-// sign-in that never entered callback execution. The selected login service
-// must use the same primary and tenant and retain the original binding keys.
+// RetireUnstartedProviderLogin replaces executable custody for one exact OIDC,
+// OAuth2, or SP-initiated SAML sign-in that never entered callback execution.
+// The selected service must use the same primary and tenant and retain the
+// original binding keys.
 // The caller needs current provider deletion authority. A matching retry can
 // observe original local retirement; it cannot claim external cleanup, erase
 // held or uncertain work, or acknowledge the provider's deletion consumer.
@@ -104,6 +105,7 @@ func (p *providerLoginRetirementPhase) execute(ctx context.Context, cascade orga
 		identity.FeatureField{Name: "provider.id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.provider)}},
 		identity.FeatureField{Name: "provider.deletion-cascade", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(cascade)}},
 		identity.FeatureField{Name: "provider.callback-command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.prepared.callback)}},
+		identity.FeatureField{Name: "provider.protocol", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: p.prepared.protocol}},
 		identity.FeatureField{Name: "provider.pending-binding-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.prepared.originalDigest[:]}})
 	id, err := identity.NewCommandID()
 	if err != nil {
@@ -205,15 +207,17 @@ const retireUnstartedProviderLoginSQL = `WITH deleted AS MATERIALIZED (
  JOIN sso_providers.provider_deletion_cascades c ON c.cascade_id=p.deletion_cascade_id AND c.generation=1
  JOIN sso_providers.command_effects e ON e.command_id=c.command_id
   AND e.tenant_id=p.tenant_id AND e.organization_id=p.organization_id AND e.provider_id=p.provider_id
- WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND NOT p.enabled AND p.protocol='oidc'
+ WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND NOT p.enabled AND p.protocol=$9
  AND p.deletion_cascade_id=$4 AND c.aggregate_version=p.metadata_version
  AND c.trigger_event_type='enterprise_provider.deletion_requested.v1' AND c.state='pending'
  AND NOT p.deletion_legal_hold AND NOT c.legal_hold FOR SHARE OF p,c
  ) UPDATE sso_providers.login_transactions l
  SET completed_at=clock_timestamp(),verifier_envelope=NULL,binding_envelope=$8 FROM deleted
- WHERE l.start_command_id=$5 AND l.tenant_id=$1 AND l.organization_id=$2 AND l.provider_id=$3 AND l.protocol='oidc'
+ WHERE l.start_command_id=$5 AND l.tenant_id=$1 AND l.organization_id=$2 AND l.provider_id=$3 AND l.protocol=$9
  AND l.callback_command_id=$6 AND l.provider_version<deleted.metadata_version AND l.completed_at IS NULL
- AND l.verifier_envelope IS NOT NULL AND sha256(l.binding_envelope)=$7`
+ AND ((l.protocol IN ('oidc','oauth2') AND l.pkce_key_version IS NOT NULL AND l.pkce_commitment IS NOT NULL AND l.verifier_envelope IS NOT NULL)
+   OR (l.protocol='saml' AND l.pkce_key_version IS NULL AND l.pkce_commitment IS NULL AND l.verifier_envelope IS NULL))
+ AND sha256(l.binding_envelope)=$7`
 
 func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
@@ -223,11 +227,16 @@ func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kerne
 		return identity.FeatureReceipt{}, err
 	}
 	prepared := p.prepared
+	switch prepared.protocol {
+	case providerProtocolOIDC, providerProtocolOAuth2, providerProtocolSAML:
+	default:
+		return identity.FeatureReceipt{}, identity.ForbiddenError{}
+	}
 	if prepared.originalDigest == ([32]byte{}) || prepared.callback == "" || len(prepared.terminal) == 0 || len(prepared.terminal) > 65536 {
 		return identity.FeatureReceipt{}, identity.ForbiddenError{}
 	}
 	count, err := w.Exec(ctx, retireUnstartedProviderLoginSQL, string(p.binding.TenantID), p.service.updateOrganization, string(p.provider), p.cascade,
-		p.binding.RecordID, string(prepared.callback), prepared.originalDigest[:], prepared.terminal)
+		p.binding.RecordID, string(prepared.callback), prepared.originalDigest[:], prepared.terminal, prepared.protocol)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
 	}
