@@ -415,6 +415,23 @@ bytes and expiry. Sessions without an original signed SessionIndex stay
 local. This profile does not send RelayState or install an HTTP route; the
 stored request ID is the correlation key for later signed `InResponseTo`.
 
+For cleanup after exact provider deletion, apply both versions of
+`SAMLLogoutSubjectRetirementMigrationSource` before selecting retirement.
+The expansion adds nullable fields and a constraint without scanning under the
+metadata lock; the second step validates separately. It does not rewrite or
+backfill original subjects. Existing sign-in writers can still insert new
+custody. Keep the expansion on code rollback; cleared custody cannot be
+recreated.
+
+An authorized provider deletion owner calls `RetireSAMLLogoutSubject` with the
+exact pending provider cascade, original SAML issuance and matching committed
+local logout command. It clears the encrypted
+subject and match data, retains the original issuance and terminal correlation,
+and has no new effect on an authorized exact repeat while deletion is pending.
+Current or recorded legal holds prevent retirement. The call neither sends
+logout to the provider nor modifies outbound requests, RelayState, or deletion
+acknowledgements.
+
 ### Native SAML logout response settlement
 
 Apply `SAMLLogoutResponseMigrationSource` after the outbound request migration,

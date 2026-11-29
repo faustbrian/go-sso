@@ -50,15 +50,24 @@ func (c *SAMLLogoutSubjectCustody) read(ctx context.Context, pool *database.Pool
 		clear(row.wire)
 	}()
 	a := &row.anchor
+	var matchKey *int64
 	err := pool.Raw().QueryRow(ctx, readSAMLLogoutSubjectSQL, string(tenant), sessionID).Scan(
 		&a.Tenant, &a.Organization, &a.Provider, &a.User, &a.Session, &a.Family, &row.command, &a.Purpose,
-		&a.IssuedAt, &a.ExpiresAt, &row.keyVersion, &row.subjectDigest, &row.indexDigest, &row.wire)
+		&a.IssuedAt, &a.ExpiresAt, &matchKey, &row.subjectDigest, &row.indexDigest, &row.wire)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fail(nil)
 	}
 	if err != nil {
 		return fail(providerError(ctx, err))
 	}
+	if matchKey == nil {
+		// A redacted retirement marker cannot supply a logout subject match.
+		if row.subjectDigest != nil || row.indexDigest != nil || row.wire != nil {
+			return fail(identity.UnavailableError{})
+		}
+		return fail(nil)
+	}
+	row.keyVersion = *matchKey
 	anchor, scope, subject, err := c.openRow(ctx, crypto, tenant, sessionID, row)
 	if err != nil {
 		return fail(err)

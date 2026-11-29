@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Clear one original SAML logout subject after its matching native local
+  logout and provider deletion commit. Retain redacted retry correlation,
+  respect legal holds, and leave remote logout and deletion acknowledgements
+  unchanged.
+
 - Let an authorized deletion owner retire one still-unclaimed IdP-initiated
   SAML confirmation. Remove the sealed browser custody without recording a
   successful confirmation or changing the original arrival receipt.

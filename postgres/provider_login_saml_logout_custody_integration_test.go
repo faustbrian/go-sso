@@ -21,6 +21,9 @@ func TestNativeSAMLCallbackCommitsExactLogoutCustodyWithSession(t *testing.T) {
 			x := newNativeSAMLCallbackFixture(t)
 			f := x.start.start.enable.f
 			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectMigrationSource{Version: 432})
+			if mode == "commit" {
+				installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 433, ValidationVersion: 434})
+			}
 			keyReference := x.start.start.config.KeyReference
 			custody, err := ssopg.NewSAMLLogoutSubjectCustody(ssopg.SAMLLogoutSubjectCustodyConfig{
 				KeyReference: keyReference, CurrentMatchKey: 1, MatchKeys: map[uint32][32]byte{1: {0xa2}},

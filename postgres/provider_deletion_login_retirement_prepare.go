@@ -13,21 +13,23 @@ import (
 	"github.com/faustbrian/go-sso"
 )
 
-type providerLoginRetirement struct {
+type providerCustodyRetirement struct {
 	callback       identity.CommandID
 	protocol       string
-	basis          providerLoginRetirementBasis
+	basis          providerCustodyRetirementBasis
 	originalDigest [32]byte
 	terminal       []byte
 	idpPending     [16]byte
+	logoutSubject  *samlLogoutSubjectRetirement
 }
 
-type providerLoginRetirementBasis uint8
+type providerCustodyRetirementBasis uint8
 
 const (
-	providerLoginRetirementUnclaimed providerLoginRetirementBasis = iota + 1
+	providerLoginRetirementUnclaimed providerCustodyRetirementBasis = iota + 1
 	providerLoginRetirementReconciledSAML
 	providerLoginRetirementUnclaimedSAMLIDP
+	providerRetirementSAMLLogoutSubject
 )
 
 // The committed deletion effect binds the tombstone to this exact provider.
@@ -52,9 +54,9 @@ const prepareUnstartedProviderLoginSQL = `SELECT l.tenant_id,l.organization_id,l
  AND p.metadata_version=c.aggregate_version AND p.metadata_version>l.provider_version
  AND NOT p.deletion_legal_hold AND NOT c.legal_hold`
 
-func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, rawCascade []byte, start identity.CommandID, basis providerLoginRetirementBasis) (prepared providerLoginRetirement, already bool, err error) {
-	deny := func() (providerLoginRetirement, bool, error) {
-		return providerLoginRetirement{}, false, sso.ErrForbidden
+func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, rawCascade []byte, start identity.CommandID, basis providerCustodyRetirementBasis) (prepared providerCustodyRetirement, already bool, err error) {
+	deny := func() (providerCustodyRetirement, bool, error) {
+		return providerCustodyRetirement{}, false, sso.ErrForbidden
 	}
 	if s == nil || ctx == nil || s.pool == nil || s.pool.Raw() == nil || login == nil || login.router == nil ||
 		login.router.pool != s.pool || login.config.TenantID != s.authentication.TenantID || !providerID(s.updateOrganization) ||
@@ -83,7 +85,7 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 		&row.StartCommandID, &callback, &stateKey, &stateDigest, &pkceKey, &pkceCommitment, &wire,
 		&row.IssuedAt, &row.ExpiresAt, &found.CompletedAt, &hasVerifier, &found.ObservedAt, &protocol)
 	if err != nil {
-		return providerLoginRetirement{}, false, providerError(ctx, err)
+		return providerCustodyRetirement{}, false, providerError(ctx, err)
 	}
 	for _, field := range []struct {
 		text  string
@@ -134,7 +136,7 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 		found.Binding, err = login.payload.openProviderLoginProtocolCallbackTerminal(ctx, *row, wire, row.Protocol)
 	}
 	if err != nil {
-		return providerLoginRetirement{}, false, providerError(ctx, err)
+		return providerCustodyRetirement{}, false, providerError(ctx, err)
 	}
 	metadata := found.Binding.Metadata
 	if metadata.Input.Link != nil || string(metadata.CallbackCommand) != callback || metadata.StateKey != uint32(stateKey) ||
@@ -158,7 +160,7 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 	}
 	coordinator, _, err := login.coordinator(phase)
 	if err != nil {
-		return providerLoginRetirement{}, false, providerError(ctx, err)
+		return providerCustodyRetirement{}, false, providerError(ctx, err)
 	}
 	query := identity.RecoveryQuery{CommandID: binding.CommandID, TenantID: binding.TenantID,
 		UserID: binding.UserID, AnonymousFlowID: binding.AnonymousFlowID, ActorID: binding.ActorID, ActorKind: binding.ActorKind,
@@ -173,7 +175,7 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 	switch basis {
 	case providerLoginRetirementUnclaimed:
 		if err != nil {
-			return providerLoginRetirement{}, false, providerError(ctx, err)
+			return providerCustodyRetirement{}, false, providerError(ctx, err)
 		}
 		if observed.Validate() != nil || !observed.Absent {
 			return deny()
@@ -181,7 +183,7 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 	case providerLoginRetirementReconciledSAML:
 		if !reconciledSAMLProviderLogin(observed, binding, err) {
 			if err != nil && observed.Validate() != nil {
-				return providerLoginRetirement{}, false, providerError(ctx, err)
+				return providerCustodyRetirement{}, false, providerError(ctx, err)
 			}
 			return deny()
 		}
@@ -196,7 +198,7 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 	prepared.terminal, err = login.payload.sealProviderLoginCorrelationTerminal(ctx, *row, metadata, row.Protocol)
 	if err != nil {
 		clear(prepared.terminal)
-		return providerLoginRetirement{}, false, providerError(ctx, err)
+		return providerCustodyRetirement{}, false, providerError(ctx, err)
 	}
 	return prepared, false, nil
 }

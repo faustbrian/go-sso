@@ -72,6 +72,11 @@ func newNativeSAMLCallbackFixture(t *testing.T) *nativeSAMLCallbackFixture {
 
 func newNativeSAMLCallbackFixtureWithStart(t *testing.T, x *samlStartFixture) *nativeSAMLCallbackFixture {
 	t.Helper()
+	return newNativeSAMLCallbackFixtureForLinkedUser(t, x, "owner")
+}
+
+func newNativeSAMLCallbackFixtureForLinkedUser(t *testing.T, x *samlStartFixture, user identity.UserID) *nativeSAMLCallbackFixture {
+	t.Helper()
 	installNativeSAMLCallbackHistory(t, x.start.enable.f)
 	profile := x.profiles[0]
 	provider, err := ssopg.SSOSAMLAccountProviderNamespace(profile.OrganizationID, profile.ProviderID)
@@ -79,13 +84,13 @@ func newNativeSAMLCallbackFixtureWithStart(t *testing.T, x *samlStartFixture) *n
 		t.Fatal(err)
 	}
 	tenant := string(x.start.config.TenantID)
-	nativeCallbackJourneyExec(t, x.start, `INSERT INTO identity.credential_references(tenant_id,user_id,credential_id,kind,owner,version,enabled) VALUES($1,'owner','saml-provider-credential',3,'sso',1,true)`, tenant)
+	nativeCallbackJourneyExec(t, x.start, `INSERT INTO identity.credential_references(tenant_id,user_id,credential_id,kind,owner,version,enabled) VALUES($1,$2,'saml-provider-credential',3,'sso',1,true)`, tenant, string(user))
 	nativeCallbackJourneyExec(t, x.start, `WITH a AS (SELECT $2::text AS provider,$3::text AS issuer,$4::text AS subject)
 INSERT INTO identity.accounts(tenant_id,user_id,account_id,provider,issuer,subject,subject_key,version,social_link_version,linked)
-SELECT $1,'owner','saml-linked-account',provider,issuer,subject,
-sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issuer)::text||':'||issuer||octet_length(subject)::text||':'||subject,'UTF8')),1,1,true FROM a`, tenant, provider, nativeSAMLCallbackIssuer, nativeSAMLCallbackSubject)
-	nativeCallbackJourneyExec(t, x.start, `INSERT INTO identity.account_credentials(tenant_id,user_id,credential_id,account_id) VALUES($1,'owner','saml-provider-credential','saml-linked-account')`, tenant)
-	seedNativeCallbackJourneyFactors(t, x.start, "owner")
+SELECT $1,$5,'saml-linked-account',provider,issuer,subject,
+sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issuer)::text||':'||issuer||octet_length(subject)::text||':'||subject,'UTF8')),1,1,true FROM a`, tenant, provider, nativeSAMLCallbackIssuer, nativeSAMLCallbackSubject, string(user))
+	nativeCallbackJourneyExec(t, x.start, `INSERT INTO identity.account_credentials(tenant_id,user_id,credential_id,account_id) VALUES($1,$2,'saml-provider-credential','saml-linked-account')`, tenant, string(user))
+	seedNativeCallbackJourneyFactors(t, x.start, user)
 	policy := kernel.CommandQueryPolicy{Authorization: nativeSAMLCallbackPolicy{tenant: x.start.config.TenantID}, Clock: clock.System{}, PolicyVersion: 1}
 	x.start.config.Coordinator.AdmissionPolicy, x.start.config.Coordinator.QueryPolicy = &policy, &policy
 	x.start.service, err = ssopg.NewProviderLoginServiceWithSAML(x.router, x.start.config, x.profiles, x.sign)

@@ -40,7 +40,7 @@ func (s *ProviderService) RetireReconciledProviderLogin(ctx context.Context, log
 	return s.retireProviderLogin(ctx, login, provider, cascade, start, providerLoginRetirementReconciledSAML)
 }
 
-func (s *ProviderService) retireProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID, basis providerLoginRetirementBasis) error {
+func (s *ProviderService) retireProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID, basis providerCustodyRetirementBasis) error {
 	if ctx == nil || s == nil || s.pool == nil || login == nil || login.router == nil || login.router.pool != s.pool ||
 		login.config.TenantID != s.authentication.TenantID || !providerID(string(provider)) || !providerID(s.updateOrganization) {
 		return sso.ErrInvalidInput
@@ -66,36 +66,39 @@ func (s *ProviderService) retireProviderLogin(ctx context.Context, login *Provid
 	if err != nil || already {
 		return err
 	}
-	p := &providerLoginRetirementPhase{service: s, admission: admission, provider: provider, cascade: raw, prepared: prepared}
+	p := &providerCustodyRetirementPhase{service: s, admission: admission, provider: provider, cascade: raw, prepared: prepared}
 	if err := p.execute(ctx, cascade, start); err != nil {
 		return providerError(ctx, err)
 	}
 	return nil
 }
 
-type providerLoginRetirementPhase struct {
+type providerCustodyRetirementPhase struct {
 	service   *ProviderService
 	admission providerAdmission
 	provider  sso.ProviderID
 	cascade   []byte
-	prepared  providerLoginRetirement
+	prepared  providerCustodyRetirement
 	binding   identity.CommandBinding
 	command   identity.Command
 }
 
-func (*providerLoginRetirementPhase) Descriptor() kernel.ContributorDescriptor {
+func (p *providerCustodyRetirementPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
+		return kernel.SSOSAMLLogoutSubjectRetirementDescriptor()
+	}
 	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-login-retirement", Version: 1}
 }
 
-func (p *providerLoginRetirementPhase) FeatureOperations() []identity.FeatureOperation {
+func (p *providerCustodyRetirementPhase) FeatureOperations() []identity.FeatureOperation {
 	return []identity.FeatureOperation{p.operation()}
 }
 
-func (p *providerLoginRetirementPhase) registration() kernel.FeatureRegistration {
+func (p *providerCustodyRetirementPhase) registration() kernel.FeatureRegistration {
 	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: p.operation()}
 }
 
-func (p *providerLoginRetirementPhase) operation() identity.FeatureOperation {
+func (p *providerCustodyRetirementPhase) operation() identity.FeatureOperation {
 	var action, schema string
 	switch p.prepared.basis {
 	case providerLoginRetirementUnclaimed:
@@ -104,6 +107,8 @@ func (p *providerLoginRetirementPhase) operation() identity.FeatureOperation {
 		action, schema = "identity.sso.provider-login.retire-reconciled", "sso-provider-login-reconciled-retirement-v1"
 	case providerLoginRetirementUnclaimedSAMLIDP:
 		action, schema = "identity.sso.saml-idp-confirmation.retire-unstarted", "sso-saml-idp-confirmation-retirement-v1"
+	case providerRetirementSAMLLogoutSubject:
+		return kernel.SSOSAMLLogoutSubjectRetirementOperation()
 	default:
 		return identity.FeatureOperation{}
 	}
@@ -111,11 +116,21 @@ func (p *providerLoginRetirementPhase) operation() identity.FeatureOperation {
 		SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
 }
 
-func (*providerLoginRetirementPhase) lifecycle() kernel.LifecyclePlan {
+func (p *providerCustodyRetirementPhase) lifecycle() kernel.LifecyclePlan {
+	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
+		return kernel.SSOSAMLLogoutSubjectRetirementLifecycle()
+	}
 	return kernel.LifecyclePlan{EventType: "sso.provider_login.retired.v1", AfterVersion: 1}
 }
 
-func (p *providerLoginRetirementPhase) execute(ctx context.Context, cascade organization.CascadeID, start identity.CommandID) error {
+func (p *providerCustodyRetirementPhase) subjectType() string {
+	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
+		return "sso_saml_logout_subject"
+	}
+	return providerLoginRetirementSubject
+}
+
+func (p *providerCustodyRetirementPhase) execute(ctx context.Context, cascade organization.CascadeID, start identity.CommandID) error {
 	s := p.service
 	bound, err := p.admission.session.Session.Bindings()
 	if err != nil {
@@ -125,13 +140,27 @@ func (p *providerLoginRetirementPhase) execute(ctx context.Context, cascade orga
 	if err != nil {
 		return identity.ForbiddenError{}
 	}
+	digest := identity.FeatureField{Name: "provider.pending-binding-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.prepared.originalDigest[:]}}
+	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
+		if p.prepared.logoutSubject == nil {
+			return identity.ForbiddenError{}
+		}
+		proof, err := p.prepared.logoutSubject.revocation.Fields()
+		if err != nil {
+			return err
+		}
+		fields = append(fields, proof...)
+		digest.Name = "provider.subject-envelope-sha256"
+	} else {
+		fields = append(fields, identity.FeatureField{Name: "provider.callback-command",
+			Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.prepared.callback)}})
+	}
 	fields = append(fields,
 		identity.FeatureField{Name: "provider.organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.updateOrganization}},
 		identity.FeatureField{Name: "provider.id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.provider)}},
 		identity.FeatureField{Name: "provider.deletion-cascade", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(cascade)}},
-		identity.FeatureField{Name: "provider.callback-command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.prepared.callback)}},
 		identity.FeatureField{Name: "provider.protocol", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: p.prepared.protocol}},
-		identity.FeatureField{Name: "provider.pending-binding-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.prepared.originalDigest[:]}})
+		digest)
 	id, err := identity.NewCommandID()
 	if err != nil {
 		return identity.UnavailableError{}
@@ -175,8 +204,9 @@ func (p *providerLoginRetirementPhase) execute(ctx context.Context, cascade orga
 	return nil
 }
 
-func (p *providerLoginRetirementPhase) plan(registry *kernel.ContributorRegistry) (kernel.CommandPlan, error) {
+func (p *providerCustodyRetirementPhase) plan(registry *kernel.ContributorRegistry) (kernel.CommandPlan, error) {
 	b, registration, lifecycle := p.binding, p.registration(), p.lifecycle()
+	subject := p.subjectType()
 	builder, err := audit.NewBuilder(audit.BuilderConfig{})
 	if err != nil {
 		return kernel.CommandPlan{}, err
@@ -184,29 +214,29 @@ func (p *providerLoginRetirementPhase) plan(registry *kernel.ContributorRegistry
 	record, err := builder.Build(audit.RecordInput{
 		OccurredAt: p.admission.verified, Action: b.OperationID, Outcome: audit.OutcomeSucceeded,
 		Actor:   audit.ActorInput{Kind: audit.ActorHuman, ID: string(b.ActorID)},
-		Subject: audit.SubjectInput{Type: providerLoginRetirementSubject, ID: b.RecordID},
+		Subject: audit.SubjectInput{Type: subject, ID: b.RecordID},
 		Context: audit.ContextInput{TenantID: string(b.TenantID), CorrelationID: b.CorrelationID},
 		Policy:  audit.PolicyMetadata{PolicyID: b.PolicyID, Version: strconv.FormatUint(b.PolicyVersion, 10)},
 		Changes: audit.ChangeSetInput{Redacted: true},
-		Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": providerLoginRetirementSubject, "aggregate.id": b.RecordID,
+		Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": subject, "aggregate.id": b.RecordID,
 			"aggregate.before_version": "0", "aggregate.after_version": "1", "retention.class": "protected"},
 	})
 	if err != nil {
 		return kernel.CommandPlan{}, err
 	}
-	digest, err := kernel.FeatureAuditBindingDigest(b, registration.Operation, providerLoginRetirementSubject, record)
+	digest, err := kernel.FeatureAuditBindingDigest(b, registration.Operation, subject, record)
 	if err != nil {
 		return kernel.CommandPlan{}, err
 	}
-	return kernel.CommandPlan{Contributors: registry.Descriptors(), Feature: &registration, SubjectType: providerLoginRetirementSubject, Lifecycle: &lifecycle,
+	return kernel.CommandPlan{Contributors: registry.Descriptors(), Feature: &registration, SubjectType: subject, Lifecycle: &lifecycle,
 		Audits: []kernel.AuditPlan{{EventType: b.OperationID, SchemaVersion: 1, BindingDigest: digest, RetentionPolicyVersion: 1,
 			RequiredRecordCount: 1, MaxRecordBytes: 16384, MaxAggregateBytes: 16384, RetentionClass: "protected", Required: true}}}, nil
 }
 
-func (p *providerLoginRetirementPhase) ValidateFeatureCommand(c identity.Command, plan kernel.CommandPlan) error {
+func (p *providerCustodyRetirementPhase) ValidateFeatureCommand(c identity.Command, plan kernel.CommandPlan) error {
 	f, ok := c.Feature()
 	if c != p.command || !ok || f.Binding != p.binding || f.Operation != p.operation() ||
-		plan.Feature == nil || *plan.Feature != p.registration() || plan.SubjectType != providerLoginRetirementSubject ||
+		plan.Feature == nil || *plan.Feature != p.registration() || plan.SubjectType != p.subjectType() ||
 		plan.Lifecycle == nil || *plan.Lifecycle != p.lifecycle() || len(plan.Audits) != 1 || plan.Audits[0].EventType != p.binding.OperationID ||
 		!plan.Audits[0].Required || plan.Audits[0].RetentionClass != "protected" || plan.Capability != nil || plan.CapabilityIssuance != nil ||
 		plan.CommandCounters != nil || plan.RiskEvidence != nil || plan.Delivery != nil || plan.OTP != nil {
@@ -215,7 +245,7 @@ func (p *providerLoginRetirementPhase) ValidateFeatureCommand(c identity.Command
 	return nil
 }
 
-func (p *providerLoginRetirementPhase) CheckFeatureCommit(ctx context.Context, w kernel.Work, c identity.Command) error {
+func (p *providerCustodyRetirementPhase) CheckFeatureCommit(ctx context.Context, w kernel.Work, c identity.Command) error {
 	b, registration, lifecycle, err := w.FeatureScope(p)
 	if err != nil || c != p.command || b != p.binding || registration != p.registration() || lifecycle != p.lifecycle() {
 		return identity.ForbiddenError{}
@@ -245,7 +275,7 @@ const retireUnstartedProviderLoginSQL = `WITH deleted AS MATERIALIZED (
    OR (l.protocol='saml' AND l.pkce_key_version IS NULL AND l.pkce_commitment IS NULL AND l.verifier_envelope IS NULL))
  AND sha256(l.binding_envelope)=$7`
 
-func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
+func (p *providerCustodyRetirementPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
@@ -255,6 +285,9 @@ func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kerne
 	prepared := p.prepared
 	if prepared.basis == providerLoginRetirementUnclaimedSAMLIDP {
 		return p.applySAMLIDPConfirmationRetirement(ctx, w)
+	}
+	if prepared.basis == providerRetirementSAMLLogoutSubject {
+		return p.applySAMLLogoutSubjectRetirement(ctx, w, c)
 	}
 	switch prepared.protocol {
 	case providerProtocolOIDC, providerProtocolOAuth2, providerProtocolSAML:
@@ -275,7 +308,7 @@ func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kerne
 	return identity.FeatureReceipt{Operation: p.operation(), AfterVersion: 1}, nil
 }
 
-func (p *providerLoginRetirementPhase) RecoverParticipant(_ context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
+func (p *providerCustodyRetirementPhase) RecoverParticipant(_ context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
 	b, registration, lifecycle, err := w.FeatureScope(p)
 	if err != nil || b != p.binding || registration != p.registration() || lifecycle != p.lifecycle() {
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}

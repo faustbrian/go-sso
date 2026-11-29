@@ -73,7 +73,7 @@ func (s *ProviderService) RetireUnstartedSAMLIDPConfirmation(ctx context.Context
 	if err != nil || alreadyRetired {
 		return providerError(ctx, err)
 	}
-	phase := &providerLoginRetirementPhase{service: s, admission: admission, provider: provider, cascade: rawCascade, prepared: prepared}
+	phase := &providerCustodyRetirementPhase{service: s, admission: admission, provider: provider, cascade: rawCascade, prepared: prepared}
 	return providerError(ctx, phase.execute(ctx, cascade, pending))
 }
 
@@ -91,8 +91,8 @@ const prepareSAMLIDPConfirmationRetirementSQL = `SELECT a.user_id,a.binding_enve
 
 func (s *ProviderService) prepareSAMLIDPConfirmationRetirement(ctx context.Context, arrival *ProviderSAMLIDPArrivalService,
 	provider sso.ProviderID, rawCascade []byte, id identity.CommandID, rawPending [16]byte,
-) (providerLoginRetirement, bool, error) {
-	var out providerLoginRetirement
+) (providerCustodyRetirement, bool, error) {
+	var out providerCustodyRetirement
 	var row samlIDPPendingArrivalRow
 	var retiredAt *time.Time
 	var retirementCommand []byte
@@ -135,7 +135,7 @@ func (s *ProviderService) prepareSAMLIDPConfirmationRetirement(ctx context.Conte
 	if err != nil {
 		return out, false, err
 	}
-	return providerLoginRetirement{callback: completion, protocol: providerProtocolSAML,
+	return providerCustodyRetirement{callback: completion, protocol: providerProtocolSAML,
 		basis: providerLoginRetirementUnclaimedSAMLIDP, originalDigest: sha256.Sum256(row.Envelope), idpPending: rawPending}, false, nil
 }
 
@@ -204,7 +204,7 @@ const retireSAMLIDPConfirmationSQL = `WITH deleted AS MATERIALIZED (
  FROM deleted WHERE a.tenant_id=$1 AND a.organization_id=$2 AND a.provider_id=deleted.provider_id AND a.confirmation_id=$5
  AND a.completed_at IS NULL AND a.retired_at IS NULL AND sha256(a.binding_envelope)=$6`
 
-func (p *providerLoginRetirementPhase) applySAMLIDPConfirmationRetirement(ctx context.Context, w kernel.Work) (identity.FeatureReceipt, error) {
+func (p *providerCustodyRetirementPhase) applySAMLIDPConfirmationRetirement(ctx context.Context, w kernel.Work) (identity.FeatureReceipt, error) {
 	workCommand, err := base64.RawURLEncoding.Strict().DecodeString(string(p.binding.CommandID))
 	if err != nil || len(workCommand) != 16 || p.prepared.originalDigest == ([32]byte{}) || p.prepared.callback == "" {
 		return identity.FeatureReceipt{}, identity.ForbiddenError{}
