@@ -1060,6 +1060,32 @@ after the earlier consumer proof migrations. With
 receipt. The provider and other consumers remain unchanged; no cache,
 provider request, or hard deletion is involved.
 
+To retire an admitted provider's organization role links, install the
+organization retirement and per-command receipt migrations before selecting
+`WithProviderDeletionOrganizationRetirement`. Start
+`RetireProviderOrganizationRoleLinks` at expected revision zero and use the
+verified batch revision for the next call. Each call retires at most 64 links;
+an exactly full page may need another call to prove exhaustion. Repeat the
+same arguments after an uncertain commit to recover the original batch, even
+if another batch has since committed. `ObserveProviderOrganizationRoleRetirement`
+reads the latest revision and exhaustion, not a previous command receipt.
+Retirement preserves held history, local roles, memberships, domain claims
+and other providers' grants. It does not acknowledge either consumer or
+finalize the provider.
+
+To close only the organization consumer, install both phases of
+`ProviderDeletionOrganizationConsumerMigrationSource` after the audit
+consumer migration. Select `WithProviderDeletionOrganizationConsumerApplication`
+with a dedicated signing key and its retained verification keys, then call
+`ApplyProviderDeletionOrganizationAcknowledgement` for the admitted provider
+and generation. A latest cursor alone is not enough: the organization store
+must have retained the exact exhausted batch. SSO verifies that batch in the
+applying transaction and records the signed acknowledgement, audit, and
+lifecycle event together. After an uncertain reply, repeat the same arguments
+as the same authorized operator to recover the original proof. No session
+or cache service is required, and the provider and all sibling consumers
+retain their state. This does not erase records or lift a legal hold.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

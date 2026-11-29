@@ -24,7 +24,7 @@ require (
 	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261129101927-f35744ac0fe9
 	github.com/faustbrian/go-migrations/v3 v3.1.1-0.20261015110643-ca105f265cfc
 	github.com/faustbrian/go-organization v0.0.0-20261129043710-ed1c92858607
-	github.com/faustbrian/go-organization/postgres v0.0.0-20261129051020-286b10bb107d
+	github.com/faustbrian/go-organization/postgres v0.0.0-20261129115322-2404b921afce
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/faustbrian/go-rate-limit/v2 v2.0.1-0.20261015090634-0ebce3975fe1
 	github.com/faustbrian/go-scim v0.0.0-20261126100726-3ed06a762b19

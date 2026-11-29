@@ -16,6 +16,7 @@ import (
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
+	organizationpg "github.com/faustbrian/go-organization/postgres"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
 	lifecyclepg "github.com/faustbrian/go-transactional-outbox/postgres/identity"
@@ -27,20 +28,28 @@ const providerDeletionSessionCacheApplyProfile = "sso/provider-deletion-apply-se
 const providerDeletionSessionAckSubject = "sso_provider_session_settlement"
 
 type providerDeletionSessionAckPhase struct {
-	service      *ProviderService
-	store        *sessionpg.Repository
-	admission    providerAdmission
-	raw          []byte
-	failed       identity.CommandID
-	scope        sessionpg.SSOProviderDeletionAcknowledgementScope
-	binding      identity.CommandBinding
-	command      identity.Command
-	applyReceipt bool
-	cache        *providerDeletionSessionCacheConsumerEvidence
-	audit        *providerDeletionAuditWork
+	service                 *ProviderService
+	store                   *sessionpg.Repository
+	admission               providerAdmission
+	raw                     []byte
+	failed                  identity.CommandID
+	scope                   sessionpg.SSOProviderDeletionAcknowledgementScope
+	binding                 identity.CommandBinding
+	command                 identity.Command
+	applyReceipt            bool
+	cache                   *providerDeletionSessionCacheConsumerEvidence
+	audit                   *providerDeletionAuditWork
+	orgRoles                *providerDeletionOrganizationRoleWork
+	organizationApplication *providerDeletionOrganizationApplicationEvidence
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.organizationApplication != nil {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-organization-ack", Version: 1}
+	}
+	if p.orgRoles != nil {
+		return organizationpg.SSOProviderDeletionRoleRetirementDescriptor()
+	}
 	if p.audit != nil {
 		return p.audit.descriptor()
 	}
@@ -58,6 +67,13 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.organizationApplication != nil {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-organization-ack",
+			SchemaID: "sso-provider-deletion-apply-organization-ack-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+	}
+	if p.orgRoles != nil {
+		return organizationpg.SSOProviderDeletionRoleRetirementOperation()
+	}
 	if p.audit != nil {
 		return p.audit.operation()
 	}
@@ -73,6 +89,12 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.organizationApplication != nil {
+		return kernel.LifecyclePlan{EventType: "sso.provider_organization.applied.v1", BeforeVersion: 0, AfterVersion: 1}
+	}
+	if p.orgRoles != nil {
+		return p.orgRoles.scope.Transition()
+	}
 	if p.audit != nil {
 		return p.audit.transition()
 	}
@@ -86,6 +108,12 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.organizationApplication != nil {
+		return "sso/provider-deletion-apply-organization-ack/v1"
+	}
+	if p.orgRoles != nil {
+		return "sso/provider-deletion-organization-role-retirement/v1"
+	}
 	if p.audit != nil {
 		return p.audit.profile()
 	}
@@ -103,6 +131,12 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 }
 
 func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.organizationApplication != nil {
+		return "sso_provider_organization_settlement"
+	}
+	if p.orgRoles != nil {
+		return "sso_provider_organization_roles"
+	}
 	if p.audit != nil {
 		return "sso_provider_deletion_audit"
 	}
@@ -111,6 +145,12 @@ func (p *providerDeletionSessionAckPhase) subjectType() string {
 
 func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	fields := p.scope.Fields()
+	if p.orgRoles != nil {
+		fields = append([]identity.FeatureField(nil), p.orgRoles.fields...)
+	}
+	if p.organizationApplication != nil {
+		fields = append(fields, p.organizationApplication.fields()...)
+	}
 	if p.audit != nil {
 		fields = append(p.auditScope().Fields(), p.audit.fields()...)
 	}
@@ -123,6 +163,11 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	failedField := "provider.failed-session-ack-command"
 	if p.audit != nil {
 		failedField = "provider.failed-audit-ack-command"
+	}
+	if p.organizationApplication != nil {
+		failedField = "provider.failed-organization-ack-command"
+	} else if p.orgRoles != nil {
+		failedField = "provider.failed-organization-role-retirement-command"
 	}
 	return append(fields, identity.FeatureField{Name: failedField,
 		Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.failed)}})
@@ -150,6 +195,10 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 	if _, err := identity.ParseCommandID(string(b.Admission.CommandID)); err != nil {
 		return envelope.Context{}, sso.ErrForbidden
 	}
+	var retirementScope *organizationpg.SSOProviderDeletionRoleRetirementScope
+	if p.orgRoles != nil {
+		retirementScope = &p.orgRoles.scope
+	}
 	wire, err := json.Marshal(struct {
 		Namespace string
 		Actor     kernel.RequestKeyScope
@@ -159,7 +208,8 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 		Intent    [32]byte
 		Target    sessionpg.SSOProviderDeletionAcknowledgementScope
 		PolicyID  string
-	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID})
+		OrgRoles  *organizationpg.SSOProviderDeletionRoleRetirementScope `json:",omitempty"`
+	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID, retirementScope})
 	if err != nil {
 		return envelope.Context{}, sso.ErrUnavailable
 	}
@@ -282,6 +332,10 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 	}
 	selector := []byte(p.profile() + "\x00" + string(p.scope.CascadeID) + "\x00" +
 		strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed))
+	if p.orgRoles != nil {
+		selector = append(selector, 0)
+		selector = strconv.AppendUint(selector, p.orgRoles.scope.ExpectedRevision, 10)
+	}
 	digest := sha256.Sum256(selector)
 	key, err := identity.NewIdempotencyKey([]byte(base64.RawURLEncoding.EncodeToString(digest[:])))
 	if err != nil {
@@ -363,7 +417,8 @@ func (p *providerDeletionSessionAckPhase) plan(registry *kernel.ContributorRegis
 		Policy:  audit.PolicyMetadata{PolicyID: b.PolicyID, Version: strconv.FormatUint(b.PolicyVersion, 10)},
 		Changes: audit.ChangeSetInput{Redacted: true},
 		Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": subject,
-			"aggregate.id": b.RecordID, "aggregate.before_version": "0", "aggregate.after_version": "1", "retention.class": "protected"},
+			"aggregate.id": b.RecordID, "aggregate.before_version": strconv.FormatUint(transition.BeforeVersion, 10),
+			"aggregate.after_version": strconv.FormatUint(transition.AfterVersion, 10), "retention.class": "protected"},
 	})
 	if err != nil {
 		return kernel.CommandPlan{}, err
@@ -410,6 +465,12 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 	if p.audit != nil {
 		return p.writeProviderDeletionAudit(ctx, w, c)
 	}
+	if p.organizationApplication != nil {
+		return p.applyOrganizationReceipt(ctx, w, c)
+	}
+	if p.orgRoles != nil {
+		return p.retireProviderOrganizationRoleLinks(ctx, w, c)
+	}
 	evidence, err := p.service.lockProviderDeletionSessionAcknowledgementEvidence(ctx, w, sso.ProviderID(p.scope.ProviderID), p.raw, p.scope.Generation, p.applyReceipt)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
@@ -433,6 +494,12 @@ func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context
 	}
 	if p.audit != nil {
 		return p.recoverProviderDeletionAudit(ctx, w)
+	}
+	if p.organizationApplication != nil {
+		return p.recoverOrganizationReceipt(ctx, w)
+	}
+	if p.orgRoles != nil {
+		return p.service.config.Organizations.RecoverSSOProviderRoleRetirementReceipt(ctx, w, p, p.orgRoles.scope)
 	}
 	if p.applyReceipt {
 		return p.recoverSessionReceiptApplication(ctx, w)

@@ -73,6 +73,8 @@ type ProviderService struct {
 	applyDeletionSessionCache bool
 	deletionAuditAck          *ProviderDeletionAuditAcknowledgementConfig
 	applyDeletionAuditAck     bool
+	deletionOrganizationRoles bool
+	deletionOrganizationAck   *ProviderDeletionOrganizationAcknowledgementConfig
 	oauthRegistration         bool
 	samlOrigin                string
 	samlValidator             sso.SAMLRegistrationValidator

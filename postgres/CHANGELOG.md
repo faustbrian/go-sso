@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Retire exact organization role links from an admitted provider deletion and
+  recover the original bounded batch after uncertain commit or later progress.
+
+- Sign and apply only the organization consumer acknowledgement after the
+  exact terminal retirement batch; replay the retained proof after uncertainty.
+
 - Verify and acknowledge the original provider deletion audit, then apply
   only the audit consumer without requiring session or cache configuration.
 
