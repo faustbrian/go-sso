@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Redeem the original SSO recovery grant and browser cookie together. Commit
+  one restricted session and protected use audit without changing enforcement
+  or signing the recipient into an ordinary session.
+
 - Issue an organization-scoped, one-use SSO recovery grant to a named active
   recipient. Require the current owner's fresh password/TOTP and explicit
   permission; reveal only on the original acknowledged commit. Recovery

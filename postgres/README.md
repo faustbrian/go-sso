@@ -1230,6 +1230,33 @@ Keep the original command ID. The first acknowledged commit can reveal its
 receipt recovery cannot reveal it again. The issue service does not consume
 the credential, create a session, change policy, or mount HTTP routes.
 
+## Emergency recovery grant redemption
+
+Select `NewBreakGlassConsumeService` after installing the same capability,
+command, audit, and enforcement schemas, the session pre-authentication
+schema, and `session/postgres.SSORecoverySessionMigrationSource` at an unused
+version in the same session schema. Configure one trusted HTTPS origin, the
+service account and its exact policy, browser-cookie keys and current key
+version, separate recovery lookup and CSRF keys, and an authorized receipt
+query policy. The adapter builds the dedicated strict-cookie browser issuer
+from that same configuration. Browser authorization must explicitly allow
+`identity.session.preauth-issue` for its exact anonymous-flow scope; this
+permission does not authorize ordinary sign-in or receipt reads.
+
+Call `BeginBreakGlassRecovery` with the original credential and expected
+organization revision to obtain the original recovery-flow cookie. Pass the
+same proof and cookie, the returned flow ID and a separate original command
+ID to `BreakGlassConsume` after validating the transport's exact Origin.
+Redemption burns both proofs, persists an isolated session limited to the
+same organization's emergency enforcement disable, and records one protected
+use audit. The original browser and grant expiries both bound the result;
+an acknowledgment never extends either. `Reveal` is available once on a
+fresh confirmed commit. On an unknown outcome retain the command ID and use
+`RecoverBreakGlassConsume` with the authorized service context for the original
+receipt, never for reissuance. This adapter creates no ordinary session,
+publishes no routes and does not change enforcement policy. A separate
+enforcement-disable operation must verify and consume this restricted session.
+
 ## Domain recovery
 
 The exact original safe organization `CommandBinding` is compare-and-set before

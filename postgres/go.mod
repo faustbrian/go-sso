@@ -8,7 +8,7 @@ require (
 	github.com/faustbrian/go-audit/postgres v1.1.1-0.20261126052105-2c40e1bc7d58
 	github.com/faustbrian/go-authentication/v2 v2.0.2-0.20261015052822-d9f5132c7f68
 	github.com/faustbrian/go-authorization/v3 v3.0.1-0.20261015052455-a55bbebb1060
-	github.com/faustbrian/go-capability/postgres/identity v0.0.0-20261128180012-38fe226d0ff2
+	github.com/faustbrian/go-capability/postgres/identity v0.0.0-20261129015601-54a20d560ae1
 	github.com/faustbrian/go-capability/v2 v2.0.2-0.20261015044219-caab644d2fec
 	github.com/faustbrian/go-clock v1.2.0
 	github.com/faustbrian/go-identifier/v2 v2.0.3-0.20261015083104-9892f17723c0
@@ -17,11 +17,11 @@ require (
 	github.com/faustbrian/go-identity/mfa/postgres v0.0.0-20261128175317-e7e536404d20
 	github.com/faustbrian/go-identity/oauth v0.0.0-20261123033150-16bb95b21f95
 	github.com/faustbrian/go-identity/password/postgres v0.0.0-20261028082559-7ca5d4db76d2
-	github.com/faustbrian/go-identity/postgres v0.0.0-20261128181102-3b6ec3eabd59
+	github.com/faustbrian/go-identity/postgres v0.0.0-20261129022054-09ab415e07a6
 	github.com/faustbrian/go-identity/risk v0.0.0-20261124135856-92af48b3c9fc
 	github.com/faustbrian/go-identity/risk/postgres v0.0.0-20261124125758-d8bd5f7b074a
-	github.com/faustbrian/go-identity/session v0.0.0-20261123125537-8d9afa5e1a45
-	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261124104504-c56933838be6
+	github.com/faustbrian/go-identity/session v0.0.0-20261129020938-b9709c9934d6
+	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261129020938-b9709c9934d6
 	github.com/faustbrian/go-migrations/v3 v3.1.1-0.20261015110643-ca105f265cfc
 	github.com/faustbrian/go-organization v0.0.0-20261122135635-30af6abd1547
 	github.com/faustbrian/go-organization/postgres v0.0.0-20261126115651-44d631d9127f
@@ -38,6 +38,7 @@ require (
 	github.com/faustbrian/go-transactional-outbox/postgres/identity v0.0.0-20261026011803-e03d6969b19b
 	github.com/faustbrian/go-transactional-outbox/v2 v2.1.1-0.20261022172917-6ed5e0861542
 	github.com/jackc/pgx/v5 v5.11.0
+	github.com/knroy/go-xml/v2 v2.3.1
 	github.com/miekg/dns v1.1.73
 )
 
@@ -62,7 +63,6 @@ require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
-	github.com/knroy/go-xml/v2 v2.3.1 // indirect
 	github.com/mfridman/interpolate v0.0.2 // indirect
 	github.com/nyaruka/phonenumbers/v2 v2.0.14 // indirect
 	github.com/pressly/goose/v3 v3.28.0 // indirect
