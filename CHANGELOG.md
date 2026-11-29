@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Preserve exact `required` organization enforcement policy metadata alongside
+  `disabled`, without enabling enforcement or adding a required-mode writer.
+
 - Define the exact named recovery administrator, organization policy revision
   and confirmed TOTP generation binding for enforcement admission.
 

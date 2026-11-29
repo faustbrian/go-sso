@@ -7,15 +7,15 @@ import (
 	organization "github.com/faustbrian/go-organization"
 )
 
-// EnforcementMode is a closed SSO policy value. A zero value has no mode.
-// The baseline supports explicit disabled policy; it never selects forced
-// sign-in, recovery exceptions or password denial.
+// EnforcementMode is a closed SSO policy metadata value with exact names
+// disabled and required. A zero value has no mode. Representing a mode does
+// not enforce sign-in, select recovery exceptions or deny passwords.
 type EnforcementMode struct{ name string }
 
 // ParseEnforcementMode validates an exact mode without trimming, normalizing,
 // or interpreting unknown input as disabled.
 func ParseEnforcementMode(name string) (EnforcementMode, error) {
-	if name != "disabled" {
+	if name != "disabled" && name != "required" {
 		return EnforcementMode{}, ErrInvalidInput
 	}
 	return EnforcementMode{name: name}, nil
@@ -44,7 +44,10 @@ type EnforcementPolicy struct{ spec EnforcementPolicySpec }
 // An absent policy, zero revision or unsupported mode produces no snapshot.
 func NewEnforcementPolicy(spec EnforcementPolicySpec) (EnforcementPolicy, error) {
 	if !providerClaimName(string(spec.TenantID)) || !providerClaimName(string(spec.OrganizationID)) ||
-		spec.Version == 0 || spec.Mode.name != "disabled" {
+		spec.Version == 0 {
+		return EnforcementPolicy{}, ErrInvalidInput
+	}
+	if _, err := ParseEnforcementMode(spec.Mode.name); err != nil {
 		return EnforcementPolicy{}, ErrInvalidInput
 	}
 	return EnforcementPolicy{spec: spec}, nil

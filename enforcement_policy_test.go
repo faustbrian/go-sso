@@ -11,29 +11,46 @@ import (
 )
 
 func TestEnforcementPolicyPreservesExactOrganizationRevision(t *testing.T) {
-	mode, err := sso.ParseEnforcementMode("disabled")
-	if err != nil || mode.Name() != "disabled" {
-		t.Fatalf("explicit disabled mode unavailable: %v", err)
-	}
-	for _, revision := range []uint64{1, 28, math.MaxUint64} {
-		want := sso.EnforcementPolicySpec{TenantID: "tenant-One", OrganizationID: "organization-Two", Version: revision, Mode: mode}
-		policy, err := sso.NewEnforcementPolicy(want)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, err := policy.Spec(); err != nil || got != want {
-			t.Fatalf("policy did not preserve exact scope and revision: %v", err)
-		}
-		if strings.Contains(fmt.Sprintf("%+v", policy), string(want.OrganizationID)) {
-			t.Fatal("implicit diagnostics disclose the exact policy owner")
-		}
+	for _, name := range []string{"disabled", "required"} {
+		t.Run(name, func(t *testing.T) {
+			mode, err := sso.ParseEnforcementMode(name)
+			if err != nil || mode.Name() != name {
+				t.Fatalf("exact %q mode unavailable: %v", name, err)
+			}
+			for _, revision := range []uint64{1, 28, math.MaxUint64} {
+				want := sso.EnforcementPolicySpec{TenantID: "tenant-One", OrganizationID: "organization-Two", Version: revision, Mode: mode}
+				input := want
+				policy, err := sso.NewEnforcementPolicy(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				input.TenantID = "tenant-changed"
+				input.OrganizationID = "organization-changed"
+				input.Version = 0
+				input.Mode = sso.EnforcementMode{}
+				got, err := policy.Spec()
+				if err != nil || got != want {
+					t.Fatalf("policy did not preserve exact scope, revision and mode: got %+v, error %v", got, err)
+				}
+				got.TenantID = "tenant-changed"
+				got.OrganizationID = "organization-changed"
+				got.Version = 0
+				got.Mode = sso.EnforcementMode{}
+				if again, err := policy.Spec(); err != nil || again != want {
+					t.Fatalf("detached spec mutation changed the policy: got %+v, error %v", again, err)
+				}
+				if strings.Contains(fmt.Sprintf("%+v", policy), string(want.OrganizationID)) {
+					t.Fatal("implicit diagnostics disclose the exact policy owner")
+				}
+			}
+		})
 	}
 }
 
 func TestEnforcementPolicyRejectsImplicitOrUnsupportedAuthority(t *testing.T) {
-	for _, name := range []string{"", "required", "Disabled", "disabled ", "disabled\x00"} {
+	for _, name := range []string{"", "Disabled", "Required", "enabled", "enforced", "optional", "disabled ", " required", "required ", "required\t", "disabled\x00", "required\x00"} {
 		if mode, err := sso.ParseEnforcementMode(name); !errors.Is(err, sso.ErrInvalidInput) || mode.Name() != "" {
-			t.Fatal("unsupported input produced an enforcement mode")
+			t.Fatalf("unsupported input %q produced an enforcement mode", name)
 		}
 	}
 	valid, err := sso.ParseEnforcementMode("disabled")
