@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add the exact-version request and redacted cascade result for provider
+  deletion. These Go types do not enable the deletion command or install a
+  route. The result distinguishes local denial from completed cleanup.
+
 - Preserve exact `required` organization enforcement policy metadata alongside
   `disabled`, without enabling enforcement or adding a required-mode writer.
 
