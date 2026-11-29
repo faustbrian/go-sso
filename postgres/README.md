@@ -884,6 +884,14 @@ anchor; use the original method and request to reconcile an unknown outcome.
 
 ### Native provider deletion admission
 
+`RetireProviderOIDCCredential` erases the first installed credential of a
+static OIDC provider that followed disabled registration version 1, its
+initial credential rotation version 2, and permanent deletion version 3.
+Pass the committed native rotation command ID. This operation rejects an
+active provider, different history, and either a current or frozen legal hold.
+It preserves the rotation receipt and all consumer states. Retry an uncertain
+commit with the same arguments to recover the original retirement result.
+
 Install the existing provider protocol and enablement histories and the
 organization and SSO provider-role source projections. Apply
 `organization/postgres.ProviderRoleSourceDeletionMigrationSource`,

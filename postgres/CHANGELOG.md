@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Erase the initial installed credential of a never-enabled static OIDC
+  provider after permanent deletion, preserving held material and original
+  rotation recovery.
+
 - Retire a non-final managed SCIM membership grant from a deleted provider
   without interrupting access before the authorized last-source removal.
 
