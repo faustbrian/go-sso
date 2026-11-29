@@ -67,6 +67,7 @@ type ProviderService struct {
 	enableAuthorization         ProviderEnableAuthorization
 	disableAuthorization        ProviderDisableAuthorization
 	deletion                    *ProviderDeletionConfig
+	deletionSettlement          bool
 	deletionSessionSettlement   bool
 	deletionSessionSources      bool
 	deletionSessionAck          *ProviderDeletionSessionAcknowledgementConfig

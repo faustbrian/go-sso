@@ -19,25 +19,40 @@ func verifySignedProviderDeletionConsumerProof(stored storedProviderDeletionSCIM
 	command identity.CommandID, keys map[uint32]identity.LifecycleAcknowledgementEvidenceKey,
 ) (identity.LifecycleAcknowledgementV1, error) {
 	var zero identity.LifecycleAcknowledgementV1
-	if stored.state != "applied" || stored.event != expected.EventID || stored.at == nil || stored.at.IsZero() ||
-		stored.at.UnixMicro() != expected.OccurredAtMicroseconds || stored.keyVersion == nil || *stored.keyVersion < 1 || *stored.keyVersion > math.MaxUint32 ||
+	ack, err := readSignedProviderDeletionConsumerProof(stored, command, keys)
+	if err != nil {
+		return zero, identity.UnavailableError{}
+	}
+	if providerDeletionAcknowledgementSpec(ack) != expected {
+		return zero, identity.UnavailableError{}
+	}
+	return ack, nil
+}
+
+func readSignedProviderDeletionConsumerProof(stored storedProviderDeletionSCIMConsumer, command identity.CommandID,
+	keys map[uint32]identity.LifecycleAcknowledgementEvidenceKey,
+) (identity.LifecycleAcknowledgementV1, error) {
+	var zero identity.LifecycleAcknowledgementV1
+	if stored.state != "applied" || stored.at == nil || stored.at.IsZero() ||
+		stored.keyVersion == nil || *stored.keyVersion < 1 || *stored.keyVersion > math.MaxUint32 ||
 		len(stored.command) != 16 || base64.RawURLEncoding.EncodeToString(stored.command) != string(command) {
 		return zero, identity.UnavailableError{}
 	}
 	version := uint32(*stored.keyVersion)
 	ack, err := identity.ParseLifecycleAcknowledgementV1(stored.wire, keys[version])
-	if err != nil {
+	r := ack.Record()
+	if err != nil || r.EvidenceKeyVersion != version || r.EventID != stored.event || r.OccurredAtMicroseconds != stored.at.UnixMicro() {
 		return zero, identity.UnavailableError{}
 	}
+	return ack, nil
+}
+
+func providerDeletionAcknowledgementSpec(ack identity.LifecycleAcknowledgementV1) identity.LifecycleAcknowledgementSpecV1 {
 	r := ack.Record()
-	got := identity.LifecycleAcknowledgementSpecV1{
+	return identity.LifecycleAcknowledgementSpecV1{
 		CascadeID: r.CascadeID, Generation: r.Generation, ConsumerID: r.ConsumerID, ContractVersion: r.ContractVersion,
 		EventProfile: r.EventProfile, EventID: r.EventID, EventSchemaMajor: r.EventSchemaMajor, EventSchemaMinor: r.EventSchemaMinor,
 		CheckpointVersion: r.CheckpointVersion, MutationVersion: r.MutationVersion, Status: r.Status,
 		LimitationCode: r.LimitationCode, OccurredAtMicroseconds: r.OccurredAtMicroseconds,
 	}
-	if r.EvidenceKeyVersion != version || got != expected {
-		return zero, identity.UnavailableError{}
-	}
-	return ack, nil
 }

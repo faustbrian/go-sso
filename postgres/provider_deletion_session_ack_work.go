@@ -52,10 +52,16 @@ type providerDeletionSessionAckPhase struct {
 	scimMembershipGrant      *providerDeletionSCIMMembershipGrantWork
 	scimOrganization         *providerDeletionSCIMOrganizationWork
 	oidcCredential           *providerDeletionOIDCCredentialWork
+	settlementVersion        uint64
+	settlementEvent          string
+	settlementAuthProjection [32]byte
 	resume                   identity.CommandID
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.settlementVersion != 0 {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-settlement", Version: 1}
+	}
 	if p.authorizationCache != nil {
 		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-authorization-cache-ack", Version: 1}
 	}
@@ -112,6 +118,12 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.settlementVersion != 0 {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.settle",
+			SchemaID: "sso-provider-deletion-settlement-v1", SchemaVersion: 1,
+			RecordRequirement: identity.FeatureRecordRequired, SubjectRequirement: identity.FeatureSubjectUser,
+			VersionPolicy: identity.FeatureVersionSequential}
+	}
 	if p.authorizationCache != nil {
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-authorization-cache-ack",
 			SchemaID: "sso-provider-deletion-apply-authorization-cache-ack-v1", SchemaVersion: 1,
@@ -173,6 +185,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.settlementVersion != 0 {
+		return kernel.LifecyclePlan{EventType: "enterprise_provider.deleted.v1", BeforeVersion: p.settlementVersion, AfterVersion: p.settlementVersion + 1}
+	}
 	if p.authorizationCache != nil {
 		return kernel.LifecyclePlan{EventType: "sso.provider_authorization_cache.applied.v1", AfterVersion: 1}
 	}
@@ -225,6 +240,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.settlementVersion != 0 {
+		return "sso/provider-deletion-settlement/v1"
+	}
 	if p.authorizationCache != nil {
 		return "sso/provider-deletion-apply-authorization-cache-ack/v1"
 	}
@@ -281,6 +299,9 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 }
 
 func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.settlementVersion != 0 {
+		return "sso_provider"
+	}
 	if p.authorizationCache != nil {
 		return "sso_provider_authorization_cache_settlement"
 	}
@@ -331,6 +352,10 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 		return p.authorizationCacheFields()
 	}
 	fields := p.scope.Fields()
+	if p.settlementVersion != 0 {
+		fields = append(fields, identity.FeatureField{Name: "provider.expected-version",
+			Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: p.settlementVersion}})
+	}
 	if p.oidcCredential != nil {
 		fields = append(fields,
 			identity.FeatureField{Name: "provider.oidc-credential-original-rotation", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.oidcCredential.rotation)}},
@@ -379,7 +404,9 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	if p.audit != nil {
 		failedField = "provider.failed-audit-ack-command"
 	}
-	if p.acknowledgesSSOOIDC() {
+	if p.settlementVersion != 0 {
+		failedField = "provider.failed-deletion-settlement-command"
+	} else if p.acknowledgesSSOOIDC() {
 		failedField = "provider.failed-sso-oidc-ack-command"
 	} else if p.oidcCredential != nil {
 		failedField = "provider.failed-oidc-credential-retirement-command"
@@ -416,6 +443,9 @@ func (p *providerDeletionSessionAckPhase) requestScope(actor identity.UserID) ke
 func (p *providerDeletionSessionAckPhase) commandBinding(scope kernel.RequestKeyScope, id identity.CommandID) identity.CommandBinding {
 	op := p.registration().Operation
 	record := string(p.scope.CascadeID)
+	if p.settlementVersion != 0 {
+		record = p.scope.ProviderID
+	}
 	if p.scimMembershipGrant != nil {
 		record, _ = p.scimMembershipGrant.scope.RecordID()
 	}
@@ -508,7 +538,8 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 		SCIMMembershipGrant *organizationpg.SSOProviderDeletionDirectoryMembershipGrantRetirementScope `json:",omitempty"`
 		OIDCCredential      string                                                                     `json:",omitempty"`
 		AuthorizationCache  string                                                                     `json:",omitempty"`
-	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID, retirementScope, scimTarget, scimSource, scimSettlement, scimEvent, scimMembership, scimDirectoryTeam, scimMembershipGrant, oidcCredential, authorizationCache})
+		SettlementVersion   uint64                                                                     `json:",omitempty"`
+	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID, retirementScope, scimTarget, scimSource, scimSettlement, scimEvent, scimMembership, scimDirectoryTeam, scimMembershipGrant, oidcCredential, authorizationCache, p.settlementVersion})
 	if err != nil {
 		return envelope.Context{}, sso.ErrUnavailable
 	}
@@ -631,6 +662,14 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 	}
 	selector := []byte(p.profile() + "\x00" + string(p.scope.CascadeID) + "\x00" +
 		strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed))
+	if p.settlementVersion != 0 {
+		selector = append(selector, 0)
+		selector = strconv.AppendUint(selector, p.settlementVersion, 10)
+		selector = append(selector, 0)
+		selector = append(selector, p.scope.OrganizationID...)
+		selector = append(selector, 0)
+		selector = append(selector, p.scope.ProviderID...)
+	}
 	if p.authorizationCache != nil {
 		selector = append(append(selector, 0), p.authorizationCache.identity()...)
 	}
@@ -693,6 +732,11 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 		}
 		if p.resume != "" {
 			return zero, sso.ErrConflict
+		}
+		if p.settlementVersion != 0 {
+			if err := p.captureProviderDeletionSettlementProjections(); err != nil {
+				return zero, providerError(ctx, err)
+			}
 		}
 		original, err := sessionpg.OriginalSessionFields(p.admission.session.Session)
 		if err != nil {
@@ -806,6 +850,9 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 	if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, b, true); err != nil {
 		return err
 	}
+	if p.settlementVersion != 0 {
+		return p.checkProviderDeletionSettlement(ctx, w)
+	}
 	if p.authorizationCache != nil {
 		return p.checkAuthorizationCacheAcknowledgement(ctx, w)
 	}
@@ -836,6 +883,12 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
 		return identity.FeatureReceipt{}, err
+	}
+	if p.settlementVersion != 0 {
+		if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, p.binding, true); err != nil {
+			return identity.FeatureReceipt{}, err
+		}
+		return p.applyProviderDeletionSettlement(ctx, w, c)
 	}
 	if p.authorizationCache != nil {
 		if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, p.binding, true); err != nil {
@@ -905,6 +958,11 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
 	if b, _, _, err := w.FeatureScope(p); err != nil || b != p.binding {
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}
+	}
+	if p.settlementVersion != 0 {
+		// Only the original atomic native journal can witness this command's
+		// commit. A terminal aggregate could belong to another attempt.
+		return kernel.RecoveryUnknown, nil
 	}
 	if p.authorizationCache != nil {
 		// A cache floor is not a commit result. The original native journal

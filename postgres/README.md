@@ -919,6 +919,23 @@ history and does not finalize the provider. A lost cache reply leaves the
 consumer pending; exact retry after an unknown database COMMIT recovers the
 same signed result, but a different projection cannot reuse that result.
 
+For a never-enabled static OIDC provider with its initial installed
+credential retired, install both `ProviderDeletionSettlementMigrationSource`
+phases after the nine consumer histories. Select
+`WithProviderDeletionSettlement` on the service that owns those consumers.
+Call `SettleProviderDeletion` with the original provider, cascade,
+generation, and pending aggregate version. The transaction checks all nine
+retained acknowledgements, current authorization, both legal holds, and the
+original deadline. It stores the terminal result with the owner audit and
+`enterprise_provider.deleted.v1` event, without changing the original
+`ProviderDelete` response or re-enabling local authority.
+
+An unknown COMMIT withholds terminal status and the event ID. Repeat the
+same call under current authorization to recover its exact committed result.
+Pass a failed command ID only after that exact attempt is confirmed not
+committed. This path does not waive consumer proofs, contact the external
+provider, or mount a route.
+
 Install the existing provider protocol and enablement histories and the
 organization and SSO provider-role source projections. Apply
 `organization/postgres.ProviderRoleSourceDeletionMigrationSource`,

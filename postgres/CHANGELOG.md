@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Settle an eligible never-enabled OIDC provider after all nine native
+  owners acknowledge deletion. Commit and recover the terminal event without
+  changing the original pending admission.
+
 - Acknowledge authorization cache withdrawal only after the selected Valkey
   projection confirms the current PostgreSQL epoch. Retain the original
   signed proof for exact replay, without closing sibling consumers.
