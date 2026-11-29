@@ -19,6 +19,7 @@ type providerLoginRetirement struct {
 	basis          providerLoginRetirementBasis
 	originalDigest [32]byte
 	terminal       []byte
+	idpPending     [16]byte
 }
 
 type providerLoginRetirementBasis uint8
@@ -26,6 +27,7 @@ type providerLoginRetirementBasis uint8
 const (
 	providerLoginRetirementUnclaimed providerLoginRetirementBasis = iota + 1
 	providerLoginRetirementReconciledSAML
+	providerLoginRetirementUnclaimedSAMLIDP
 )
 
 // The committed deletion effect binds the tombstone to this exact provider.

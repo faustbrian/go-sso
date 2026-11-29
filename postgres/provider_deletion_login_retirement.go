@@ -102,6 +102,8 @@ func (p *providerLoginRetirementPhase) operation() identity.FeatureOperation {
 		action, schema = "identity.sso.provider-login.retire-unstarted", "sso-provider-login-retirement-v1"
 	case providerLoginRetirementReconciledSAML:
 		action, schema = "identity.sso.provider-login.retire-reconciled", "sso-provider-login-reconciled-retirement-v1"
+	case providerLoginRetirementUnclaimedSAMLIDP:
+		action, schema = "identity.sso.saml-idp-confirmation.retire-unstarted", "sso-saml-idp-confirmation-retirement-v1"
 	default:
 		return identity.FeatureOperation{}
 	}
@@ -251,6 +253,9 @@ func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kerne
 		return identity.FeatureReceipt{}, err
 	}
 	prepared := p.prepared
+	if prepared.basis == providerLoginRetirementUnclaimedSAMLIDP {
+		return p.applySAMLIDPConfirmationRetirement(ctx, w)
+	}
 	switch prepared.protocol {
 	case providerProtocolOIDC, providerProtocolOAuth2, providerProtocolSAML:
 	default:

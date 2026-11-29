@@ -56,13 +56,14 @@ func (ProviderSAMLIDPArrivalConfig) MarshalText() ([]byte, error) {
 // pending confirmation. It never publishes the issued grant, reserves SAML
 // replay, creates sessions, performs SP initiation or exposes an HTTP route.
 type ProviderSAMLIDPArrivalService struct {
-	admission   *ProviderSAMLIDPAdmissionService
-	issuer      *capabilitypg.Issuer
-	issuerName  string
-	audience    string
-	proofLimits capability.Limits
-	config      ProviderSAMLIDPArrivalConfig
-	payload     providerLoginPayloadConfig
+	admission          *ProviderSAMLIDPAdmissionService
+	issuer             *capabilitypg.Issuer
+	issuerName         string
+	audience           string
+	proofLimits        capability.Limits
+	config             ProviderSAMLIDPArrivalConfig
+	payload            providerLoginPayloadConfig
+	retirementObserver *kernel.Coordinator
 }
 
 // NewProviderSAMLIDPArrivalService borrows a linked admission service on the
@@ -234,6 +235,10 @@ func (s *ProviderSAMLIDPArrivalService) RecoverArrival(ctx context.Context, q id
 }
 
 func (s *ProviderSAMLIDPArrivalService) coordinator(p *samlIDPArrivalPhase) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
+	return s.coordinatorWithConfig(p, s.config.Coordinator)
+}
+
+func (s *ProviderSAMLIDPArrivalService) coordinatorWithConfig(p *samlIDPArrivalPhase, config kernel.CoordinatorConfig) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
 	audits, err := auditpg.NewIdentityContributor(auditpg.Config{})
 	if err != nil {
 		return nil, nil, err
@@ -246,7 +251,7 @@ func (s *ProviderSAMLIDPArrivalService) coordinator(p *samlIDPArrivalPhase) (*ke
 	if err != nil {
 		return nil, nil, err
 	}
-	c, err := kernel.NewCoordinator(s.admission.router.pool, registry, s.config.Coordinator)
+	c, err := kernel.NewCoordinator(s.admission.router.pool, registry, config)
 	return c, registry, err
 }
 

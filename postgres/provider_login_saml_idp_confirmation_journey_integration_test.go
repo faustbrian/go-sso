@@ -188,6 +188,9 @@ func assertNativeSAMLIDPConfirmationJourney(t *testing.T, withLogoutCustody bool
 	if err != nil || pending.Outcome != identity.CommitOutcomeCommitted {
 		t.Fatal("prepare original unsolicited confirmation", err)
 	}
+	if withLogoutCustody {
+		installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationRetirementMigrationSource{Version: 423, ValidationVersion: 424})
+	}
 	browser, form, expiry, ok := pending.TakeConfirmation()
 	if !ok || browser.Token() == form.Token() || !time.Now().Before(expiry) {
 		t.Fatal("arrival did not disclose independent fresh browser and form custody")

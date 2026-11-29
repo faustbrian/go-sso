@@ -68,7 +68,7 @@ func (s *ProviderSAMLIDPArrivalService) readPendingConfirmation(ctx context.Cont
 		return pending, original, sso.ErrForbidden
 	}
 	var row samlIDPPendingArrivalRow
-	var version int64
+	var version *int64 // retired custody has no key and cannot admit confirmation
 	err = s.admission.router.pool.Raw().QueryRow(ctx, readSAMLIDPPendingConfirmationSQL, string(req.TenantID), key).
 		Scan(&row.Organization, &row.Provider, &row.User, &row.Envelope, &version, &row.BrowserDigest, &row.FormDigest, &row.IssuedAt, &row.ExpiresAt)
 	defer func() {
@@ -85,12 +85,12 @@ func (s *ProviderSAMLIDPArrivalService) readPendingConfirmation(ctx context.Cont
 		return pending, original, samlIDPPendingArrivalFailure(ctx)
 	}
 	if row.Provider != string(req.ProviderID) || row.Organization != string(selected.profile.Provider.OrganizationID) ||
-		row.User == "" || version <= 0 || version > math.MaxUint32 || len(row.BrowserDigest) != 32 || len(row.FormDigest) != 32 ||
+		row.User == "" || version == nil || *version <= 0 || *version > math.MaxUint32 || len(row.BrowserDigest) != 32 || len(row.FormDigest) != 32 ||
 		!validSAMLReplayTime(row.IssuedAt) || !validSAMLReplayTime(row.ExpiresAt) || !row.IssuedAt.Before(row.ExpiresAt) {
 		return pending, original, sso.ErrForbidden
 	}
 	pending = samlIDPPendingArrival{Binding: identity.CommandBinding{TenantID: req.TenantID, UserID: identity.UserID(row.User), CommandID: id},
-		Organization: organization.ID(row.Organization), Provider: req.ProviderID, Envelope: row.Envelope, KeyVersion: uint32(version),
+		Organization: organization.ID(row.Organization), Provider: req.ProviderID, Envelope: row.Envelope, KeyVersion: uint32(*version),
 		BrowserDigest: [32]byte(row.BrowserDigest), FormDigest: [32]byte(row.FormDigest), IssuedAt: row.IssuedAt.UTC(), ExpiresAt: row.ExpiresAt.UTC()}
 	if !authenticateSAMLIDPBrowserPair(pending, s.config.ConfirmationKeys[pending.KeyVersion], req.Browser, req.Form) {
 		return pending, original, sso.ErrForbidden

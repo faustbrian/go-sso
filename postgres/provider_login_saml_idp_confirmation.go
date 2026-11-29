@@ -178,18 +178,12 @@ func (s *ProviderSAMLIDPConfirmationService) Confirm(ctx context.Context, reques
 }
 
 func (s *ProviderSAMLIDPConfirmationService) confirmationCommand(pending samlIDPPendingArrival, req SAMLIDPConfirmationRequest) (identity.Command, identity.CommandBinding, error) {
-	// Re-derive the same private completion ID for concurrent/exact retries.
-	// The original arrival and confirmation roles have separate MAC domains.
-	ob := pending.Binding
 	key := s.arrival.config.ConfirmationKeys[pending.KeyVersion]
-	idDigest := providerLoginPayloadMAC(key, pending.KeyVersion, "identity.sso.saml-idp.completion-command.v1", []byte(ob.TenantID), []byte(ob.CommandID))
-	id, err := identity.ParseCommandID(base64.RawURLEncoding.EncodeToString(idDigest[:16]))
-	if err != nil || id == ob.CommandID {
-		return identity.Command{}, identity.CommandBinding{}, identity.UnavailableError{}
+	b, err := samlIDPConfirmationBinding(pending, key)
+	if err != nil {
+		return identity.Command{}, identity.CommandBinding{}, err
 	}
 	op := kernel.SSOSAMLIDPConfirmationOperation()
-	b := ob
-	b.CommandID, b.OperationID, b.SchemaID, b.SchemaVersion = id, op.OperationID, op.SchemaID, op.SchemaVersion
 	wire := sha256.Sum256(pending.Envelope)
 	intent := providerLoginPayloadMAC(key, pending.KeyVersion, "identity.sso.saml-idp.completion-intent.v1", wire[:], []byte(req.Origin),
 		[]byte(s.config.Audience), []byte(samlIDPConfirmationRemember(s.config.Remember)))
@@ -197,6 +191,23 @@ func (s *ProviderSAMLIDPConfirmationService) confirmationCommand(pending samlIDP
 		Name: "saml.confirmation.intent", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: intent[:]},
 	}}}, req.Browser, req.Form)
 	return command, b, err
+}
+
+// The completion identity is derivable from original arrival custody without
+// either browser secret. It uses a distinct MAC domain from arrival.
+func samlIDPConfirmationBinding(pending samlIDPPendingArrival, key [32]byte) (identity.CommandBinding, error) {
+	if key == ([32]byte{}) || pending.KeyVersion == 0 {
+		return identity.CommandBinding{}, identity.UnavailableError{}
+	}
+	b := pending.Binding
+	digest := providerLoginPayloadMAC(key, pending.KeyVersion, "identity.sso.saml-idp.completion-command.v1", []byte(b.TenantID), []byte(b.CommandID))
+	id, err := identity.ParseCommandID(base64.RawURLEncoding.EncodeToString(digest[:16]))
+	if err != nil || id == b.CommandID {
+		return identity.CommandBinding{}, identity.UnavailableError{}
+	}
+	op := kernel.SSOSAMLIDPConfirmationOperation()
+	b.CommandID, b.OperationID, b.SchemaID, b.SchemaVersion = id, op.OperationID, op.SchemaID, op.SchemaVersion
+	return b, nil
 }
 
 func samlIDPConfirmationRemember(policy session.RememberPolicy) string {

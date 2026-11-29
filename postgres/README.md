@@ -195,6 +195,24 @@ after provider and identity-command history. It creates an empty table with
 no SP-start reference; short foreign-key locks are bounded by five seconds.
 Its one-way completion keeps original provenance but clears the encrypted
 pending binding and both browser/form commitments. Keep it on code rollback.
+To retire an unstarted confirmation after provider deletion, apply both
+versions of `SAMLIDPConfirmationRetirementMigrationSource` before enabling
+that operation. The first step adds nullable fields and widens the check
+without scanning the table under an exclusive lock; the second validates the
+check separately. No backfill or reset is needed. Existing arrival and
+completion writers are compatible with the expansion. Keep it on rollback:
+erased browser custody cannot be recovered.
+
+Select `WithConfirmationRetirement` on the native arrival service with the
+current linked-user command-admission policy for its service account. An
+authorized deletion owner then calls `RetireUnstartedSAMLIDPConfirmation`
+with the exact provider, pending cascade and original arrival command. It
+keeps the arrival history, clears the encrypted binding and commitments,
+and records a distinct local terminal state. A retry of the same retired
+arrival has no additional effect. Claimed, completed, held or uncertain
+custody is not retired, and no provider call or deletion acknowledgement
+is made.
+
 Apply `SAMLIDPReplayMigrationSource` after `SAMLReplayMigrationSource`.
 The first step widens only the existing purpose check, without scanning or
 rewriting data under the exclusive lock. The separate validation holds a

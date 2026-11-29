@@ -10,6 +10,17 @@ import (
 const SAMLIDPInsertPendingForTest = insertSAMLIDPPendingArrivalSQL
 const SAMLIDPObservePendingForTest = observeSAMLIDPPendingArrivalSQL
 
+func SAMLIDPCompletionIDForTest(ctx context.Context, s *ProviderSAMLIDPArrivalService, req SAMLIDPConfirmationRequest) (identity.CommandID, error) {
+	pending, origin, err := s.readPendingConfirmation(ctx, req)
+	defer clear(pending.Envelope)
+	defer clear(origin.Proof)
+	if err != nil {
+		return "", err
+	}
+	binding, err := samlIDPConfirmationBinding(pending, s.config.ConfirmationKeys[pending.KeyVersion])
+	return binding.CommandID, err
+}
+
 // ReserveSAMLIDPArrivalWithoutApplyingForTest models interruption between the
 // existing reservation and Apply without publishing a production fault seam.
 func ReserveSAMLIDPArrivalWithoutApplyingForTest(ctx context.Context, s *ProviderSAMLIDPArrivalService, request SAMLIDPAdmissionRequest) (identity.RecoveryQuery, kernel.CapabilityPlan, error) {

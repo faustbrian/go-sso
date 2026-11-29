@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let an authorized deletion owner retire one still-unclaimed IdP-initiated
+  SAML confirmation. Remove the sealed browser custody without recording a
+  successful confirmation or changing the original arrival receipt.
+
 - Retire an original SAML login after its exact callback has a canonical
   terminal local-rollback receipt. Preserve the receipt and unused terminal
   grant, and leave pending or unknown claims untouched.
