@@ -876,6 +876,12 @@ absent. The method records one local retirement and preserves terminal
 correlation for repeats. A legal hold or any existing callback claim prevents
 retirement. A nil result does not erase other custody or acknowledge the cascade.
 
+For an SP-initiated SAML callback already recorded as a terminal dependency
+failure after local rollback, call `RetireReconciledProviderLogin` with the
+same arguments. It checks the exact original callback's canonical receipt and
+preserves the unused terminal grant. It does not reconcile live or unknown
+work or accept an OIDC/OAuth2 provider-exchange failure as SAML rollback proof.
+
 ### Verified-domain provider routing
 
 `NewProviderRouter` opts trusted native composition into routing. Pass a

@@ -58,6 +58,9 @@ func TestNativeProviderDeletionRetiresOnlyUnstartedSAMLLogin(t *testing.T) {
 		string(x.start.start.config.TenantID), string(start), originalRow).Scan(&originalRetained); err != nil || !originalRetained {
 		t.Fatal("provider deletion changed the original pending SAML custody", err)
 	}
+	if err := admin.RetireReconciledProviderLogin(f.ctx, x.start.start.service, provider, deleted.Cascade.CascadeID, start); !errors.Is(err, sso.ErrForbidden) {
+		t.Fatal("reconciled retirement accepted a SAML login with no callback claim", err)
+	}
 	retirer, ok := any(admin).(unstartedProviderLoginRetirer)
 	if !ok {
 		t.Fatal("native deletion has no operation for retiring unstarted SAML custody")

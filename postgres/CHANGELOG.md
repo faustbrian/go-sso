@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retire an original SAML login after its exact callback has a canonical
+  terminal local-rollback receipt. Preserve the receipt and unused terminal
+  grant, and leave pending or unknown claims untouched.
+
 - Extend unstarted provider-login retirement to OAuth2 and SP-initiated SAML.
   OAuth2 clears its original verifier; SAML retires the executable RelayState
   binding without creating PKCE custody. The same hold and callback-claim

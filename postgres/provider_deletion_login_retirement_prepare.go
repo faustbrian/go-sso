@@ -4,19 +4,29 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"errors"
 	"strconv"
 
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
+	kernel "github.com/faustbrian/go-identity/postgres"
 	"github.com/faustbrian/go-sso"
 )
 
 type providerLoginRetirement struct {
 	callback       identity.CommandID
 	protocol       string
+	basis          providerLoginRetirementBasis
 	originalDigest [32]byte
 	terminal       []byte
 }
+
+type providerLoginRetirementBasis uint8
+
+const (
+	providerLoginRetirementUnclaimed providerLoginRetirementBasis = iota + 1
+	providerLoginRetirementReconciledSAML
+)
 
 // The committed deletion effect binds the tombstone to this exact provider.
 // The unique start key bounds the login read; no callback identity is inspected
@@ -40,7 +50,7 @@ const prepareUnstartedProviderLoginSQL = `SELECT l.tenant_id,l.organization_id,l
  AND p.metadata_version=c.aggregate_version AND p.metadata_version>l.provider_version
  AND NOT p.deletion_legal_hold AND NOT c.legal_hold`
 
-func (s *ProviderService) prepareUnstartedProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, rawCascade []byte, start identity.CommandID) (prepared providerLoginRetirement, already bool, err error) {
+func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, rawCascade []byte, start identity.CommandID, basis providerLoginRetirementBasis) (prepared providerLoginRetirement, already bool, err error) {
 	deny := func() (providerLoginRetirement, bool, error) {
 		return providerLoginRetirement{}, false, sso.ErrForbidden
 	}
@@ -90,6 +100,9 @@ func (s *ProviderService) prepareUnstartedProviderLogin(ctx context.Context, log
 		row.Protocol = ""
 	}
 	if selected, _ := providerLoginCryptoProtocol(row.Protocol); selected == "" || selected != protocol || !login.payload.readyFor(row.Protocol) {
+		return deny()
+	}
+	if basis == providerLoginRetirementReconciledSAML && protocol != providerProtocolSAML {
 		return deny()
 	}
 	if row.TenantID != login.config.TenantID || row.OrganizationID != s.updateOrganization || row.ProviderID != string(provider) ||
@@ -155,13 +168,26 @@ func (s *ProviderService) prepareUnstartedProviderLogin(ctx context.Context, log
 		Resource: authorization.Resource{Type: "identity.anonymous-flow", ID: authorization.ResourceID(binding.AnonymousFlowID)},
 	}}
 	observed, err := coordinator.ObserveCommandAdmission(ctx, query, caller)
-	if err != nil {
-		return providerLoginRetirement{}, false, providerError(ctx, err)
-	}
-	if observed.Validate() != nil || !observed.Absent {
+	switch basis {
+	case providerLoginRetirementUnclaimed:
+		if err != nil {
+			return providerLoginRetirement{}, false, providerError(ctx, err)
+		}
+		if observed.Validate() != nil || !observed.Absent {
+			return deny()
+		}
+	case providerLoginRetirementReconciledSAML:
+		if !reconciledSAMLProviderLogin(observed, binding, err) {
+			if err != nil && observed.Validate() != nil {
+				return providerLoginRetirement{}, false, providerError(ctx, err)
+			}
+			return deny()
+		}
+	default:
 		return deny()
 	}
-	prepared.callback, prepared.protocol, prepared.originalDigest = metadata.CallbackCommand, protocol, sha256.Sum256(wire)
+	prepared.callback, prepared.protocol, prepared.basis = metadata.CallbackCommand, protocol, basis
+	prepared.originalDigest = sha256.Sum256(wire)
 	if found.CompletedAt != nil {
 		return prepared, true, nil
 	}
@@ -171,4 +197,17 @@ func (s *ProviderService) prepareUnstartedProviderLogin(ctx context.Context, log
 		return providerLoginRetirement{}, false, providerError(ctx, err)
 	}
 	return prepared, false, nil
+}
+
+func reconciledSAMLProviderLogin(observed kernel.CommandAdmission, binding identity.CommandBinding, err error) bool {
+	record := observed.Record
+	var dependencyFailure identity.UnavailableError
+	// The canonical reader returns a valid record with this classified error
+	// only for dependency-failure. The native SAML callback's known-noncommit
+	// receipt commits with terminal release of its exact unused capability.
+	// A backend error, an expired lease, and an unresolved claim have no such
+	// valid terminal record and cannot select this retirement path.
+	return observed.Validate() == nil && !observed.Absent && errors.As(err, &dependencyFailure) &&
+		record.Outcome == identity.CommitOutcomeNotCommitted && record.Binding == binding &&
+		record.Feature != nil && *record.Feature == kernel.SSOSAMLSigninOperation()
 }

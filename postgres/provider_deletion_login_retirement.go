@@ -16,13 +16,7 @@ import (
 	lifecyclepg "github.com/faustbrian/go-transactional-outbox/postgres/identity"
 )
 
-const providerLoginRetirementOperationID = "identity.sso.provider-login.retire-unstarted"
 const providerLoginRetirementSubject = "sso_provider_login"
-
-func providerLoginRetirementOperation() identity.FeatureOperation {
-	return identity.FeatureOperation{Owner: "sso", OperationID: providerLoginRetirementOperationID,
-		SchemaID: "sso-provider-login-retirement-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
-}
 
 // RetireUnstartedProviderLogin replaces executable custody for one exact OIDC,
 // OAuth2, or SP-initiated SAML sign-in that never entered callback execution.
@@ -32,6 +26,21 @@ func providerLoginRetirementOperation() identity.FeatureOperation {
 // observe original local retirement; it cannot claim external cleanup, erase
 // held or uncertain work, or acknowledge the provider's deletion consumer.
 func (s *ProviderService) RetireUnstartedProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID) error {
+	return s.retireProviderLogin(ctx, login, provider, cascade, start, providerLoginRetirementUnclaimed)
+}
+
+// RetireReconciledProviderLogin replaces the executable binding of one
+// SP-initiated SAML sign-in after provider deletion and a canonical terminal
+// dependency-failure rollback for its exact callback. The callback's receipt
+// and unused terminal capability are preserved. This operation does not
+// perform reconciliation or accept a live claim, expiry, or unknown outcome
+// as proof. It uses the same deletion authority and hold checks as
+// RetireUnstartedProviderLogin and does not acknowledge provider cleanup.
+func (s *ProviderService) RetireReconciledProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID) error {
+	return s.retireProviderLogin(ctx, login, provider, cascade, start, providerLoginRetirementReconciledSAML)
+}
+
+func (s *ProviderService) retireProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID, basis providerLoginRetirementBasis) error {
 	if ctx == nil || s == nil || s.pool == nil || login == nil || login.router == nil || login.router.pool != s.pool ||
 		login.config.TenantID != s.authentication.TenantID || !providerID(string(provider)) || !providerID(s.updateOrganization) {
 		return sso.ErrInvalidInput
@@ -52,7 +61,7 @@ func (s *ProviderService) RetireUnstartedProviderLogin(ctx context.Context, logi
 	if err != nil {
 		return err
 	}
-	prepared, already, err := s.prepareUnstartedProviderLogin(ctx, login, provider, raw, start)
+	prepared, already, err := s.prepareProviderLoginRetirement(ctx, login, provider, raw, start, basis)
 	defer clear(prepared.terminal)
 	if err != nil || already {
 		return err
@@ -78,12 +87,26 @@ func (*providerLoginRetirementPhase) Descriptor() kernel.ContributorDescriptor {
 	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-login-retirement", Version: 1}
 }
 
-func (*providerLoginRetirementPhase) FeatureOperations() []identity.FeatureOperation {
-	return []identity.FeatureOperation{providerLoginRetirementOperation()}
+func (p *providerLoginRetirementPhase) FeatureOperations() []identity.FeatureOperation {
+	return []identity.FeatureOperation{p.operation()}
 }
 
 func (p *providerLoginRetirementPhase) registration() kernel.FeatureRegistration {
-	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: providerLoginRetirementOperation()}
+	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: p.operation()}
+}
+
+func (p *providerLoginRetirementPhase) operation() identity.FeatureOperation {
+	var action, schema string
+	switch p.prepared.basis {
+	case providerLoginRetirementUnclaimed:
+		action, schema = "identity.sso.provider-login.retire-unstarted", "sso-provider-login-retirement-v1"
+	case providerLoginRetirementReconciledSAML:
+		action, schema = "identity.sso.provider-login.retire-reconciled", "sso-provider-login-reconciled-retirement-v1"
+	default:
+		return identity.FeatureOperation{}
+	}
+	return identity.FeatureOperation{Owner: "sso", OperationID: action, SchemaID: schema,
+		SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
 }
 
 func (*providerLoginRetirementPhase) lifecycle() kernel.LifecyclePlan {
@@ -111,7 +134,7 @@ func (p *providerLoginRetirementPhase) execute(ctx context.Context, cascade orga
 	if err != nil {
 		return identity.UnavailableError{}
 	}
-	op := providerLoginRetirementOperation()
+	op := p.operation()
 	p.binding = identity.CommandBinding{CommandID: id, TenantID: bound.TenantID, UserID: bound.UserID, ActorID: identity.ActorID(bound.UserID),
 		ActorKind: authorization.SubjectUser, OperationID: op.OperationID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion,
 		RecordID: string(start), CorrelationID: string(id), PolicyID: s.config.PolicyID, PolicyVersion: s.config.PolicyVersion}
@@ -180,7 +203,7 @@ func (p *providerLoginRetirementPhase) plan(registry *kernel.ContributorRegistry
 
 func (p *providerLoginRetirementPhase) ValidateFeatureCommand(c identity.Command, plan kernel.CommandPlan) error {
 	f, ok := c.Feature()
-	if c != p.command || !ok || f.Binding != p.binding || f.Operation != providerLoginRetirementOperation() ||
+	if c != p.command || !ok || f.Binding != p.binding || f.Operation != p.operation() ||
 		plan.Feature == nil || *plan.Feature != p.registration() || plan.SubjectType != providerLoginRetirementSubject ||
 		plan.Lifecycle == nil || *plan.Lifecycle != p.lifecycle() || len(plan.Audits) != 1 || plan.Audits[0].EventType != p.binding.OperationID ||
 		!plan.Audits[0].Required || plan.Audits[0].RetentionClass != "protected" || plan.Capability != nil || plan.CapabilityIssuance != nil ||
@@ -199,8 +222,9 @@ func (p *providerLoginRetirementPhase) CheckFeatureCommit(ctx context.Context, w
 }
 
 // The admitted tombstone is permanent. A previously admitted callback holds
-// the provider through its claim commit, so the preparation's later global
-// claim absence cannot acquire a new admitted callback before this write.
+// the provider through its claim commit. Global absence observed after the
+// tombstone or the exact immutable noncommit receipt cannot turn into a
+// new admitted callback before this write.
 // Lock the current hold and exact frozen deletion before changing login custody.
 const retireUnstartedProviderLoginSQL = `WITH deleted AS MATERIALIZED (
  SELECT p.metadata_version FROM sso_providers.providers p
@@ -243,7 +267,7 @@ func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kerne
 	if count != 1 {
 		return identity.FeatureReceipt{}, identity.ConflictError{}
 	}
-	return identity.FeatureReceipt{Operation: providerLoginRetirementOperation(), AfterVersion: 1}, nil
+	return identity.FeatureReceipt{Operation: p.operation(), AfterVersion: 1}, nil
 }
 
 func (p *providerLoginRetirementPhase) RecoverParticipant(_ context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
