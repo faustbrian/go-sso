@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Freeze the required session source streams in opt-in provider deletion
+  admission. Preserve legacy tombstones without guessing applicability.
+
 - Add opt-in resumable provider-session settlement with ordered durable progress,
   exact revocation lineage, and no advancement over unresolved sources.
 

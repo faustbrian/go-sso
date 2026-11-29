@@ -190,6 +190,21 @@ func (p *ProviderContributor) persistDeletionReceipt(ctx context.Context, w kern
 	if n != int64(len(providerDeletionConsumers)) {
 		return identity.UnavailableError{}
 	}
+	if p.service.deletionSessionSources {
+		// writeDeletion authenticated the prepared protocol against the
+		// exact locked provider revision that became this tombstone.
+		streams := requiredProviderDeletionSessionSources(p.request.protocol)
+		if streams == 0 {
+			return identity.UnavailableError{}
+		}
+		n, err := w.Exec(ctx, insertProviderDeletionSessionSourceManifestSQL, d.rawID, p.request.protocol, streams)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return identity.UnavailableError{}
+		}
+	}
 	return nil
 }
 

@@ -50,6 +50,7 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 		ProviderSAMLProtocolMigrationSource{Version: 334, ValidationVersion: 335},
 		ProviderDeletionMigrationSource{Version: 410, ValidationVersion: 411}, ProviderDeletionAdmissionMigrationSource{Version: 412},
 		ProviderDeletionSessionSettlementMigrationSource{Version: 413},
+		ProviderDeletionSessionSourceManifestMigrationSource{Version: 414},
 	} {
 		history, err := source.Load(ctx)
 		if err != nil {
@@ -347,7 +348,68 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Log("New statements have no predecessor: incremental scope, settlement read and link-insert statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'"); err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := tx.Exec(ctx, `INSERT INTO sso_providers.provider_deletion_session_source_manifests
+ (cascade_id,generation,profile_version,protocol,required_streams)
+ SELECT substring(sha256(convert_to('session-scope-cascade-'||n::text,'UTF8')) FROM 1 FOR 16),1,1,'saml',3
+ FROM generate_series(1,20000) n WHERE n NOT IN (16000,19901)`); err != nil || tag.RowsAffected() != 19998 {
+		t.Fatal("seed native source manifests while retaining exact legacy scopes", err)
+	}
+	if _, err := tx.Exec(ctx, `ANALYZE sso_providers.provider_deletion_session_source_manifests;
+ SET LOCAL statement_timeout='1s'`); err != nil {
+		t.Fatal("refresh initially populated source manifest statistics", err)
+	}
+	for _, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		args := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/source-manifest/legacy-nil", readProviderDeletionSessionSourceManifestSQL,
+			args, false, []any{providerProtocolSAML, nil, nil, nil}, 1)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/source-manifest/work-insert", insertProviderDeletionSessionSourceManifestSQL,
+			[]any{cascade[:16], providerProtocolSAML, int16(3)}, true, nil, 1)
+		if tag, err := tx.Exec(ctx, insertProviderDeletionSessionSourceManifestSQL, cascade[:16], providerProtocolSAML, int16(3)); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("populate the previously measured legacy source manifest", scope.name, err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "ANALYZE sso_providers.provider_deletion_session_source_manifests"); err != nil {
+		t.Fatal("refresh fully populated source manifest statistics", err)
+	}
+	var sourceManifests int
+	if err := tx.QueryRow(ctx, `SELECT count(*),
+ (SELECT jsonb_agg(jsonb_build_object('column',a.attname,'type',format_type(a.atttypid,a.atttypmod)) ORDER BY a.attnum)
+ FROM pg_attribute a WHERE a.attrelid='sso_providers.provider_deletion_session_source_manifests'::regclass
+ AND a.attnum>0 AND NOT a.attisdropped),
+ (SELECT jsonb_agg(jsonb_build_object('definition',pg_get_indexdef(i.indexrelid),'usable',i.indisvalid AND i.indisready) ORDER BY i.indexrelid)
+ FROM pg_index i WHERE i.indrelid='sso_providers.provider_deletion_session_source_manifests'::regclass)
+ FROM sso_providers.provider_deletion_session_source_manifests`).Scan(&sourceManifests, &columns, &indexes); err != nil || sourceManifests != 20000 {
+		t.Fatal("inspect populated native source manifest storage", sourceManifests, err)
+	}
+	t.Logf("source-manifest PostgreSQL=%s; manifests=%d across all existing dense/sparse cascade owners; actual-column-types=%s actual-indexes=%s; normal planner, refreshed statistics, isolated warmed data, no competing load", engine, sourceManifests, columns, indexes)
+	for _, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		args := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/source-manifest/retained-hit", readProviderDeletionSessionSourceManifestSQL,
+			args, false, []any{providerProtocolSAML, int16(1), providerProtocolSAML, int16(3)}, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"tenant", 0, "session-scope-absent"}, {"organization", 1, "session-scope-absent"}, {"provider", 2, "session-scope-absent"},
+			{"missing-cascade", 3, bytes.Repeat([]byte{0x77}, 16)}, {"nonmatching-generation", 4, "2"},
+			{"nonmatching-trigger", 5, "enterprise_provider.deleted.v1"}, {"consumer-contract-version", 6, int64(2)},
+			{"consumer-contract-fingerprint", 7, bytes.Repeat([]byte{0x78}, 32)},
+		} {
+			miss := slices.Clone(args)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/source-manifest/"+mismatch.name, readProviderDeletionSessionSourceManifestSQL,
+				miss, false, nil, 0)
+		}
+	}
+	t.Log("New statements have no predecessor: incremental scope, settlement, link and source-manifest statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
 }
 
 func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want []any, wantAffected int64) {
@@ -400,6 +462,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 			wantOID = pgtype.TextOID
 			if !work {
 				wantOID, wantFormat = pgtype.NumericOID, pgtype.TextFormatCode
+				if sql == readProviderDeletionSessionSourceManifestSQL && i != 4 {
+					wantOID = pgtype.TextOID
+				}
 			}
 		case []byte:
 			wantOID = pgtype.ByteaOID
@@ -477,6 +542,16 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 				t.Fatal("native Work insert did not retain the exact revocation link", name, err)
 			}
 		}
+		if sql == insertProviderDeletionSessionSourceManifestSQL {
+			var version, streams int16
+			var protocol string
+			err := tx.QueryRow(ctx, `SELECT profile_version,protocol,required_streams
+ FROM sso_providers.provider_deletion_session_source_manifests
+ WHERE cascade_id=$1 AND generation=1 AND consumer_id='identity/session'`, args[0]).Scan(&version, &protocol, &streams)
+			if err != nil || version != 1 || protocol != args[1].(string) || streams != args[2].(int16) {
+				t.Fatal("native Work insert did not retain the exact source manifest", name, err)
+			}
+		}
 		if sample > 0 {
 			elapsed = append(elapsed, took)
 		}
@@ -487,6 +562,13 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 			var linked []byte
 			if err := tx.QueryRow(ctx, readProviderDeletionSessionRevocationLinkSQL, args[:3]...).Scan(&linked); err != pgx.ErrNoRows {
 				t.Fatal("rolled-back native Work insert retained a revocation link", name, err)
+			}
+		}
+		if sql == insertProviderDeletionSessionSourceManifestSQL {
+			var present bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sso_providers.provider_deletion_session_source_manifests
+ WHERE cascade_id=$1 AND generation=1 AND consumer_id='identity/session')`, args[0]).Scan(&present); err != nil || present {
+				t.Fatal("rolled-back native Work insert retained a source manifest", name, err)
 			}
 		}
 	}

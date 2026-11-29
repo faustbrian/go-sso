@@ -137,12 +137,16 @@ func (s *ProviderService) providerDelete(ctx context.Context, r sso.ProviderDele
 	if err != nil {
 		return zero, providerError(ctx, err)
 	}
-	intent, err := identity.NewRequestIntent([]identity.FeatureField{
+	fields := []identity.FeatureField{
 		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.updateOrganization}},
 		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
 		{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: version}},
 		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.config.PolicyID}},
-	})
+	}
+	if s.deletionSessionSources {
+		fields = append(fields, identity.FeatureField{Name: "session-source-profile", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: providerDeletionSessionSourceProfile}})
+	}
+	intent, err := identity.NewRequestIntent(fields)
 	if err != nil {
 		return zero, sso.ErrInvalidInput
 	}

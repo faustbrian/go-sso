@@ -948,6 +948,16 @@ retirement schema. A false result leaves the source unproven; it is never
 authority to acknowledge cleanup. This lookup does not retire a source or
 write a session record.
 
+Install `ProviderDeletionSessionSourceManifestMigrationSource` after deletion
+admission history, and select `WithProviderDeletionSessionSourceManifest`
+before admitting a deletion. The tombstone transaction freezes SP for OIDC
+and OAuth2, and both SP and IdP for SAML. A missing adapter, a disabled route,
+or process restart cannot narrow that set. The manifest migration itself
+requires neither source table. `ObserveProviderDeletionSessionSourceManifest`
+reads the exact pending generation under current deletion authority. Legacy
+deletions are not backfilled; keep their original replay configuration. This
+operation records applicability, not settlement or acknowledgement.
+
 For resumable work, apply `ProviderDeletionSessionSettlementMigrationSource`
 after deletion admission and login transaction storage. Select its optional
 IdP migration when using IdP-initiated SAML. Apply the selected inventory
