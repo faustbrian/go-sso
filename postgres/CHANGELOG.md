@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Observe exact terminal non-issuance for retired provider sources without
+  treating pending, issued, or unknown custody as complete cleanup.
+
 - List bounded provider-deletion session candidates by original SP or IdP source.
   Match durable issuance receipts without scanning sessions. Preserve unresolved
   rows, provider scope, and pending deletion consumers.

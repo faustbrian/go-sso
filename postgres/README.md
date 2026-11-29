@@ -939,6 +939,15 @@ command to revoke. A pending or terminal-looking source without that evidence
 remains unresolved. Keep paging even when no row in a page is issued. Do not
 acknowledge the session consumer merely because the source streams end.
 
+For an unresolved source, `ObserveProviderDeletionSessionNonIssuance` can
+prove that the exact retired source did not issue a session. For SP, supply
+the composed original login owner with retained binding keys and admission
+policy; the original callback must be unclaimed or canonically reconciled
+as noncommitted SAML. For IdP, use the already installed confirmation
+retirement schema. A false result leaves the source unproven; it is never
+authority to acknowledge cleanup. This lookup does not retire a source or
+write a session record.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

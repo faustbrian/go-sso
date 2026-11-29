@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -13,6 +14,10 @@ import (
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
 )
+
+type providerDeletionSessionNonIssuanceObserver interface {
+	ObserveProviderDeletionSessionNonIssuance(context.Context, sso.ProviderID, organization.CascadeID, uint64, ssopg.ProviderDeletionSessionNonIssuanceQuery) (bool, error)
+}
 
 func TestProviderDeletionSessionCandidatesSP(t *testing.T) {
 	x := newNativeSAMLCallbackFixture(t)
@@ -165,8 +170,61 @@ func TestProviderDeletionSessionCandidatesSP(t *testing.T) {
 	if !errors.Is(err, sso.ErrForbidden) || len(page.Candidates) != 0 || page.NextAfter != "" {
 		t.Fatal("a currently denied operator must not enumerate source correlations", err)
 	}
+	t.Run("non-issuance", func(t *testing.T) {
+		observer, ok := any(admin).(providerDeletionSessionNonIssuanceObserver)
+		if !ok {
+			t.Fatal("native deletion has no exact read-only session non-issuance observation")
+		}
+		for _, test := range []struct {
+			name      string
+			source    identity.CommandID
+			nonIssued bool
+		}{
+			{name: "retired-unclaimed", source: retired, nonIssued: true},
+			{name: "issued", source: original},
+			{name: "pending", source: pending},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				query := ssopg.ProviderDeletionSessionNonIssuanceQuery{
+					Source: ssopg.ProviderDeletionSessionSP, SourceCommandID: test.source, Login: x.start.start.service,
+				}
+				got, err := observer.ObserveProviderDeletionSessionNonIssuance(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, query)
+				if err != nil || got != test.nonIssued {
+					t.Fatal("exact SP observation must distinguish native terminal non-issuance from issued or pending custody", err)
+				}
+			})
+		}
+		exact := ssopg.ProviderDeletionSessionNonIssuanceQuery{
+			Source: ssopg.ProviderDeletionSessionSP, SourceCommandID: retired, Login: x.start.start.service,
+		}
+		for _, test := range []struct {
+			name       string
+			provider   sso.ProviderID
+			generation uint64
+		}{
+			{name: "wrong-generation", provider: profile.ProviderID, generation: deleted.Cascade.Generation + 1},
+			{name: "wrong-provider", provider: sibling.Profile.ProviderID, generation: deleted.Cascade.Generation},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				got, err := observer.ObserveProviderDeletionSessionNonIssuance(ctx, test.provider, deleted.Cascade.CascadeID, test.generation, exact)
+				if !errors.Is(err, sso.ErrForbidden) || got {
+					t.Fatal("an out-of-scope deletion observation must deny without disclosing non-issuance", err)
+				}
+			})
+		}
+		t.Run("denied-operator", func(t *testing.T) {
+			observer, ok := any(denied).(providerDeletionSessionNonIssuanceObserver)
+			if !ok {
+				t.Fatal("native deletion has no exact read-only session non-issuance observation")
+			}
+			got, err := observer.ObserveProviderDeletionSessionNonIssuance(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, exact)
+			if !errors.Is(err, sso.ErrForbidden) || got {
+				t.Fatal("a currently denied operator must not observe exact source non-issuance", err)
+			}
+		})
+	})
 	if readDomain() != before || x.calls != 1 {
-		t.Fatal("read-only enumeration changed native custody, session authority, audit/outbox or deletion acknowledgements")
+		t.Fatal("read-only enumeration or exact observation changed native custody, session authority, audit/outbox or deletion acknowledgements")
 	}
 }
 

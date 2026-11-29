@@ -123,6 +123,20 @@ END $$`)
 	if !unchanged || nativeSAMLCallbackSuccessCounts(t, x) != before || nativeSAMLCallbackPendingCustody(t, x) != "issued:released:0:true" {
 		t.Fatal("deletion or refused unstarted retirement changed reconciled callback ownership, grant or browser custody")
 	}
+	observer, ok := any(admin).(providerDeletionSessionNonIssuanceObserver)
+	if !ok {
+		t.Fatal("native deletion has no exact read-only session non-issuance observation")
+	}
+	query := ssopg.ProviderDeletionSessionNonIssuanceQuery{
+		Source: ssopg.ProviderDeletionSessionSP, SourceCommandID: start, Login: x.start.start.service,
+	}
+	if nonIssued, err := observer.ObserveProviderDeletionSessionNonIssuance(f.ctx, provider, deleted.Cascade.CascadeID, deleted.Cascade.Generation, query); err != nil || nonIssued {
+		t.Fatal("terminal callback noncommit alone must not prove retirement of executable SAML custody", err)
+	}
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT to_jsonb(l)=$3::jsonb FROM sso_providers.login_transactions l
+ WHERE tenant_id=$1 AND start_command_id=$2`, tenant, string(start), originalRow).Scan(&originalRetained); err != nil || !originalRetained {
+		t.Fatal("non-issuance observation retired or changed the original reconciled SAML custody", err)
+	}
 	retirer, ok := any(admin).(reconciledProviderLoginRetirer)
 	if !ok {
 		t.Fatal("native deletion has no operation for retiring terminally reconciled SAML custody")
@@ -151,6 +165,14 @@ END $$`)
 			if !unchanged {
 				t.Fatal("reconciled SAML retirement replay replaced the original terminal correlation")
 			}
+		}
+		if nonIssued, err := observer.ObserveProviderDeletionSessionNonIssuance(f.ctx, provider, deleted.Cascade.CascadeID, deleted.Cascade.Generation, query); err != nil || !nonIssued {
+			t.Fatal("genuine reconciled SAML retirement must prove exact original session non-issuance", err)
+		}
+		var originalRetirementRetained bool
+		if err := f.pool.Raw().QueryRow(f.ctx, `SELECT to_jsonb(l)=$3::jsonb FROM sso_providers.login_transactions l
+ WHERE tenant_id=$1 AND start_command_id=$2`, tenant, string(start), firstRetiredRow).Scan(&originalRetirementRetained); err != nil || !originalRetirementRetained {
+			t.Fatal("non-issuance observation changed the original terminal SAML correlation", err)
 		}
 		got, err := x.completion.SigninCallback(f.ctx, x.request)
 		assertNativeSAMLCallbackWithholdsIssuance(t, got)

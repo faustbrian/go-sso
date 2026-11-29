@@ -32,6 +32,7 @@ const (
 	providerLoginRetirementUnclaimedSAMLIDP
 	providerRetirementSAMLLogoutSubject
 	providerRetirementSAMLLogoutRequest
+	providerLoginRetirementObserveNonIssuance // evidence only, never execute retirement Work
 )
 
 // The committed deletion effect binds the tombstone to this exact provider.
@@ -88,6 +89,9 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 		&row.IssuedAt, &row.ExpiresAt, &found.CompletedAt, &hasVerifier, &found.ObservedAt, &protocol)
 	if err != nil {
 		return providerCustodyRetirement{}, false, providerError(ctx, err)
+	}
+	if basis == providerLoginRetirementObserveNonIssuance && found.CompletedAt == nil {
+		return providerCustodyRetirement{}, false, nil
 	}
 	for _, field := range []struct {
 		text  string
@@ -189,6 +193,18 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 			}
 			return deny()
 		}
+	case providerLoginRetirementObserveNonIssuance:
+		if observed.Validate() != nil {
+			if err != nil {
+				return providerCustodyRetirement{}, false, providerError(ctx, err)
+			}
+			return deny()
+		}
+		if !(observed.Absent && err == nil) &&
+			!(protocol == providerProtocolSAML && reconciledSAMLProviderLogin(observed, binding, err)) {
+			return deny()
+		}
+		return providerCustodyRetirement{callback: metadata.CallbackCommand}, true, nil
 	default:
 		return deny()
 	}

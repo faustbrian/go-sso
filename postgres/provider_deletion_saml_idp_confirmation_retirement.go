@@ -69,7 +69,7 @@ func (s *ProviderService) RetireUnstartedSAMLIDPConfirmation(ctx context.Context
 	if err != nil {
 		return err
 	}
-	prepared, alreadyRetired, err := s.prepareSAMLIDPConfirmationRetirement(ctx, arrival, provider, rawCascade, pending, rawPending)
+	prepared, alreadyRetired, err := s.prepareSAMLIDPConfirmationRetirement(ctx, arrival, provider, rawCascade, pending, rawPending, false)
 	if err != nil || alreadyRetired {
 		return providerError(ctx, err)
 	}
@@ -90,7 +90,7 @@ const prepareSAMLIDPConfirmationRetirementSQL = `SELECT a.user_id,a.binding_enve
  AND NOT p.deletion_legal_hold AND NOT c.legal_hold`
 
 func (s *ProviderService) prepareSAMLIDPConfirmationRetirement(ctx context.Context, arrival *ProviderSAMLIDPArrivalService,
-	provider sso.ProviderID, rawCascade []byte, id identity.CommandID, rawPending [16]byte,
+	provider sso.ProviderID, rawCascade []byte, id identity.CommandID, rawPending [16]byte, observeOnly bool,
 ) (providerCustodyRetirement, bool, error) {
 	var out providerCustodyRetirement
 	var row samlIDPPendingArrivalRow
@@ -121,6 +121,9 @@ func (s *ProviderService) prepareSAMLIDPConfirmationRetirement(ctx context.Conte
 			return out, false, identity.UnavailableError{}
 		}
 		return out, true, nil
+	}
+	if observeOnly {
+		return out, false, nil
 	}
 	if retirementCommand != nil || row.User == "" || row.KeyVersion == nil || *row.KeyVersion <= 0 || *row.KeyVersion > math.MaxUint32 ||
 		len(row.Envelope) == 0 || len(row.BrowserDigest) != 32 || len(row.FormDigest) != 32 {

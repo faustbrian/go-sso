@@ -177,6 +177,9 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 		missingIndex := slices.Clone(inventory)
 		missingIndex[8] = "sso_providers.inventory_index_not_installed"
 		measureProviderDeletionInventoryScope(t, ctx, tx, scope.name+"/missing-index", missingIndex, true, false)
+		exactObservation := slices.Clone(inventory)
+		exactObservation[8] = nil // exact source reads use their native point keys
+		measureProviderDeletionInventoryScope(t, ctx, tx, scope.name+"/exact-observation", exactObservation, true, false)
 		wrongManifest := slices.Clone(inventory)
 		wrongManifest[7] = bytes.Repeat([]byte{0x78}, 32)
 		measureProviderDeletionInventoryScope(t, ctx, tx, scope.name+"/manifest-miss", wrongManifest, false, false)

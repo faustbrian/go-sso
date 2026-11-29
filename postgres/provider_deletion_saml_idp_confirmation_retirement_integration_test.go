@@ -29,6 +29,10 @@ type unstartedSAMLIDPConfirmationRetirer interface {
 	RetireUnstartedSAMLIDPConfirmation(context.Context, *ssopg.ProviderSAMLIDPArrivalService, sso.ProviderID, organization.CascadeID, identity.CommandID) error
 }
 
+type providerDeletionSessionNonIssuanceIdPObserver interface {
+	ObserveProviderDeletionSessionNonIssuance(context.Context, sso.ProviderID, organization.CascadeID, uint64, ssopg.ProviderDeletionSessionNonIssuanceQuery) (bool, error)
+}
+
 func TestNativeProviderDeletionRetiresOnlyUnstartedSAMLIDPConfirmation(t *testing.T) {
 	for _, state := range []string{"unstarted", "legal-hold", "retired-completion-claim"} {
 		t.Run(state, func(t *testing.T) { assertNativeSAMLIDPConfirmationRetirement(t, state) })
@@ -223,9 +227,25 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 	if !ok {
 		t.Fatal("native deletion cannot retire genuine unstarted IdP confirmation custody")
 	}
+	nonIssuance, ok := any(admin).(providerDeletionSessionNonIssuanceIdPObserver)
+	if !ok {
+		t.Fatal("native deletion cannot observe exact IdP session non-issuance")
+	}
+	nonIssuanceQuery := ssopg.ProviderDeletionSessionNonIssuanceQuery{
+		Source: ssopg.ProviderDeletionSessionIDP, SourceCommandID: pending.CommandID, Login: nil,
+	}
+	assertExactSessionNonIssuance := func(want bool) {
+		t.Helper()
+		observed, err := nonIssuance.ObserveProviderDeletionSessionNonIssuance(f.ctx, x.profile.ProviderID,
+			deleted.Cascade.CascadeID, deleted.Cascade.Generation, nonIssuanceQuery)
+		if err != nil || observed != want {
+			t.Fatal("exact IdP session non-issuance must require genuine terminal retirement", state, observed, want, err)
+		}
+	}
 
 	// Apply the forward history to populated legacy pending custody.
 	installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationRetirementMigrationSource{Version: 826, ValidationVersion: 827})
+	assertExactSessionNonIssuance(false)
 	if err := retirer.RetireUnstartedSAMLIDPConfirmation(f.ctx, arrival, x.profile.ProviderID, deleted.Cascade.CascadeID, pending.CommandID); !errors.Is(err, sso.ErrInvalidInput) {
 		t.Fatal("unconfigured arrival could inspect confirmation admission", err)
 	}
@@ -242,11 +262,20 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 	if err := denied.RetireUnstartedSAMLIDPConfirmation(f.ctx, retirementArrival, x.profile.ProviderID, deleted.Cascade.CascadeID, pending.CommandID); !errors.Is(err, sso.ErrForbidden) {
 		t.Fatal("unauthorized deletion owner retired the pending confirmation", err)
 	}
+	deniedNonIssuance, ok := any(denied).(providerDeletionSessionNonIssuanceIdPObserver)
+	if !ok {
+		t.Fatal("native deletion owner has no exact IdP session non-issuance observer")
+	}
+	if observed, err := deniedNonIssuance.ObserveProviderDeletionSessionNonIssuance(f.ctx, x.profile.ProviderID,
+		deleted.Cascade.CascadeID, deleted.Cascade.Generation, nonIssuanceQuery); !errors.Is(err, sso.ErrForbidden) || observed {
+		t.Fatal("unauthorized deletion owner observed exact IdP session non-issuance", err)
+	}
 	if state != "unstarted" {
 		err := retirer.RetireUnstartedSAMLIDPConfirmation(f.ctx, retirementArrival, x.profile.ProviderID, deleted.Cascade.CascadeID, pending.CommandID)
 		if !errors.Is(err, sso.ErrForbidden) {
 			t.Fatal("retired an ineligible confirmation", state, err)
 		}
+		assertExactSessionNonIssuance(false)
 		var unchanged bool
 		err = f.pool.Raw().QueryRow(f.ctx, `SELECT
  (to_jsonb(p)-ARRAY['retired_at','retirement_command_id'])=$3::jsonb
@@ -268,6 +297,7 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 		if err := retirer.RetireUnstartedSAMLIDPConfirmation(f.ctx, retirementArrival, x.profile.ProviderID, deleted.Cascade.CascadeID, pending.CommandID); err != nil {
 			t.Fatal("retire and repeat the original unstarted IdP confirmation", err)
 		}
+		assertExactSessionNonIssuance(true)
 		var retired, conserved bool
 		var terminal []byte
 		if err := f.pool.Raw().QueryRow(f.ctx, `SELECT p.retired_at IS NOT NULL AND p.retirement_command_id IS NOT NULL

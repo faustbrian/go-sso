@@ -161,9 +161,13 @@ func (s *ProviderService) providerDeletionInventoryScope(ctx context.Context, pr
 	contract := s.deletion.ConsumerContracts["identity/session"]
 	var protocol string
 	var indexReady bool
+	var indexName any
+	if index != "" {
+		indexName = index
+	}
 	err := s.pool.Raw().QueryRow(ctx, providerDeletionSessionInventoryScopeSQL,
 		string(s.authentication.TenantID), s.updateOrganization, string(provider), cascade, strconv.FormatUint(generation, 10),
-		providerDeletionRequested, int64(contract.Version), contract.Fingerprint[:], index).Scan(&protocol, &indexReady)
+		providerDeletionRequested, int64(contract.Version), contract.Fingerprint[:], indexName).Scan(&protocol, &indexReady)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", sso.ErrForbidden
 	}
@@ -173,7 +177,7 @@ func (s *ProviderService) providerDeletionInventoryScope(ctx context.Context, pr
 	if source == ProviderDeletionSessionIDP && protocol != providerProtocolSAML {
 		return "", sso.ErrInvalidInput
 	}
-	if !indexReady || providerDeletionInventoryPurpose(source, protocol) == "" {
+	if (index != "" && !indexReady) || providerDeletionInventoryPurpose(source, protocol) == "" {
 		return "", sso.ErrUnavailable
 	}
 	return protocol, nil
