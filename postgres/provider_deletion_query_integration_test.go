@@ -149,6 +149,26 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 	} {
 		keys := []any{scope.tenant, scope.predecessor, provider}
 		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/predecessor", prepareProviderDeletionSQL, keys, 1)
+		// Measure the read before the rollback-only CAS samples leave dead index
+		// entries on the ordinary-disabled control row.
+		settlement := []any{scope.tenant, scope.receipt, provider, "2"}
+		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/directory-deleted-provider-lock", directoryLockDeletedProviderForSettlementSQL, settlement, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value string
+		}{
+			{"ordinary-disabled", 1, scope.predecessor},
+			{"tenant", 0, "deletion-cost-absent"},
+			{"organization", 1, "deletion-cost-absent"},
+			{"provider", 2, "deletion-cost-absent"},
+			{"same-aggregate", 3, "3"},
+			{"older-aggregate", 3, "4"},
+		} {
+			args := slices.Clone(settlement)
+			args[mismatch.index] = mismatch.value
+			measureProviderDeletionStatement(t, ctx, tx, scope.name+"/directory-deleted-provider-lock-"+mismatch.name, directoryLockDeletedProviderForSettlementSQL, args, 0)
+		}
 		cascade := sha256.Sum256([]byte("deletion-cost-new-cascade"))
 		cas := append(slices.Clone(keys), "4", []byte{2}, "1", cascade[:16], "3", "oidc", []byte{1})
 		measureProviderDeletionStatement(t, ctx, tx, scope.name+"/cas", applyProviderDeletionSQL, cas, 1)
@@ -204,6 +224,25 @@ func TestNativeProviderDeletionQueryScale(t *testing.T) {
 
 func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, want int) {
 	t.Helper()
+	query := func(statement string) (pgx.Rows, []uint32, []int16) {
+		return samlLogoutRelayQueryRows(t, ctx, tx, statement, args)
+	}
+	if sql == directoryLockDeletedProviderForSettlementSQL {
+		// Settlement uses a raw pgx transaction, not Work's fixed text OIDs.
+		// Preserve its Go strings and let the backend infer the numeric fence.
+		description, err := tx.Conn().Prepare(ctx, "", sql)
+		if err != nil {
+			t.Fatal("describe native deleted-provider settlement lock", name, err)
+		}
+		var builder pgx.ExtendedQueryBuilder
+		if err := builder.Build(tx.Conn().TypeMap(), description, args); err != nil {
+			t.Fatal("encode native deleted-provider settlement lock", name, err)
+		}
+		query = func(statement string) (pgx.Rows, []uint32, []int16) {
+			rows := pgx.RowsFromResultReader(tx.Conn().TypeMap(), tx.Conn().PgConn().ExecParams(ctx, statement, builder.ParamValues, description.ParamOIDs, builder.ParamFormats, nil))
+			return rows, description.ParamOIDs, builder.ParamFormats
+		}
+	}
 	types := make([]string, len(args))
 	for i, arg := range args {
 		types[i] = fmt.Sprintf("%T", arg)
@@ -213,9 +252,16 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 		if _, err := tx.Exec(ctx, "SAVEPOINT deletion_query_sample"); err != nil {
 			t.Fatal(err)
 		}
-		rows, oids, formats := samlLogoutRelayQueryRows(t, ctx, tx, "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+sql, args)
+		rows, oids, formats := query("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) " + sql)
 		for i, value := range args {
 			wantOID := uint32(pgtype.TextOID)
+			wantFormat := int16(pgtype.BinaryFormatCode)
+			if sql == directoryLockDeletedProviderForSettlementSQL {
+				wantFormat = pgtype.TextFormatCode
+				if i == 3 {
+					wantOID = pgtype.NumericOID
+				}
+			}
 			switch value.(type) {
 			case []byte:
 				wantOID = pgtype.ByteaOID
@@ -224,7 +270,8 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 			case bool:
 				wantOID = pgtype.BoolOID
 			}
-			if oids[i] != wantOID || formats[i] != pgtype.BinaryFormatCode {
+			if oids[i] != wantOID || formats[i] != wantFormat {
+				rows.Close()
 				t.Fatal("provider deletion changed native binding profile", name, i, oids, formats)
 			}
 		}
@@ -284,7 +331,7 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 			t.Fatal(err)
 		}
 		started := time.Now()
-		rows, _, _ = samlLogoutRelayQueryRows(t, ctx, tx, sql, args)
+		rows, _, _ = query(sql)
 		count := 0
 		for rows.Next() {
 			values, err := rows.Values()
@@ -294,6 +341,10 @@ func measureProviderDeletionStatement(t *testing.T, ctx context.Context, tx pgx.
 			}
 			count++
 			switch sql {
+			case directoryLockDeletedProviderForSettlementSQL:
+				if values[0] != args[2] {
+					t.Fatal("directory settlement locked a different provider", name)
+				}
 			case prepareProviderDeletionSQL:
 				if values[0] != "oidc" || values[1] != "3" || values[2] != "1" || !bytes.Equal(values[3].([]byte), []byte{1}) || values[4] != false {
 					t.Fatal("provider deletion predecessor changed", name)

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 
@@ -9,6 +10,7 @@ import (
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	"github.com/faustbrian/go-sso"
+	"github.com/jackc/pgx/v5"
 )
 
 const directoryGroupGenerationKey = `generation_id=$1 AND tenant_id=$2 AND organization_id=$3 AND provider_id=$4 AND connection_id=$5
@@ -36,10 +38,24 @@ const directoryAdvanceGroupBatchSQL = `UPDATE sso_providers.directory_sync_gener
  OR (state='running' AND pending_batch IS NULL AND $13::numeric>1 AND $14::numeric=0))
  AND clock_timestamp()<$12 AND version<18446744073709551615 AND read_count<=18446744073709551615-$13::numeric`
 
+const directoryAdvanceCanceledGroupBatchSQL = directoryAdvanceGroupBatchSQL + ` AND state='canceling'`
+
 const directoryStopGroupBatchSQL = `UPDATE sso_providers.directory_sync_generations
  SET state='canceled',pending_batch=NULL,version=version+1
  WHERE ` + directoryGroupGenerationKey + ` AND checkpoint=$9 AND pending_batch=$10 AND state='canceling'
  AND clock_timestamp()<$11 AND version<18446744073709551615`
+
+// Deletion may supersede the held generation's provider and mapping versions.
+// The original batch still binds both versions; only the scoped, admitted
+// tombstone can substitute for the enabled-provider lock during cancellation.
+const directoryLockDeletedProviderForSettlementSQL = `SELECT p.provider_id FROM sso_providers.providers p
+ JOIN sso_providers.provider_deletion_cascades c ON c.cascade_id=p.deletion_cascade_id AND c.generation=1
+ JOIN sso_providers.command_effects e ON e.command_id=c.command_id
+ AND e.tenant_id=p.tenant_id AND e.organization_id=p.organization_id AND e.provider_id=p.provider_id
+ WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND NOT p.enabled
+ AND c.aggregate_version=p.metadata_version AND c.aggregate_version>$4::numeric
+ AND c.trigger_event_type='enterprise_provider.deletion_requested.v1' AND c.state='pending'
+ FOR SHARE OF p`
 
 func (p *directorySyncChild) generationArgs() []any {
 	b := p.batch
@@ -148,8 +164,23 @@ func (p *directorySyncChild) settleGeneration(ctx context.Context, query string,
 		return sso.ErrDirectoryReconciliation
 	}
 	var lockedProvider string
-	if err := tx.QueryRow(ctx, directoryStartLockProviderSQL, p.providerLockArgs()...).Scan(&lockedProvider); err != nil ||
-		lockedProvider != string(p.batch.ProviderID) || !service.scope.Clock.Now().Before(p.admission.validUntil) {
+	providerArgs := p.providerLockArgs()
+	err = tx.QueryRow(ctx, directoryStartLockProviderSQL, providerArgs...).Scan(&lockedProvider)
+	if errors.Is(err, pgx.ErrNoRows) && (p.generation.State == DirectorySyncCanceling || p.generation.State == DirectorySyncCanceled) {
+		// The tombstone must never turn reconciliation back into an active run,
+		// even if the generation changed since it was read.
+		switch query {
+		case directoryAdvanceGroupBatchSQL:
+			query = directoryAdvanceCanceledGroupBatchSQL
+		case directoryStopGroupBatchSQL:
+			// This statement already requires an exact canceling predecessor.
+		default:
+			return sso.ErrDirectoryReconciliation
+		}
+		replayStates = []DirectorySyncState{DirectorySyncCanceled}
+		err = tx.QueryRow(ctx, directoryLockDeletedProviderForSettlementSQL, providerArgs[:4]...).Scan(&lockedProvider)
+	}
+	if err != nil || lockedProvider != string(p.batch.ProviderID) || !service.scope.Clock.Now().Before(p.admission.validUntil) {
 		return sso.ErrDirectoryReconciliation
 	}
 	tag, err := tx.Exec(ctx, query, args...)

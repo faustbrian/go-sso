@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"sort"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func TestNativeDirectorySyncGroupCursorUsesScopedIndex(t *testing.T) {
@@ -219,6 +221,79 @@ func TestNativeDirectorySyncStoppedGroupBatchUsesScopedIndex(t *testing.T) {
 	}
 }
 
+func TestNativeDirectorySyncDeletedProviderSettlementUsesScopedIndex(t *testing.T) {
+	multi := newDirectoryMultiEdgeFixture(t)
+	x, f := multi.fixture, multi.fixture.provider.f
+	installNativeProviderDeletionHistory(t, f, true)
+	const historical = 20000
+	populateDirectoryGroupQueryHistory(t, x, historical)
+	multi.batch.Deltas = multi.batch.Deltas[:1]
+	held, original := multi.holdFirstChild(t)
+	if _, err := nativeProviderDeletionService(t, x.provider.base, false).ProviderDelete(f.ctx, sso.ProviderDeleteRequest{
+		ProviderID: x.scope.ProviderID, ExpectedVersion: held.ProviderVersion,
+	}); err != nil {
+		t.Fatal("admit deletion before measuring canceled-only settlement", err)
+	}
+	if canceled, err := x.sync.CancelExact(f.ctx, held.ID, held.Version); err != nil || canceled.Generation.State != ssopg.DirectorySyncCanceling {
+		t.Fatal("retain the original committed child during cancellation", err)
+	}
+	trace := new(providerTrace)
+	provider, err := tracedProviderService(t, f, x.provider.config, trace).ForOrganization(string(x.scope.OrganizationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sync, err := provider.DirectorySync(x.scope.ConnectionID, directoryAdminPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := sync.WithGroupEdges(multi.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	settled, err := worker.Apply(f.ctx, held.ID, multi.batch)
+	applyElapsed := time.Since(started)
+	if err != nil || len(settled.ChildOutcomes) != 1 || !reflect.DeepEqual(settled.ChildOutcomes[0], original) {
+		t.Fatal("settle only the original committed child after deletion", err)
+	}
+	trace.mu.Lock()
+	queries, traceErr := append([]providerQuery(nil), trace.queries...), trace.err
+	trace.mu.Unlock()
+	if traceErr != nil {
+		t.Fatal(traceErr)
+	}
+	final, err := sync.Status(f.ctx, held.ID)
+	if err != nil || final.State != ssopg.DirectorySyncCanceled || final.Checkpoint != settled.Checkpoint || final.ReadCount != 1 || final.AppliedCount != 1 {
+		t.Fatal("deleted-provider settlement lost its exact canceled successor", err)
+	}
+	commitment, err := multi.batch.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var liveLocks, deletedLocks, advances int
+	for _, query := range queries {
+		if strings.HasPrefix(query.sql, "SELECT provider_id FROM sso_providers.providers") && strings.Contains(query.sql, " AND enabled") && strings.HasSuffix(query.sql, " FOR SHARE") {
+			liveLocks++
+		}
+		if strings.HasPrefix(query.sql, "SELECT p.provider_id FROM sso_providers.providers p") && strings.Contains(query.sql, "provider_deletion_cascades") && strings.HasSuffix(query.sql, " FOR SHARE OF p") {
+			deletedLocks++
+		}
+		if strings.HasPrefix(query.sql, "UPDATE sso_providers.directory_sync_generations") &&
+			strings.Contains(query.sql, "SET state=CASE state WHEN 'canceling' THEN 'canceled'") && strings.HasSuffix(query.sql, " AND state='canceling'") {
+			proveDirectoryDeletedProviderAdvancePlan(t, f, query, string(held.ID), held.Checkpoint, commitment)
+			advances++
+		}
+	}
+	if liveLocks != 1 || deletedLocks != 1 || advances != 1 {
+		t.Fatal("deleted-provider settlement changed its live-lock miss, tombstone lock or scoped update count", liveLocks, deletedLocks, advances)
+	}
+	if after, err := sync.Status(f.ctx, held.ID); err != nil || after != final {
+		t.Fatal("rollback-only settlement measurements changed the canceled generation", err)
+	}
+	t.Logf("one real deleted-provider Apply=%s; traced SSO SQL calls=%d, including one live-provider lock miss, one exact tombstone lock and one canceled-only cursor update; illustrative isolated client latency, not production p99", applyElapsed, len(queries))
+	t.Logf("historical generations=%d (17999 on the selected source); exact canceled-only production update; unchanged cursor baseline covered by TestNativeDirectorySyncGroupCursorUsesScopedIndex; isolated warm measurements, no competing load; provider lock, pool/coordinator/commit and production latency excluded", historical)
+}
+
 func populateDirectoryGroupQueryHistory(t *testing.T, x directoryGroupApplyFixture, historical int) {
 	t.Helper()
 	f := x.provider.f
@@ -233,6 +308,102 @@ func populateDirectoryGroupQueryHistory(t *testing.T, x directoryGroupApplyFixtu
 	}
 	if _, err := f.pool.Raw().Exec(f.ctx, "ANALYZE sso_providers.directory_sync_generations"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func proveDirectoryDeletedProviderAdvancePlan(t *testing.T, f *orgFixture, query providerQuery, generation string, predecessor, batch [32]byte) {
+	t.Helper()
+	if len(query.args) != 15 || !reflect.DeepEqual(query.args[12:], []any{"1", "1", "0"}) {
+		t.Fatal("deleted-provider settlement measurement requires the exact original one-child production bindings")
+	}
+	types := make([]string, len(query.args))
+	for i, arg := range query.args {
+		types[i] = fmt.Sprintf("%T", arg)
+	}
+	for _, partition := range []string{"canceling hit", "reconciling miss", "running miss", "canceled miss", "stale scope miss"} {
+		measured := query
+		if partition == "running miss" {
+			measured.args = append(append([]any(nil), query.args[:12]...), "2", "0", "2")
+		}
+		var elapsed []time.Duration
+		for sample := range 3 {
+			tx, err := f.pool.Raw().Begin(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			func() {
+				defer func() {
+					if err := tx.Rollback(f.ctx); err != nil {
+						t.Error("rollback deleted-provider settlement measurement", err)
+					}
+				}()
+				state := strings.Split(partition, " ")[0]
+				if partition == "stale scope miss" {
+					state = "canceling"
+				}
+				pendingBatch := batch[:]
+				if state == "running" || state == "canceled" {
+					pendingBatch = nil
+				}
+				tag, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations
+ SET state=$2,checkpoint=$3,pending_batch=$4,version=1,read_count=0,applied_count=0,rejected_count=0,
+ connection_id=CASE WHEN $5 THEN connection_id||'-stale' ELSE connection_id END
+ WHERE generation_id=$1`, generation, state, predecessor[:], pendingBatch, partition == "stale scope miss")
+				if err != nil || tag.RowsAffected() != 1 {
+					t.Fatal("restore only the measured canceled-only predecessor", err)
+				}
+				bound := nativeProviderGrantRevocationWireBindings(t, f, tx, measured)
+				for i, oid := range bound.oids {
+					wantOID := uint32(pgtype.TextOID)
+					wantFormat := int16(pgtype.TextFormatCode)
+					switch i {
+					case 5, 6, 7, 12, 13, 14:
+						wantOID = pgtype.NumericOID
+					case 8, 9, 10:
+						wantOID = pgtype.ByteaOID
+						wantFormat = pgtype.BinaryFormatCode
+					case 11:
+						wantOID = pgtype.TimestamptzOID
+						wantFormat = pgtype.BinaryFormatCode
+					}
+					if oid != wantOID || bound.formats[i] != wantFormat {
+						t.Fatal("canceled-only settlement changed its native binding profile", i, bound.oids, bound.formats)
+					}
+				}
+				if _, err := tx.Exec(f.ctx, "SAVEPOINT directory_deleted_settlement_sample"); err != nil {
+					t.Fatal(err)
+				}
+				explainDirectoryCursorPlan(t, f, tx, bound, "deleted-provider advance "+partition)
+				if _, err := tx.Exec(f.ctx, "ROLLBACK TO SAVEPOINT directory_deleted_settlement_sample"); err != nil {
+					t.Fatal(err)
+				}
+				started := time.Now()
+				tag, err = tx.Exec(f.ctx, measured.sql, measured.args...)
+				elapsed = append(elapsed, time.Since(started))
+				wantRows, wantState, wantVersion, wantRead, wantApplied := int64(0), state, "1", "0", "0"
+				wantCheckpoint := predecessor[:]
+				wantPending := pendingBatch
+				if partition == "canceling hit" {
+					wantRows, wantState, wantVersion, wantRead, wantApplied = 1, "canceled", "2", "1", "1"
+					wantCheckpoint = query.args[10].([]byte)
+					wantPending = nil
+				}
+				if err != nil || tag.RowsAffected() != wantRows {
+					t.Fatal("exact canceled-only update affected the wrong scoped state", partition, sample, tag.RowsAffected(), err)
+				}
+				var actualState, version, read, applied, rejected string
+				var checkpoint, pending []byte
+				err = tx.QueryRow(f.ctx, `SELECT state,version::text,checkpoint,pending_batch,read_count::text,applied_count::text,rejected_count::text
+ FROM sso_providers.directory_sync_generations WHERE generation_id=$1`, generation).
+					Scan(&actualState, &version, &checkpoint, &pending, &read, &applied, &rejected)
+				if err != nil || actualState != wantState || version != wantVersion || read != wantRead || applied != wantApplied || rejected != "0" ||
+					!reflect.DeepEqual(checkpoint, wantCheckpoint) || !reflect.DeepEqual(pending, wantPending) {
+					t.Fatal("canceled-only settlement changed the wrong cursor, counts or pending batch", partition, err)
+				}
+			}()
+		}
+		sort.Slice(elapsed, func(i, j int) bool { return elapsed[i] < elapsed[j] })
+		t.Logf("deleted-provider advance %s SQL=%s; production-shaped pgx Go-types=%v read/applied/rejected=%v; three warm client updates min=%s median=%s max=%s; EXPLAIN/setup/rollback/commit excluded", partition, measured.sql, types, measured.args[12:], elapsed[0], elapsed[1], elapsed[2])
 	}
 }
 

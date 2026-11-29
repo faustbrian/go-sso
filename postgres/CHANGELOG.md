@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Let a canceling directory run settle its exact batch if all children are
+  known, or stop at its original checkpoint if only a committed prefix is
+  known. After provider deletion, no new child may run and cursor settlement
+  does not acknowledge broader provider cleanup.
+
 - Admit deletion of an exact OIDC, OAuth 2.0, or SAML provider revision without
   calling that provider. Stop local routing and retain the original pending
   cascade, legal-hold state, and consumer contracts with its audit and outbox
