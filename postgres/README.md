@@ -1110,6 +1110,24 @@ result. Audit and lifecycle records identify the connection while the command
 still binds the original deletion. Existing data and legal holds are
 preserved. This retires one connection, not the SCIM consumer.
 
+To settle the consumer, install the SCIM admission fence and settlement
+history, then both phases of `ProviderDeletionSCIMConsumerMigrationSource`
+after the existing authorization application migration. Select
+`WithProviderDeletionSCIMConsumerApplication` on the same retirement
+service with the current and retained verification keys.
+`SettleProviderDeletionSCIMBatch` advances at most 64 connections from the
+stored revision. An active configured connection blocks at its exact position;
+later connections and other consumers are not skipped or changed. An exhausted
+prefix and the signed SCIM receipt commit together, without finalizing the
+provider or changing directory resources.
+
+For checkpoint uncertainty, pass `RecoverCheckpoint` with the original
+command ID, expected revision, page limit, and failed predecessor if used.
+Recovery does not admit a new command or redo retirements. An uncertain
+individual managed retirement instead uses the returned blocked connection and
+version with `RetireProviderSCIMConnection`. A proved failed checkpoint can be
+retried with `FailedCheckpoint`; that retry never retires new connections.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

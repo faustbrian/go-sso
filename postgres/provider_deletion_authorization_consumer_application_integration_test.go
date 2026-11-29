@@ -22,6 +22,7 @@ func TestNativeProviderDeletionAuthorizationConsumerApplication(t *testing.T) {
 	installSAMLIDPStorage(t, f, ssopg.ProviderDeletionAuditConsumerMigrationSource{Version: 888, ValidationVersion: 889})
 	installSAMLIDPStorage(t, f, ssopg.ProviderDeletionOrganizationConsumerMigrationSource{Version: 890, ValidationVersion: 891})
 	installSAMLIDPStorage(t, f, ssopg.ProviderDeletionAuthorizationConsumerMigrationSource{Version: 892, ValidationVersion: 893})
+	installSAMLIDPStorage(t, f, ssopg.ProviderDeletionSCIMConsumerMigrationSource{Version: 894, ValidationVersion: 895})
 	key, err := identity.NewLifecycleAcknowledgementEvidenceKey(7, [32]byte{0x21, 0x84, 0x53})
 	if err != nil {
 		t.Fatal(err)

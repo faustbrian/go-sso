@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Settle bounded SCIM retirement batches during provider deletion. Sign only
+  the SCIM acknowledgement, in the terminal checkpoint transaction, and
+  recover its original receipt after an uncertain commit.
+
 - Retire one exact managed SCIM connection from an admitted provider deletion
   and recover the original native result without closing the SCIM consumer.
 

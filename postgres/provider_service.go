@@ -78,6 +78,7 @@ type ProviderService struct {
 	deletionOrganizationAck   *ProviderDeletionOrganizationAcknowledgementConfig
 	deletionAuthorizationAck  *ProviderDeletionAuthorizationAcknowledgementConfig
 	deletionSCIM              *scimpg.ManagedConnectionService
+	deletionSCIMAck           *ProviderDeletionSCIMAcknowledgementConfig
 	oauthRegistration         bool
 	samlOrigin                string
 	samlValidator             sso.SAMLRegistrationValidator

@@ -115,7 +115,9 @@ func (p *providerDeletionSessionAckPhase) scimRetirementArgs() []any {
 		strconv.FormatUint(p.scope.Generation, 10), providerDeletionRequested, int64(contract.Version), contract.Fingerprint[:]}
 }
 
-const selectProviderDeletionSCIMSourceSQL = `SELECT c.aggregate_version::text` + providerDeletionOriginalSourceSQL + `
+const selectProviderDeletionSCIMSourceSQL = `SELECT c.aggregate_version::text` + providerDeletionSCIMSourceScopeSQL
+
+const providerDeletionSCIMSourceScopeSQL = providerDeletionOriginalSourceSQL + `
  AND u.consumer_id='scim' AND u.state IN ('pending','applied')
  AND u.contract_version=$7 AND u.contract_fingerprint=$8`
 
@@ -134,6 +136,10 @@ func readProviderDeletionSCIMSource(row interface{ Scan(...any) error }) (uint64
 }
 
 func (p *providerDeletionSessionAckPhase) requireSCIMRetirementSource(ctx context.Context, w kernel.Work) error {
+	return p.requirePendingSCIMSource(ctx, w, p.scimRetirement.sourceVersion)
+}
+
+func (p *providerDeletionSessionAckPhase) requirePendingSCIMSource(ctx context.Context, w kernel.Work, expected uint64) error {
 	rows, err := w.Query(ctx, lockProviderDeletionSCIMSourceSQL, p.scimRetirementArgs()...)
 	if err != nil {
 		return err
@@ -149,7 +155,7 @@ func (p *providerDeletionSessionAckPhase) requireSCIMRetirementSource(ctx contex
 	if err != nil {
 		return err
 	}
-	if version != p.scimRetirement.sourceVersion {
+	if version != expected {
 		return identity.ForbiddenError{}
 	}
 	if rows.Next() || rows.Err() != nil {
