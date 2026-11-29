@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Apply the signed session receipt to one exact provider-deletion consumer.
+  Preserve the original receipt and leave the provider and other consumers
+  pending.
+
 - Acknowledge the exact provider-deletion session checkpoint only after all
   frozen sources are proved exhausted. Recover the original signed session
   receipt without finalizing the provider or other consumers.

@@ -74,7 +74,7 @@ const readProviderDeletionSessionSourceManifestSQL = `SELECT p.protocol,m.profil
  WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND NOT p.enabled
  AND p.deletion_cascade_id=$4 AND p.metadata_version=c.aggregate_version AND c.state='pending'
  AND c.manifest_version='identity-lifecycle-consumers-v1' AND c.trigger_event_type=$6 AND c.trigger_schema_version=1
- AND u.consumer_id='identity/session' AND u.state='pending' AND u.contract_version=$7 AND u.contract_fingerprint=$8`
+ AND u.consumer_id='identity/session' AND u.state IN ('pending','applied') AND u.contract_version=$7 AND u.contract_fingerprint=$8`
 
 // ObserveProviderDeletionSessionSourceManifest returns the frozen applicability
 // for the exact pending generation under current ordinary deletion authority.

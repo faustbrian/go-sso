@@ -22,7 +22,7 @@ type providerDeletionSessionAcknowledgementEvidence struct {
 // Share the settlement writer's provider/cascade/consumer locks before reading
 // progress (providerDeletionSessionCheckpointPhase.ApplyFeature). Also lock the
 // original command scope: command_effects has no immutable update guard.
-const lockProviderDeletionSessionAcknowledgementOwnerSQL = `SELECT p.protocol,c.trigger_event_id,c.trigger_schema_version
+const providerDeletionSessionAcknowledgementOwnerSQL = `SELECT p.protocol,c.trigger_event_id,c.trigger_schema_version
  FROM sso_providers.providers p
  JOIN sso_providers.provider_deletion_cascades c ON c.cascade_id=p.deletion_cascade_id AND c.generation=$5::numeric
  JOIN sso_providers.command_effects e ON e.command_id=c.command_id
@@ -31,8 +31,10 @@ const lockProviderDeletionSessionAcknowledgementOwnerSQL = `SELECT p.protocol,c.
  WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND NOT p.enabled
  AND p.deletion_cascade_id=$4 AND p.metadata_version=c.aggregate_version AND c.state='pending'
  AND c.manifest_version='identity-lifecycle-consumers-v1' AND c.trigger_event_type=$6 AND c.trigger_schema_version=1
- AND u.consumer_id='identity/session' AND u.state='pending' AND u.contract_version=$7 AND u.contract_fingerprint=$8
- FOR SHARE OF p,c,u,e`
+ AND u.consumer_id='identity/session' AND u.state='pending' AND u.contract_version=$7 AND u.contract_fingerprint=$8`
+
+const lockProviderDeletionSessionAcknowledgementOwnerSQL = providerDeletionSessionAcknowledgementOwnerSQL + "\n FOR SHARE OF p,c,u,e"
+const lockProviderDeletionSessionAcknowledgementApplicationSQL = providerDeletionSessionAcknowledgementOwnerSQL + "\n FOR SHARE OF p,c,e FOR NO KEY UPDATE OF u"
 
 const lockProviderDeletionSessionAcknowledgementManifestSQL = `SELECT profile_version,protocol,required_streams
  FROM sso_providers.provider_deletion_session_source_manifests
@@ -43,7 +45,7 @@ const lockProviderDeletionSessionAcknowledgementManifestSQL = `SELECT profile_ve
 // grants no command or actor authority. All locks belong to that Work, so the
 // consumer acknowledgement can commit against the same frozen source proof.
 func (s *ProviderService) lockProviderDeletionSessionAcknowledgementEvidence(ctx context.Context, w kernel.Work,
-	provider sso.ProviderID, rawCascade []byte, generation uint64,
+	provider sso.ProviderID, rawCascade []byte, generation uint64, applyReceipt bool,
 ) (providerDeletionSessionAcknowledgementEvidence, error) {
 	var zero providerDeletionSessionAcknowledgementEvidence
 	var emptyCascade [16]byte
@@ -59,7 +61,13 @@ func (s *ProviderService) lockProviderDeletionSessionAcknowledgementEvidence(ctx
 		return zero, sso.ErrForbidden
 	}
 	contract := s.deletion.ConsumerContracts["identity/session"]
-	rows, err := w.Query(ctx, lockProviderDeletionSessionAcknowledgementOwnerSQL, string(s.authentication.TenantID),
+	ownerQuery := lockProviderDeletionSessionAcknowledgementOwnerSQL
+	if applyReceipt {
+		// Concurrent owner applications must not acquire a shared consumer
+		// lock and then both try to upgrade it.
+		ownerQuery = lockProviderDeletionSessionAcknowledgementApplicationSQL
+	}
+	rows, err := w.Query(ctx, ownerQuery, string(s.authentication.TenantID),
 		s.updateOrganization, string(provider), rawCascade, strconv.FormatUint(generation, 10), providerDeletionRequested,
 		int64(contract.Version), contract.Fingerprint[:])
 	if err != nil {

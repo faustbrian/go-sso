@@ -435,7 +435,72 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 				[]any{int64(7), base64.RawURLEncoding.EncodeToString(source[:16]), int64(scope.number), scope.number%2 == 0}, 1)
 		}
 	}
-	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest and acknowledgement evidence statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	// Apply after the missing-consumer cases: the owner migration retains every
+	// admitted consumer and intentionally prohibits those fixture deletions.
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'"); err != nil {
+		t.Fatal(err)
+	}
+	applicationHistory, err := (ProviderDeletionSessionConsumerMigrationSource{Version: 415, ValidationVersion: 416}).Load(ctx)
+	if err != nil || len(applicationHistory) != 2 {
+		t.Fatal("load both actual session consumer application migration phases", err)
+	}
+	for _, step := range applicationHistory {
+		if _, err := tx.Exec(ctx, step.UpSQL()); err != nil {
+			t.Fatal("install session consumer application on the populated owner table", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "ANALYZE sso_providers.provider_deletion_consumers; SET LOCAL statement_timeout='1s'; SET LOCAL lock_timeout='1s'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		event := sha256.Sum256(fmt.Appendf(nil, "session-scope-event-%d", scope.number))
+		args := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/application/owner-lock", lockProviderDeletionSessionAcknowledgementApplicationSQL,
+			args, true, []any{providerProtocolSAML, fmt.Sprintf("%x", event), int16(1)}, 1)
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{
+			{"ordinary", selectProviderDeletionSessionApplicationSQL, false},
+			{"recovery-share", selectProviderDeletionSessionApplicationSQL + " FOR SHARE OF p,c,u,e", true},
+		} {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/application/"+mode.name+"/pending", mode.sql,
+				args, mode.work, []any{"pending", nil, nil, nil, nil}, 1)
+			wrongGeneration := slices.Clone(args)
+			wrongGeneration[4] = "2"
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/application/"+mode.name+"/wrong-generation", mode.sql,
+				wrongGeneration, mode.work, nil, 0)
+		}
+		command := sha256.Sum256(fmt.Appendf(nil, "session-application-command-%d", scope.number))
+		ack := sha256.Sum256(fmt.Appendf(nil, "session-application-ack-%d", scope.number))
+		digest := sha256.Sum256(fmt.Appendf(nil, "session-application-digest-%d", scope.number))
+		at := time.Date(2026, time.November, 29, 12, 0, 0, 123456000, time.UTC)
+		update := []any{cascade[:16], "1", int64(contract.Version), contract.Fingerprint[:], command[:16], ack[:16], digest[:], at}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/application/work-update", updateProviderDeletionSessionApplicationSQL,
+			update, true, nil, 1)
+		if _, err := tx.Exec(ctx, "SAVEPOINT session_application_readback"); err != nil {
+			t.Fatal(err)
+		}
+		if tag, err := tx.Exec(ctx, updateProviderDeletionSessionApplicationSQL, update...); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("prepare exact applied owner proof for read measurements", scope.name, err)
+		}
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{
+			{"ordinary", selectProviderDeletionSessionApplicationSQL, false},
+			{"recovery-share", selectProviderDeletionSessionApplicationSQL + " FOR SHARE OF p,c,u,e", true},
+		} {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/application/"+mode.name+"/applied", mode.sql,
+				args, mode.work, []any{"applied", command[:16], ack[:16], digest[:], at}, 1)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_application_readback; RELEASE SAVEPOINT session_application_readback"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement and consumer application statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
 }
 
 func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want []any, wantAffected int64) {
@@ -459,6 +524,8 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 				oids[i] = pgtype.Int8OID
 			case bool:
 				oids[i] = pgtype.BoolOID
+			case time.Time:
+				oids[i] = pgtype.TimestamptzOID
 			default:
 				t.Fatalf("unmeasured native settlement Work scalar %T", arg)
 			}
@@ -494,6 +561,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 				if sql == selectProviderDeletionSessionAcknowledgementOwnerSQL && i == 2 {
 					wantOID = pgtype.TextOID
 				}
+				if sql == selectProviderDeletionSessionApplicationSQL && i != 4 {
+					wantOID = pgtype.TextOID
+				}
 			}
 		case []byte:
 			wantOID = pgtype.ByteaOID
@@ -503,6 +573,8 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 			wantOID = pgtype.Int8OID
 		case bool:
 			wantOID = pgtype.BoolOID
+		case time.Time:
+			wantOID = pgtype.TimestamptzOID
 		default:
 			t.Fatalf("unmeasured native settlement scalar %T", arg)
 		}
@@ -554,7 +626,14 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		count := 0
 		for rows.Next() {
 			actual, err := rows.Values()
-			if err != nil || !reflect.DeepEqual(actual, want) {
+			matches := slices.EqualFunc(actual, want, func(got, expected any) bool {
+				if expectedTime, ok := expected.(time.Time); ok {
+					gotTime, ok := got.(time.Time)
+					return ok && gotTime.Equal(expectedTime)
+				}
+				return reflect.DeepEqual(got, expected)
+			})
+			if err != nil || !matches {
 				rows.Close()
 				t.Fatal("settlement returned the wrong exact result", name, actual, want, err)
 			}
@@ -581,6 +660,27 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 				t.Fatal("native Work insert did not retain the exact source manifest", name, err)
 			}
 		}
+		if sql == updateProviderDeletionSessionApplicationSQL {
+			var state string
+			var command, ack, digest []byte
+			var at time.Time
+			err := tx.QueryRow(ctx, `SELECT state,applied_command_id,session_ack_command_id,session_ack_digest,applied_at
+ FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='identity/session'`, args[:2]...).Scan(&state, &command, &ack, &digest, &at)
+			if err != nil || state != "applied" || !bytes.Equal(command, args[4].([]byte)) || !bytes.Equal(ack, args[5].([]byte)) ||
+				!bytes.Equal(digest, args[6].([]byte)) || !at.Equal(args[7].(time.Time)) {
+				t.Fatal("native Work update did not retain the exact owner application proof", name, err)
+			}
+			var siblings int
+			var pending bool
+			err = tx.QueryRow(ctx, `SELECT count(*),bool_and(state='pending' AND applied_command_id IS NULL
+ AND session_ack_command_id IS NULL AND session_ack_digest IS NULL AND applied_at IS NULL)
+ FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id<>'identity/session'`, args[:2]...).Scan(&siblings, &pending)
+			if err != nil || siblings != 8 || !pending {
+				t.Fatal("session application changed a pending sibling consumer", name, siblings, pending, err)
+			}
+		}
 		if sample > 0 {
 			elapsed = append(elapsed, took)
 		}
@@ -598,6 +698,14 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sso_providers.provider_deletion_session_source_manifests
  WHERE cascade_id=$1 AND generation=1 AND consumer_id='identity/session')`, args[0]).Scan(&present); err != nil || present {
 				t.Fatal("rolled-back native Work insert retained a source manifest", name, err)
+			}
+		}
+		if sql == updateProviderDeletionSessionApplicationSQL {
+			var pending bool
+			if err := tx.QueryRow(ctx, `SELECT state='pending' AND applied_command_id IS NULL AND session_ack_command_id IS NULL
+ AND session_ack_digest IS NULL AND applied_at IS NULL FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='identity/session'`, args[:2]...).Scan(&pending); err != nil || !pending {
+				t.Fatal("rolled-back native Work update retained an application proof", name, err)
 			}
 		}
 	}

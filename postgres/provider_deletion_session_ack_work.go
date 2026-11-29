@@ -22,29 +22,56 @@ import (
 )
 
 const providerDeletionSessionAckProfile = "sso/provider-deletion-session-ack/v1"
+const providerDeletionSessionApplyProfile = "sso/provider-deletion-apply-session-ack/v1"
 const providerDeletionSessionAckSubject = "sso_provider_session_settlement"
 
 type providerDeletionSessionAckPhase struct {
-	service   *ProviderService
-	store     *sessionpg.Repository
-	admission providerAdmission
-	raw       []byte
-	failed    identity.CommandID
-	scope     sessionpg.SSOProviderDeletionAcknowledgementScope
-	binding   identity.CommandBinding
-	command   identity.Command
+	service      *ProviderService
+	store        *sessionpg.Repository
+	admission    providerAdmission
+	raw          []byte
+	failed       identity.CommandID
+	scope        sessionpg.SSOProviderDeletionAcknowledgementScope
+	binding      identity.CommandBinding
+	command      identity.Command
+	applyReceipt bool
 }
 
-func (*providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.applyReceipt {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-session-ack", Version: 1}
+	}
 	return sessionpg.SSOProviderDeletionAcknowledgementDescriptor()
 }
 
-func (*providerDeletionSessionAckPhase) FeatureOperations() []identity.FeatureOperation {
-	return []identity.FeatureOperation{sessionpg.SSOProviderDeletionAcknowledgementOperation()}
+func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.FeatureOperation {
+	return []identity.FeatureOperation{p.operation()}
+}
+
+func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.applyReceipt {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-session-ack",
+			SchemaID: "sso-provider-deletion-apply-session-ack-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+	}
+	return sessionpg.SSOProviderDeletionAcknowledgementOperation()
+}
+
+func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.applyReceipt {
+		return kernel.LifecyclePlan{EventType: "sso.provider_session_settlement.applied.v1", BeforeVersion: 0, AfterVersion: 1}
+	}
+	return sessionpg.SSOProviderDeletionAcknowledgementTransition()
+}
+
+func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.applyReceipt {
+		return providerDeletionSessionApplyProfile
+	}
+	return providerDeletionSessionAckProfile
 }
 
 func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistration {
-	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: sessionpg.SSOProviderDeletionAcknowledgementOperation()}
+	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: p.operation()}
 }
 
 func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
@@ -92,7 +119,7 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 		return envelope.Context{}, sso.ErrUnavailable
 	}
 	digest := sha256.Sum256(wire)
-	return envelope.NewContext(map[string]string{"owner": providerDeletionSessionAckProfile, "binding": hex.EncodeToString(digest[:])})
+	return envelope.NewContext(map[string]string{"owner": p.profile(), "binding": hex.EncodeToString(digest[:])})
 }
 
 func (p *providerDeletionSessionAckPhase) PrepareRequestKey(ctx context.Context, b kernel.RequestKeyPreparationBinding,
@@ -108,7 +135,7 @@ func (p *providerDeletionSessionAckPhase) PrepareRequestKey(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	plain := []byte(providerDeletionSessionAckProfile + "\x00" + string(p.failed))
+	plain := []byte(p.profile() + "\x00" + string(p.failed))
 	defer clear(plain)
 	sealed, err := p.service.config.Envelope.Encrypt(ctx, envelope.EncryptRequest{
 		Plaintext: plain, KeyReference: p.service.config.KeyReference, Context: aad})
@@ -120,7 +147,7 @@ func (p *providerDeletionSessionAckPhase) PrepareRequestKey(ctx context.Context,
 
 func (p *providerDeletionSessionAckPhase) openRequest(ctx context.Context, b kernel.RequestKeyPreparationBinding, wire []byte) (identity.CommandID, error) {
 	aad, err := p.requestContext(b)
-	const header = providerDeletionSessionAckProfile + "\x00"
+	header := p.profile() + "\x00"
 	if err != nil || len(wire) == 0 || len(wire) > len(header)+22+providerEnvelopeOverheadMaximumBytes {
 		return "", sso.ErrForbidden
 	}
@@ -208,7 +235,7 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 	if err != nil {
 		return zero, providerError(ctx, err)
 	}
-	selector := []byte(providerDeletionSessionAckProfile + "\x00" + string(p.scope.CascadeID) + "\x00" +
+	selector := []byte(p.profile() + "\x00" + string(p.scope.CascadeID) + "\x00" +
 		strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed))
 	digest := sha256.Sum256(selector)
 	key, err := identity.NewIdempotencyKey([]byte(base64.RawURLEncoding.EncodeToString(digest[:])))
@@ -268,7 +295,7 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 	if observeErr != nil {
 		return result, providerError(ctx, observeErr)
 	}
-	transition := sessionpg.SSOProviderDeletionAcknowledgementTransition()
+	transition := p.transition()
 	if !matches || result.Outcome != identity.CommitOutcomeCommitted || result.Feature.BeforeVersion != transition.BeforeVersion ||
 		result.Feature.AfterVersion != transition.AfterVersion {
 		return result, identity.UnknownCommitError{CommandID: p.binding.CommandID}
@@ -277,7 +304,7 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 }
 
 func (p *providerDeletionSessionAckPhase) plan(registry *kernel.ContributorRegistry) (kernel.CommandPlan, error) {
-	b, registration, transition := p.binding, p.registration(), sessionpg.SSOProviderDeletionAcknowledgementTransition()
+	b, registration, transition := p.binding, p.registration(), p.transition()
 	builder, err := audit.NewBuilder(audit.BuilderConfig{})
 	if err != nil {
 		return kernel.CommandPlan{}, err
@@ -308,7 +335,7 @@ func (p *providerDeletionSessionAckPhase) ValidateFeatureCommand(c identity.Comm
 	f, ok := c.Feature()
 	if !ok || c != p.command || f.Binding != p.binding || f.Operation != p.registration().Operation ||
 		plan.Feature == nil || *plan.Feature != p.registration() || plan.SubjectType != providerDeletionSessionAckSubject ||
-		plan.Lifecycle == nil || *plan.Lifecycle != sessionpg.SSOProviderDeletionAcknowledgementTransition() || len(plan.Audits) != 1 ||
+		plan.Lifecycle == nil || *plan.Lifecycle != p.transition() || len(plan.Audits) != 1 ||
 		plan.Audits[0].EventType != p.binding.OperationID || !plan.Audits[0].Required || plan.Audits[0].RetentionClass != "protected" ||
 		plan.Capability != nil || plan.CapabilityIssuance != nil || plan.CommandCounters != nil || plan.RiskEvidence != nil || plan.Delivery != nil || plan.OTP != nil {
 		return identity.ForbiddenError{}
@@ -318,7 +345,7 @@ func (p *providerDeletionSessionAckPhase) ValidateFeatureCommand(c identity.Comm
 
 func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context, w kernel.Work, c identity.Command) error {
 	b, registration, transition, err := w.FeatureScope(p)
-	if err != nil || c != p.command || b != p.binding || registration != p.registration() || transition != sessionpg.SSOProviderDeletionAcknowledgementTransition() {
+	if err != nil || c != p.command || b != p.binding || registration != p.registration() || transition != p.transition() {
 		return identity.ForbiddenError{}
 	}
 	return requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, b, true)
@@ -331,11 +358,14 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
-	evidence, err := p.service.lockProviderDeletionSessionAcknowledgementEvidence(ctx, w, sso.ProviderID(p.scope.ProviderID), p.raw, p.scope.Generation)
+	evidence, err := p.service.lockProviderDeletionSessionAcknowledgementEvidence(ctx, w, sso.ProviderID(p.scope.ProviderID), p.raw, p.scope.Generation, p.applyReceipt)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	keys := p.service.deletionSessionAck
+	if p.applyReceipt {
+		return p.applySessionReceipt(ctx, w, c, evidence, keys.Keys)
+	}
 	return p.store.ApplySSOProviderDeletionAcknowledgement(ctx, w, p, c, p.scope, sessionpg.SSOProviderDeletionAcknowledgementEvidence{
 		EventID: evidence.EventID, EventSchemaMajor: evidence.EventSchemaMajor, EventSchemaMinor: evidence.EventSchemaMinor,
 		ContractVersion: p.service.deletion.ConsumerContracts["identity/session"].Version, SPRevision: evidence.SPRevision, IDPRevision: evidence.IDPRevision,
@@ -345,6 +375,9 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
 	if b, _, _, err := w.FeatureScope(p); err != nil || b != p.binding {
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}
+	}
+	if p.applyReceipt {
+		return p.recoverSessionReceiptApplication(ctx, w)
 	}
 	return p.store.RecoverSSOProviderDeletionAcknowledgement(ctx, w, p, p.scope, p.service.deletionSessionAck.Keys)
 }

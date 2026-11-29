@@ -998,6 +998,18 @@ and the covered source revisions. The provider and its owner-managed consumer
 rows remain pending; applying that receipt and finalizing the provider are
 separate operations. No provider request or new HTTP route is required.
 
+To apply the session receipt to the provider's frozen consumer ledger, install
+both phases of `ProviderDeletionSessionConsumerMigrationSource` and select
+`WithProviderDeletionSessionConsumerApplication`. Call
+`ApplyProviderDeletionSessionAcknowledgement` for the exact provider and
+generation. The service loads the session owner's receipt inside protected
+Work; operators do not supply evidence bytes. A missing receipt returns a
+conflict without reserving a command, and an unknown commit returns no
+provisional application time or receipt reference. Retry with the original
+arguments. A committed result records `identity/session` as applied and can
+be read back on exact replay, without closing the provider or changing the
+other consumers. The original session acknowledgement remains replayable.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,
