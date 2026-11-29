@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Apply the native authorization acknowledgement from the exact applied
+  organization proof without changing unrelated grants or cache state.
+
 - Retire exact organization role links from an admitted provider deletion and
   recover the original bounded batch after uncertain commit or later progress.
 

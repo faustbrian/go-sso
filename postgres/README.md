@@ -1086,6 +1086,19 @@ as the same authorized operator to recover the original proof. No session
 or cache service is required, and the provider and all sibling consumers
 retain their state. This does not erase records or lift a legal hold.
 
+To close only the native authorization consumer, install both phases of
+`ProviderDeletionAuthorizationConsumerMigrationSource` after the organization
+consumer migration. Keep the retained verification keys for the organization
+proof and select `WithProviderDeletionAuthorizationConsumerApplication` with
+an authorization signing key. Call
+`ApplyProviderDeletionAuthorizationAcknowledgement` after the exact organization
+receipt has been applied. The operation checks that signed receipt and its
+terminal batch against the original admitted deletion, then records the
+authorization acknowledgement, audit and lifecycle event together. Repeat
+the same authorized request after an uncertain reply. The native permission
+path already excludes inactive provider role sources; this does not revoke
+unrelated grants, advance subject epochs, or acknowledge authorization/valkey.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

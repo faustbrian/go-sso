@@ -28,22 +28,26 @@ const providerDeletionSessionCacheApplyProfile = "sso/provider-deletion-apply-se
 const providerDeletionSessionAckSubject = "sso_provider_session_settlement"
 
 type providerDeletionSessionAckPhase struct {
-	service                 *ProviderService
-	store                   *sessionpg.Repository
-	admission               providerAdmission
-	raw                     []byte
-	failed                  identity.CommandID
-	scope                   sessionpg.SSOProviderDeletionAcknowledgementScope
-	binding                 identity.CommandBinding
-	command                 identity.Command
-	applyReceipt            bool
-	cache                   *providerDeletionSessionCacheConsumerEvidence
-	audit                   *providerDeletionAuditWork
-	orgRoles                *providerDeletionOrganizationRoleWork
-	organizationApplication *providerDeletionOrganizationApplicationEvidence
+	service                  *ProviderService
+	store                    *sessionpg.Repository
+	admission                providerAdmission
+	raw                      []byte
+	failed                   identity.CommandID
+	scope                    sessionpg.SSOProviderDeletionAcknowledgementScope
+	binding                  identity.CommandBinding
+	command                  identity.Command
+	applyReceipt             bool
+	cache                    *providerDeletionSessionCacheConsumerEvidence
+	audit                    *providerDeletionAuditWork
+	orgRoles                 *providerDeletionOrganizationRoleWork
+	authorizationApplication *providerDeletionAuthorizationApplicationEvidence
+	organizationApplication  *providerDeletionOrganizationApplicationEvidence
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.authorizationApplication != nil {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-authorization-ack", Version: 1}
+	}
 	if p.organizationApplication != nil {
 		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-organization-ack", Version: 1}
 	}
@@ -67,6 +71,9 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.authorizationApplication != nil {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-authorization-ack", SchemaID: "sso-provider-deletion-apply-authorization-ack-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+	}
 	if p.organizationApplication != nil {
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-organization-ack",
 			SchemaID: "sso-provider-deletion-apply-organization-ack-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
@@ -89,6 +96,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.authorizationApplication != nil {
+		return kernel.LifecyclePlan{EventType: "sso.provider_authorization.applied.v1", BeforeVersion: 0, AfterVersion: 1}
+	}
 	if p.organizationApplication != nil {
 		return kernel.LifecyclePlan{EventType: "sso.provider_organization.applied.v1", BeforeVersion: 0, AfterVersion: 1}
 	}
@@ -108,6 +118,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.authorizationApplication != nil {
+		return "sso/provider-deletion-apply-authorization-ack/v1"
+	}
 	if p.organizationApplication != nil {
 		return "sso/provider-deletion-apply-organization-ack/v1"
 	}
@@ -131,6 +144,9 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 }
 
 func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.authorizationApplication != nil {
+		return "sso_provider_authorization_settlement"
+	}
 	if p.organizationApplication != nil {
 		return "sso_provider_organization_settlement"
 	}
@@ -148,6 +164,9 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	if p.orgRoles != nil {
 		fields = append([]identity.FeatureField(nil), p.orgRoles.fields...)
 	}
+	if p.authorizationApplication != nil {
+		fields = append(fields, p.authorizationApplication.fields()...)
+	}
 	if p.organizationApplication != nil {
 		fields = append(fields, p.organizationApplication.fields()...)
 	}
@@ -164,7 +183,9 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	if p.audit != nil {
 		failedField = "provider.failed-audit-ack-command"
 	}
-	if p.organizationApplication != nil {
+	if p.authorizationApplication != nil {
+		failedField = "provider.failed-authorization-ack-command"
+	} else if p.organizationApplication != nil {
 		failedField = "provider.failed-organization-ack-command"
 	} else if p.orgRoles != nil {
 		failedField = "provider.failed-organization-role-retirement-command"
@@ -465,6 +486,9 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 	if p.audit != nil {
 		return p.writeProviderDeletionAudit(ctx, w, c)
 	}
+	if p.authorizationApplication != nil {
+		return p.applyAuthorizationReceipt(ctx, w, c)
+	}
 	if p.organizationApplication != nil {
 		return p.applyOrganizationReceipt(ctx, w, c)
 	}
@@ -494,6 +518,9 @@ func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context
 	}
 	if p.audit != nil {
 		return p.recoverProviderDeletionAudit(ctx, w)
+	}
+	if p.authorizationApplication != nil {
+		return p.recoverAuthorizationReceipt(ctx, w)
 	}
 	if p.organizationApplication != nil {
 		return p.recoverOrganizationReceipt(ctx, w)
