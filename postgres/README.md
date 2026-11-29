@@ -1254,8 +1254,42 @@ an acknowledgment never extends either. `Reveal` is available once on a
 fresh confirmed commit. On an unknown outcome retain the command ID and use
 `RecoverBreakGlassConsume` with the authorized service context for the original
 receipt, never for reissuance. This adapter creates no ordinary session,
-publishes no routes and does not change enforcement policy. A separate
-enforcement-disable operation must verify and consume this restricted session.
+publishes no routes and does not change enforcement policy at redemption.
+
+## Required SSO and emergency disable
+
+Apply `RequiredEnforcementMigrationSource` after the original enforcement
+migration. Apply `session/postgres.SSORecoverySessionUseMigrationSource` after
+installing the recovery-session table. Both use caller-allocated migration
+versions. These sources do not change existing policy modes or issue recovery
+credentials.
+
+Select `EnforcementSigninPolicy` in the native password sign-in config (in
+Reference, `PasswordSignin.Native.SigninPolicy`). Install the native
+organization and policy schemas before starting that graph. Use this initial
+profile only for a deployment where all ordinary password sessions run through
+the selected gate and no other ungated primary sign-in method can issue sessions
+for its tenants. The configured current administrator can begin a password
+challenge and complete it with the original TOTP enrollment and factor
+authority. Other members cannot use an ordinary password fallback while their
+organization requires SSO.
+
+`NewEnforcementActivationService` uses the same primary as the configured
+provider router and break-glass issuer. An owner with an original fresh
+password/TOTP cookie and CSRF synchronizer calls `Activate` with the expected
+disabled revision and an explicit current OIDC provider/domain. It checks
+separate grant-issuance permission, current domain/provider eligibility, and
+that the owner's original password/TOTP path can pass the successor policy.
+It stores one required successor, one protected audit and one lifecycle event
+without issuing a session or recovery grant.
+
+After approved recovery grant redemption, pass the original restricted cookie,
+its CSRF synchronizer, exact origin, session ID and current policy revision to
+`BreakGlassConsumeService.EmergencyDisableEnforcement`. It commits one disabled
+successor and consumes the restricted session in the same primary transaction.
+It never returns an ordinary credential. Use the corresponding authorized
+receipt lookup on an ambiguous outcome; retain the original command ID. These
+Go operations do not mount HTTP routes.
 
 ## Domain recovery
 

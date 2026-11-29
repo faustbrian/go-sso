@@ -2,11 +2,16 @@
 
 ## Unreleased
 
+- Activate required SSO with an original owner password/TOTP session, a verified
+  current OIDC route, and a separately authorized recovery path. Emergency
+  disable consumes the original restricted recovery session in the same
+  transaction as the disabled successor, audit and lifecycle event.
+
 - Select native password admission from every current active organization.
   Required SSO permits only the exact persisted owner/administrator recovery
   user's pending challenge and matching TOTP completion; ordinary fallback and
   unavailable authority deny. Install the additive required-enforcement recovery
-  migration before selection. This does not expose a policy writer or enable SSO.
+  migration before selection. Selecting the reader does not change policy mode.
 
 - Redeem the original SSO recovery grant and browser cookie together. Commit
   one restricted session and protected use audit without changing enforcement
