@@ -1120,6 +1120,13 @@ membership and permissions. Other active contributions block the operation.
 The global user, SCIM resources, legal holds and consumer states are
 unchanged. Repeat the same authorized arguments after an uncertain commit.
 
+Use `RetireProviderSCIMDirectoryTeamGrant` for an exact directory team source
+that belongs to the deleted provider. Supply its connection, group, team,
+user and expected grant version. The organization adapter makes only that
+grant and its dependent role ineligible, without changing local team
+membership or erasing held records. The original command owns replay.
+This operation does not settle the directory consumer.
+
 To settle the consumer, install the SCIM admission fence and settlement
 history, then both phases of `ProviderDeletionSCIMConsumerMigrationSource`
 after the existing authorization application migration. Select

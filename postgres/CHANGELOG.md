@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Retire one exact directory team grant during provider deletion. Preserve
+  local membership and role history, and recover the original scoped result.
+
 - Remove an ordinary member's last managed SCIM contribution during provider
   deletion when the revoked connection retained the removal policy. Scope the
   access change to the selected organization and retain the original receipt.
