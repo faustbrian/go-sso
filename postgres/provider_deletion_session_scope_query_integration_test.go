@@ -761,7 +761,91 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement, consumer application, cache-link, cache-checkpoint and cache-closure statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'"); err != nil {
+		t.Fatal(err)
+	}
+	auditHistory, err := (ProviderDeletionAuditConsumerMigrationSource{Version: 420, ValidationVersion: 421}).Load(ctx)
+	if err != nil || len(auditHistory) != 2 {
+		t.Fatal("load actual audit consumer closure history", err)
+	}
+	for _, step := range auditHistory {
+		if _, err := tx.Exec(ctx, step.UpSQL()); err != nil {
+			t.Fatal("install audit consumer closure on populated native owners", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='1s'; SET LOCAL lock_timeout='1s'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		event := sha256.Sum256(fmt.Appendf(nil, "session-scope-event-%d", scope.number))
+		args := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:]}
+		var requested time.Time
+		if err := tx.QueryRow(ctx, `SELECT requested_at FROM sso_providers.provider_deletion_cascades
+ WHERE cascade_id=$1 AND generation=1`, cascade[:16]).Scan(&requested); err != nil {
+			t.Fatal("read the populated cascade's exact original timestamp", err)
+		}
+		// These queries preserve the synthetic effect binding verbatim; native
+		// acceptance separately verifies its authenticated identity/audit proof.
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{
+			{"open", selectProviderDeletionAuditOriginalSQL, false},
+			{"acknowledgement-lock", lockProviderDeletionAuditOriginalSQL, true},
+			{"application-lock", lockProviderDeletionAuditApplicationOriginalSQL, true},
+		} {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-original/"+mode.name, mode.sql,
+				args, mode.work, []any{[]byte{1}, fmt.Sprintf("session-scope-command-%d", scope.number), fmt.Sprintf("%x", event), "4", requested}, 1)
+		}
+		modes := []struct {
+			name, sql string
+			work      bool
+		}{
+			{"open", selectProviderDeletionAuditApplicationSQL, false},
+			{"recovery", recoverProviderDeletionAuditApplicationSQL, true},
+		}
+		for _, mode := range modes {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-application/"+mode.name+"/pending", mode.sql,
+				args, mode.work, []any{"pending", nil, nil, nil, nil}, 1)
+		}
+		wrongScope := slices.Clone(args)
+		wrongScope[1] = "session-scope-absent"
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-original/organization-miss", selectProviderDeletionAuditOriginalSQL,
+			wrongScope, false, nil, 0)
+		wrongContract := slices.Clone(args)
+		wrongContract[6] = int64(2)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-application/contract-miss", selectProviderDeletionAuditApplicationSQL,
+			wrongContract, false, nil, 0)
+		command := sha256.Sum256(fmt.Appendf(nil, "audit-application-command-%d", scope.number))
+		ack := sha256.Sum256(fmt.Appendf(nil, "audit-ack-command-%d", scope.number))
+		digest := sha256.Sum256(fmt.Appendf(nil, "audit-ack-digest-%d", scope.number))
+		at := time.Date(2026, time.November, 29, 12, 0, 0, 123456000, time.UTC)
+		update := []any{cascade[:16], "1", int64(contract.Version), contract.Fingerprint[:], command[:16], ack[:16], digest[:], at}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-application/work-update", updateProviderDeletionAuditApplicationSQL,
+			update, true, nil, 1)
+		miss := slices.Clone(update)
+		miss[2] = int64(2)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-application/work-update/contract-miss", updateProviderDeletionAuditApplicationSQL,
+			miss, true, nil, 0)
+		if _, err := tx.Exec(ctx, "SAVEPOINT audit_consumer_applied"); err != nil {
+			t.Fatal(err)
+		}
+		if tag, err := tx.Exec(ctx, updateProviderDeletionAuditApplicationSQL, update...); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("prepare exact applied audit consumer metadata", scope.name, err)
+		}
+		for _, mode := range modes {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-application/"+mode.name+"/applied", mode.sql,
+				args, mode.work, []any{"applied", command[:16], ack[:16], digest[:], at}, 1)
+		}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/audit-application/work-update/already-applied", updateProviderDeletionAuditApplicationSQL,
+			update, true, nil, 0)
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT audit_consumer_applied; RELEASE SAVEPOINT audit_consumer_applied"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement, consumer application, cache-link, cache-checkpoint, cache-closure and audit-closure statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
 }
 
 func measureProviderDeletionSessionCacheLinkPage(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, want [][2][]byte) {
@@ -874,18 +958,23 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 			t.Fatal("read exact cache checkpoint predecessor", name, cacheBeforeErr)
 		}
 	}
-	closureMutation := sql == updateProviderDeletionSessionCacheConsumerApplicationSQL
+	closureMutation := sql == updateProviderDeletionSessionCacheConsumerApplicationSQL || sql == updateProviderDeletionAuditApplicationSQL
+	closureConsumer := "identity/session/valkey"
+	if sql == updateProviderDeletionAuditApplicationSQL {
+		closureConsumer = "audit"
+	}
+	closureArgs := []any{args[0], args[1], closureConsumer}
 	const closureSnapshotSQL = `SELECT to_jsonb(u),jsonb_build_object(
  'siblings',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.consumer_id) FROM sso_providers.provider_deletion_consumers s
- WHERE (s.cascade_id,s.generation)=(u.cascade_id,u.generation) AND s.consumer_id<>'identity/session/valkey'),
+ WHERE (s.cascade_id,s.generation)=(u.cascade_id,u.generation) AND s.consumer_id<>u.consumer_id),
  'progress',(SELECT to_jsonb(p) FROM sso_providers.provider_deletion_session_cache_progress p
  WHERE (p.cascade_id,p.generation)=(u.cascade_id,u.generation)))
  FROM sso_providers.provider_deletion_consumers u
- WHERE u.cascade_id=$1 AND u.generation=$2::numeric AND u.consumer_id='identity/session/valkey'`
+ WHERE u.cascade_id=$1 AND u.generation=$2::numeric AND u.consumer_id=$3`
 	var closureBefore, closureOthers []byte
 	if closureMutation {
-		if err := tx.QueryRow(ctx, closureSnapshotSQL, args[:2]...).Scan(&closureBefore, &closureOthers); err != nil {
-			t.Fatal("read exact cache consumer and sibling/checkpoint predecessors", name, err)
+		if err := tx.QueryRow(ctx, closureSnapshotSQL, closureArgs...).Scan(&closureBefore, &closureOthers); err != nil {
+			t.Fatal("read exact closure consumer and sibling/checkpoint predecessors", name, err)
 		}
 	}
 	codecs := tx.Conn().TypeMap()
@@ -948,6 +1037,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 					wantOID = pgtype.TextOID
 				}
 				if sql == selectProviderDeletionSessionCacheConsumerApplicationSQL && i != 4 {
+					wantOID = pgtype.TextOID
+				}
+				if (sql == selectProviderDeletionAuditOriginalSQL || sql == selectProviderDeletionAuditApplicationSQL) && i != 4 {
 					wantOID = pgtype.TextOID
 				}
 			}
@@ -1035,18 +1127,28 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		}
 		if closureMutation {
 			var current, others []byte
-			if err := tx.QueryRow(ctx, closureSnapshotSQL, args[:2]...).Scan(&current, &others); err != nil ||
+			if err := tx.QueryRow(ctx, closureSnapshotSQL, closureArgs...).Scan(&current, &others); err != nil ||
 				!bytes.Equal(others, closureOthers) || wantAffected == 0 && !bytes.Equal(current, closureBefore) {
-				t.Fatal("cache closure mutation changed an unrelated owner or denied proof", name, err)
+				t.Fatal("consumer closure mutation changed an unrelated owner or denied proof", name, err)
 			}
 			if wantAffected == 1 {
 				var exact bool
-				if err := tx.QueryRow(ctx, `SELECT state='applied' AND contract_version=$3 AND contract_fingerprint=$4
+				var err error
+				if sql == updateProviderDeletionAuditApplicationSQL {
+					err = tx.QueryRow(ctx, `SELECT state='applied' AND contract_version=$3 AND contract_fingerprint=$4
+ AND applied_command_id=$5 AND audit_ack_command_id=$6 AND audit_ack_digest=$7 AND applied_at=$8
+ AND session_ack_command_id IS NULL AND session_ack_digest IS NULL AND cache_ack_key_version IS NULL AND cache_acknowledgement IS NULL
+ FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='audit'`, args...).Scan(&exact)
+				} else {
+					err = tx.QueryRow(ctx, `SELECT state='applied' AND contract_version=$3 AND contract_fingerprint=$4
  AND applied_command_id=$5 AND applied_at=$6 AND cache_ack_key_version=$7 AND cache_acknowledgement=$8
  AND session_ack_command_id IS NULL AND session_ack_digest IS NULL
  FROM sso_providers.provider_deletion_consumers
- WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='identity/session/valkey'`, args...).Scan(&exact); err != nil || !exact {
-					t.Fatal("native closure update did not retain exact optional key/wire metadata", name, err)
+ WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='identity/session/valkey'`, args...).Scan(&exact)
+				}
+				if err != nil || !exact {
+					t.Fatal("native closure update did not retain exact consumer application proof", name, err)
 				}
 			}
 		}
@@ -1113,9 +1215,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		}
 		if closureMutation {
 			var current, others []byte
-			if err := tx.QueryRow(ctx, closureSnapshotSQL, args[:2]...).Scan(&current, &others); err != nil ||
+			if err := tx.QueryRow(ctx, closureSnapshotSQL, closureArgs...).Scan(&current, &others); err != nil ||
 				!bytes.Equal(current, closureBefore) || !bytes.Equal(others, closureOthers) {
-				t.Fatal("rolled-back cache closure mutation changed a consumer or checkpoint", name, err)
+				t.Fatal("rolled-back consumer closure mutation changed a consumer or checkpoint", name, err)
 			}
 		}
 		if cacheMutation {

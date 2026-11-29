@@ -31,7 +31,7 @@ func (s *ProviderService) ForOrganization(organizationID string) (*ProviderServi
 
 func (p *ProviderContributor) operation() identity.FeatureOperation {
 	if p.deletion != nil {
-		return identity.FeatureOperation{Owner: "sso", OperationID: providerDeleteOperation, SchemaID: "sso-provider-delete-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+		return providerDeletionFeatureOperation()
 	}
 	if p.disable != nil {
 		switch p.request.providerProtocol() {

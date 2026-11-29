@@ -37,9 +37,13 @@ type providerDeletionSessionAckPhase struct {
 	command      identity.Command
 	applyReceipt bool
 	cache        *providerDeletionSessionCacheConsumerEvidence
+	audit        *providerDeletionAuditWork
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.audit != nil {
+		return p.audit.descriptor()
+	}
 	if p.cache != nil {
 		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-session-cache-ack", Version: 1}
 	}
@@ -54,6 +58,9 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.audit != nil {
+		return p.audit.operation()
+	}
 	if p.cache != nil {
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-session-cache-ack",
 			SchemaID: "sso-provider-deletion-apply-session-cache-ack-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
@@ -66,6 +73,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.audit != nil {
+		return p.audit.transition()
+	}
 	if p.cache != nil {
 		return kernel.LifecyclePlan{EventType: "sso.provider_session_cache.applied.v1", BeforeVersion: 0, AfterVersion: 1}
 	}
@@ -76,6 +86,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.audit != nil {
+		return p.audit.profile()
+	}
 	if p.cache != nil {
 		return providerDeletionSessionCacheApplyProfile
 	}
@@ -89,15 +102,29 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: p.operation()}
 }
 
+func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.audit != nil {
+		return "sso_provider_deletion_audit"
+	}
+	return providerDeletionSessionAckSubject
+}
+
 func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	fields := p.scope.Fields()
+	if p.audit != nil {
+		fields = append(p.auditScope().Fields(), p.audit.fields()...)
+	}
 	if p.cache != nil {
 		fields = append(fields, p.cache.fields()...)
 	}
 	if p.failed == "" {
 		return fields
 	}
-	return append(fields, identity.FeatureField{Name: "provider.failed-session-ack-command",
+	failedField := "provider.failed-session-ack-command"
+	if p.audit != nil {
+		failedField = "provider.failed-audit-ack-command"
+	}
+	return append(fields, identity.FeatureField{Name: failedField,
 		Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.failed)}})
 }
 
@@ -323,6 +350,7 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 
 func (p *providerDeletionSessionAckPhase) plan(registry *kernel.ContributorRegistry) (kernel.CommandPlan, error) {
 	b, registration, transition := p.binding, p.registration(), p.transition()
+	subject := p.subjectType()
 	builder, err := audit.NewBuilder(audit.BuilderConfig{})
 	if err != nil {
 		return kernel.CommandPlan{}, err
@@ -330,21 +358,21 @@ func (p *providerDeletionSessionAckPhase) plan(registry *kernel.ContributorRegis
 	record, err := builder.Build(audit.RecordInput{
 		OccurredAt: p.admission.verified, Action: b.OperationID, Outcome: audit.OutcomeSucceeded,
 		Actor:   audit.ActorInput{Kind: audit.ActorHuman, ID: string(b.ActorID)},
-		Subject: audit.SubjectInput{Type: providerDeletionSessionAckSubject, ID: b.RecordID},
+		Subject: audit.SubjectInput{Type: subject, ID: b.RecordID},
 		Context: audit.ContextInput{TenantID: string(b.TenantID), CorrelationID: b.CorrelationID},
 		Policy:  audit.PolicyMetadata{PolicyID: b.PolicyID, Version: strconv.FormatUint(b.PolicyVersion, 10)},
 		Changes: audit.ChangeSetInput{Redacted: true},
-		Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": providerDeletionSessionAckSubject,
+		Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": subject,
 			"aggregate.id": b.RecordID, "aggregate.before_version": "0", "aggregate.after_version": "1", "retention.class": "protected"},
 	})
 	if err != nil {
 		return kernel.CommandPlan{}, err
 	}
-	digest, err := kernel.FeatureAuditBindingDigest(b, registration.Operation, providerDeletionSessionAckSubject, record)
+	digest, err := kernel.FeatureAuditBindingDigest(b, registration.Operation, subject, record)
 	if err != nil {
 		return kernel.CommandPlan{}, err
 	}
-	return kernel.CommandPlan{Contributors: registry.Descriptors(), Feature: &registration, SubjectType: providerDeletionSessionAckSubject,
+	return kernel.CommandPlan{Contributors: registry.Descriptors(), Feature: &registration, SubjectType: subject,
 		Lifecycle: &transition, Audits: []kernel.AuditPlan{{EventType: b.OperationID, SchemaVersion: 1, BindingDigest: digest,
 			RetentionPolicyVersion: 1, RequiredRecordCount: 1, MaxRecordBytes: 16384, MaxAggregateBytes: 16384, RetentionClass: "protected", Required: true}}}, nil
 }
@@ -352,7 +380,7 @@ func (p *providerDeletionSessionAckPhase) plan(registry *kernel.ContributorRegis
 func (p *providerDeletionSessionAckPhase) ValidateFeatureCommand(c identity.Command, plan kernel.CommandPlan) error {
 	f, ok := c.Feature()
 	if !ok || c != p.command || f.Binding != p.binding || f.Operation != p.registration().Operation ||
-		plan.Feature == nil || *plan.Feature != p.registration() || plan.SubjectType != providerDeletionSessionAckSubject ||
+		plan.Feature == nil || *plan.Feature != p.registration() || plan.SubjectType != p.subjectType() ||
 		plan.Lifecycle == nil || *plan.Lifecycle != p.transition() || len(plan.Audits) != 1 ||
 		plan.Audits[0].EventType != p.binding.OperationID || !plan.Audits[0].Required || plan.Audits[0].RetentionClass != "protected" ||
 		plan.Capability != nil || plan.CapabilityIssuance != nil || plan.CommandCounters != nil || plan.RiskEvidence != nil || plan.Delivery != nil || plan.OTP != nil {
@@ -379,6 +407,9 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 	if p.cache != nil {
 		return p.applyCacheReceipt(ctx, w)
 	}
+	if p.audit != nil {
+		return p.writeProviderDeletionAudit(ctx, w, c)
+	}
 	evidence, err := p.service.lockProviderDeletionSessionAcknowledgementEvidence(ctx, w, sso.ProviderID(p.scope.ProviderID), p.raw, p.scope.Generation, p.applyReceipt)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
@@ -399,6 +430,9 @@ func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context
 	}
 	if p.cache != nil {
 		return p.recoverCacheReceipt(ctx, w)
+	}
+	if p.audit != nil {
+		return p.recoverProviderDeletionAudit(ctx, w)
 	}
 	if p.applyReceipt {
 		return p.recoverSessionReceiptApplication(ctx, w)

@@ -1046,6 +1046,20 @@ the same request to recover the original receipt. Keep the original signing
 key available for its retention period. This does not finalize the provider
 or update any other consumer.
 
+To settle the audit consumer independently of sessions and Valkey, install
+the audit adapter's retained receipt history and select
+`WithProviderDeletionAuditAcknowledgement` with audit's separate retained
+keyring. `AcknowledgeProviderDeletionAudit` reads the exact original deletion
+binding from the admitted provider generation and verifies its retained audit
+effect even when payload retention has removed the record body. A reconstructed
+operator recovers the original signed receipt after an uncertain reply.
+Install both owner-ledger phases of `ProviderDeletionAuditConsumerMigrationSource`
+after the earlier consumer proof migrations. With
+`WithProviderDeletionAuditConsumerApplication`, use
+`ApplyProviderDeletionAuditAcknowledgement` to apply only the verified audit
+receipt. The provider and other consumers remain unchanged; no cache,
+provider request, or hard deletion is involved.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

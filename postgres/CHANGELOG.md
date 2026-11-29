@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Verify and acknowledge the original provider deletion audit, then apply
+  only the audit consumer without requiring session or cache configuration.
+
 - Sign and apply the exact exhausted provider session cache acknowledgement.
   Recover the original receipt without calling Valkey or closing siblings.
 
