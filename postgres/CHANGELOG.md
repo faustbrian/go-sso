@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- List bounded active directory work under current provider-deletion authority
+  and prepare exact SCIM versions for membership removal. Retire an exact
+  source separately when independently authorized membership must remain.
+
 - Retire one exact directory team grant during provider deletion. Preserve
   local membership and role history, and recover the original scoped result.
 

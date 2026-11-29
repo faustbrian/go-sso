@@ -24,12 +24,12 @@ require (
 	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261129101927-f35744ac0fe9
 	github.com/faustbrian/go-migrations/v3 v3.1.1-0.20261015110643-ca105f265cfc
 	github.com/faustbrian/go-organization v0.0.0-20261129043710-ed1c92858607
-	github.com/faustbrian/go-organization/postgres v0.0.0-20261129140321-81c7e1734dbb
+	github.com/faustbrian/go-organization/postgres v0.0.0-20261129142607-24dd7f35e42e
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/faustbrian/go-rate-limit/v2 v2.0.1-0.20261015090634-0ebce3975fe1
 	github.com/faustbrian/go-scim v0.0.0-20261127002153-e1f5b31ae4a3
 	github.com/faustbrian/go-scim/organization v0.0.0-20261125045503-4dffc1be962c
-	github.com/faustbrian/go-scim/postgres v0.0.0-20261129135324-7650ceba9180
+	github.com/faustbrian/go-scim/postgres v0.0.0-20261129143408-6163c00cde30
 	github.com/faustbrian/go-secret-envelope/v2 v2.0.1
 	github.com/faustbrian/go-sso v0.0.0-20261129045559-79805179f547
 	github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734

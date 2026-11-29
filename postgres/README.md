@@ -1127,6 +1127,16 @@ grant and its dependent role ineligible, without changing local team
 membership or erasing held records. The original command owns replay.
 This operation does not settle the directory consumer.
 
+After installing the organization directory inventory migrations, use
+`ObserveProviderSCIMDirectoryWork` to list the next active directory grants.
+`PrepareProviderSCIMMembershipTarget` reads the exact revoked connection and
+retained User versions for `RemoveProviderSCIMMembership`. To retire only the
+source and preserve membership, use `RetireProviderSCIMMembershipGrant` using
+the exact grant incarnation. For an ordinary current member, bind the exact
+surviving contribution from a distinct active provider; another connection of
+the deleted provider does not qualify. Both actions use the original native
+journal for replay. An empty observation is never a settlement receipt.
+
 To settle the consumer, install the SCIM admission fence and settlement
 history, then both phases of `ProviderDeletionSCIMConsumerMigrationSource`
 after the existing authorization application migration. Select
