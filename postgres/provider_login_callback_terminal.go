@@ -66,11 +66,24 @@ func (c providerLoginPayloadConfig) sealProviderLoginProtocolCallbackTerminal(ct
 	if !c.readyFor(discriminator) || found.CompletedAt != nil || found.ObservedAt.IsZero() || found.ObservedAt.Before(found.Row.IssuedAt) || !found.ObservedAt.Before(found.Row.ExpiresAt) || !c.validProviderLoginPendingBinding(found.Row, found.Binding) {
 		return nil, identity.ForbiddenError{}
 	}
-	aad, err := providerLoginProtocolCallbackTerminalAAD(found.Row, discriminator)
+	return c.sealProviderLoginCorrelationTerminal(ctx, found.Row, found.Binding.Metadata, discriminator)
+}
+
+// This encodes correlation only, without granting callback time or execution
+// authority. Callers must separately authenticate pending or terminal custody
+// and satisfy their own callback-completion or deletion-retirement admission.
+func (c providerLoginPayloadConfig) sealProviderLoginCorrelationTerminal(ctx context.Context, row providerLoginRowIdentity, metadata providerLoginBindingMetadata, discriminator string) ([]byte, error) {
+	if err := providerLoginPayloadContext(ctx); err != nil {
+		return nil, err
+	}
+	if !c.readyFor(discriminator) || !c.validProviderLoginBindingMetadata(row, metadata) {
+		return nil, identity.ForbiddenError{}
+	}
+	aad, err := providerLoginProtocolCallbackTerminalAAD(row, discriminator)
 	if err != nil {
 		return nil, err
 	}
-	plain, err := providerLoginPayloadEncode(providerLoginCallbackTerminalBinding{Schema: 1, Metadata: found.Binding.Metadata})
+	plain, err := providerLoginPayloadEncode(providerLoginCallbackTerminalBinding{Schema: 1, Metadata: metadata})
 	defer clear(plain)
 	if err != nil || len(plain) > 49152 {
 		return nil, identity.UnavailableError{}

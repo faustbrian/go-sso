@@ -1,0 +1,246 @@
+package postgres
+
+import (
+	"context"
+	"encoding/base64"
+	"strconv"
+
+	"github.com/faustbrian/go-audit"
+	auditpg "github.com/faustbrian/go-audit/postgres"
+	"github.com/faustbrian/go-authorization/v3"
+	identity "github.com/faustbrian/go-identity"
+	kernel "github.com/faustbrian/go-identity/postgres"
+	sessionpg "github.com/faustbrian/go-identity/session/postgres"
+	organization "github.com/faustbrian/go-organization"
+	"github.com/faustbrian/go-sso"
+	lifecyclepg "github.com/faustbrian/go-transactional-outbox/postgres/identity"
+)
+
+const providerLoginRetirementOperationID = "identity.sso.provider-login.retire-unstarted"
+const providerLoginRetirementSubject = "sso_provider_login"
+
+func providerLoginRetirementOperation() identity.FeatureOperation {
+	return identity.FeatureOperation{Owner: "sso", OperationID: providerLoginRetirementOperationID,
+		SchemaID: "sso-provider-login-retirement-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+}
+
+// RetireUnstartedProviderLogin replaces executable custody for one exact OIDC
+// sign-in that never entered callback execution. The selected login service
+// must use the same primary and tenant and retain the original binding keys.
+// The caller needs current provider deletion authority. A matching retry can
+// observe original local retirement; it cannot claim external cleanup, erase
+// held or uncertain work, or acknowledge the provider's deletion consumer.
+func (s *ProviderService) RetireUnstartedProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID) error {
+	if ctx == nil || s == nil || s.pool == nil || login == nil || login.router == nil || login.router.pool != s.pool ||
+		login.config.TenantID != s.authentication.TenantID || !providerID(string(provider)) || !providerID(s.updateOrganization) {
+		return sso.ErrInvalidInput
+	}
+	if _, err := identity.ParseCommandID(string(start)); err != nil {
+		return sso.ErrInvalidInput
+	}
+	if _, err := identity.ParseCascadeID(string(cascade)); err != nil {
+		return sso.ErrInvalidInput
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(string(cascade))
+	if err != nil || len(raw) != 16 {
+		return sso.ErrInvalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.config.MaximumDuration)
+	defer cancel()
+	admission, err := s.admitDelete(ctx)
+	if err != nil {
+		return err
+	}
+	prepared, already, err := s.prepareUnstartedProviderLogin(ctx, login, provider, raw, start)
+	defer clear(prepared.terminal)
+	if err != nil || already {
+		return err
+	}
+	p := &providerLoginRetirementPhase{service: s, admission: admission, provider: provider, cascade: raw, prepared: prepared}
+	if err := p.execute(ctx, cascade, start); err != nil {
+		return providerError(ctx, err)
+	}
+	return nil
+}
+
+type providerLoginRetirementPhase struct {
+	service   *ProviderService
+	admission providerAdmission
+	provider  sso.ProviderID
+	cascade   []byte
+	prepared  providerLoginRetirement
+	binding   identity.CommandBinding
+	command   identity.Command
+}
+
+func (*providerLoginRetirementPhase) Descriptor() kernel.ContributorDescriptor {
+	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-login-retirement", Version: 1}
+}
+
+func (*providerLoginRetirementPhase) FeatureOperations() []identity.FeatureOperation {
+	return []identity.FeatureOperation{providerLoginRetirementOperation()}
+}
+
+func (p *providerLoginRetirementPhase) registration() kernel.FeatureRegistration {
+	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: providerLoginRetirementOperation()}
+}
+
+func (*providerLoginRetirementPhase) lifecycle() kernel.LifecyclePlan {
+	return kernel.LifecyclePlan{EventType: "sso.provider_login.retired.v1", AfterVersion: 1}
+}
+
+func (p *providerLoginRetirementPhase) execute(ctx context.Context, cascade organization.CascadeID, start identity.CommandID) error {
+	s := p.service
+	bound, err := p.admission.session.Session.Bindings()
+	if err != nil {
+		return identity.ForbiddenError{}
+	}
+	fields, err := sessionpg.OriginalSessionFields(p.admission.session.Session)
+	if err != nil {
+		return identity.ForbiddenError{}
+	}
+	fields = append(fields,
+		identity.FeatureField{Name: "provider.organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.updateOrganization}},
+		identity.FeatureField{Name: "provider.id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.provider)}},
+		identity.FeatureField{Name: "provider.deletion-cascade", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(cascade)}},
+		identity.FeatureField{Name: "provider.callback-command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.prepared.callback)}},
+		identity.FeatureField{Name: "provider.pending-binding-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.prepared.originalDigest[:]}})
+	id, err := identity.NewCommandID()
+	if err != nil {
+		return identity.UnavailableError{}
+	}
+	op := providerLoginRetirementOperation()
+	p.binding = identity.CommandBinding{CommandID: id, TenantID: bound.TenantID, UserID: bound.UserID, ActorID: identity.ActorID(bound.UserID),
+		ActorKind: authorization.SubjectUser, OperationID: op.OperationID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion,
+		RecordID: string(start), CorrelationID: string(id), PolicyID: s.config.PolicyID, PolicyVersion: s.config.PolicyVersion}
+	p.command, err = identity.NewFeatureSessionCommand(identity.FeatureCommandSpec{Binding: p.binding, Operation: op, Fields: fields}, s.authentication.Bearer)
+	if err != nil {
+		return err
+	}
+	auditing, err := auditpg.NewIdentityContributor(auditpg.Config{})
+	if err != nil {
+		return err
+	}
+	lifecycle, err := lifecyclepg.NewContributor()
+	if err != nil {
+		return err
+	}
+	registry, err := kernel.NewContributorRegistry([]kernel.Contributor{s.directory, auditing, lifecycle, p})
+	if err != nil {
+		return err
+	}
+	coordinator, err := kernel.NewCoordinator(s.pool, registry, s.config.Coordinator)
+	if err != nil {
+		return err
+	}
+	plan, err := p.plan(registry)
+	if err != nil {
+		return err
+	}
+	result, _, err := executeProviderFeatureCommand(ctx, coordinator, p.binding, p.command, plan)
+	if err != nil {
+		return err
+	}
+	if result.Binding != p.binding || result.Outcome != identity.CommitOutcomeCommitted || result.Validate() != nil ||
+		result.Feature == nil || result.Feature.Operation != op || result.Feature.BeforeVersion != 0 || result.Feature.AfterVersion != 1 {
+		return identity.UnknownCommitError{CommandID: id}
+	}
+	return nil
+}
+
+func (p *providerLoginRetirementPhase) plan(registry *kernel.ContributorRegistry) (kernel.CommandPlan, error) {
+	b, registration, lifecycle := p.binding, p.registration(), p.lifecycle()
+	builder, err := audit.NewBuilder(audit.BuilderConfig{})
+	if err != nil {
+		return kernel.CommandPlan{}, err
+	}
+	record, err := builder.Build(audit.RecordInput{
+		OccurredAt: p.admission.verified, Action: b.OperationID, Outcome: audit.OutcomeSucceeded,
+		Actor:   audit.ActorInput{Kind: audit.ActorHuman, ID: string(b.ActorID)},
+		Subject: audit.SubjectInput{Type: providerLoginRetirementSubject, ID: b.RecordID},
+		Context: audit.ContextInput{TenantID: string(b.TenantID), CorrelationID: b.CorrelationID},
+		Policy:  audit.PolicyMetadata{PolicyID: b.PolicyID, Version: strconv.FormatUint(b.PolicyVersion, 10)},
+		Changes: audit.ChangeSetInput{Redacted: true},
+		Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": providerLoginRetirementSubject, "aggregate.id": b.RecordID,
+			"aggregate.before_version": "0", "aggregate.after_version": "1", "retention.class": "protected"},
+	})
+	if err != nil {
+		return kernel.CommandPlan{}, err
+	}
+	digest, err := kernel.FeatureAuditBindingDigest(b, registration.Operation, providerLoginRetirementSubject, record)
+	if err != nil {
+		return kernel.CommandPlan{}, err
+	}
+	return kernel.CommandPlan{Contributors: registry.Descriptors(), Feature: &registration, SubjectType: providerLoginRetirementSubject, Lifecycle: &lifecycle,
+		Audits: []kernel.AuditPlan{{EventType: b.OperationID, SchemaVersion: 1, BindingDigest: digest, RetentionPolicyVersion: 1,
+			RequiredRecordCount: 1, MaxRecordBytes: 16384, MaxAggregateBytes: 16384, RetentionClass: "protected", Required: true}}}, nil
+}
+
+func (p *providerLoginRetirementPhase) ValidateFeatureCommand(c identity.Command, plan kernel.CommandPlan) error {
+	f, ok := c.Feature()
+	if c != p.command || !ok || f.Binding != p.binding || f.Operation != providerLoginRetirementOperation() ||
+		plan.Feature == nil || *plan.Feature != p.registration() || plan.SubjectType != providerLoginRetirementSubject ||
+		plan.Lifecycle == nil || *plan.Lifecycle != p.lifecycle() || len(plan.Audits) != 1 || plan.Audits[0].EventType != p.binding.OperationID ||
+		!plan.Audits[0].Required || plan.Audits[0].RetentionClass != "protected" || plan.Capability != nil || plan.CapabilityIssuance != nil ||
+		plan.CommandCounters != nil || plan.RiskEvidence != nil || plan.Delivery != nil || plan.OTP != nil {
+		return identity.ForbiddenError{}
+	}
+	return nil
+}
+
+func (p *providerLoginRetirementPhase) CheckFeatureCommit(ctx context.Context, w kernel.Work, c identity.Command) error {
+	b, registration, lifecycle, err := w.FeatureScope(p)
+	if err != nil || c != p.command || b != p.binding || registration != p.registration() || lifecycle != p.lifecycle() {
+		return identity.ForbiddenError{}
+	}
+	return requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, b, true)
+}
+
+// The admitted tombstone is permanent. A previously admitted callback holds
+// the provider through its claim commit, so the preparation's later global
+// claim absence cannot acquire a new admitted callback before this write.
+// Lock the current hold and exact frozen deletion before changing login custody.
+const retireUnstartedProviderLoginSQL = `WITH deleted AS MATERIALIZED (
+ SELECT p.metadata_version FROM sso_providers.providers p
+ JOIN sso_providers.provider_deletion_cascades c ON c.cascade_id=p.deletion_cascade_id AND c.generation=1
+ JOIN sso_providers.command_effects e ON e.command_id=c.command_id
+  AND e.tenant_id=p.tenant_id AND e.organization_id=p.organization_id AND e.provider_id=p.provider_id
+ WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND NOT p.enabled AND p.protocol='oidc'
+ AND p.deletion_cascade_id=$4 AND c.aggregate_version=p.metadata_version
+ AND c.trigger_event_type='enterprise_provider.deletion_requested.v1' AND c.state='pending'
+ AND NOT p.deletion_legal_hold AND NOT c.legal_hold FOR SHARE OF p,c
+ ) UPDATE sso_providers.login_transactions l
+ SET completed_at=clock_timestamp(),verifier_envelope=NULL,binding_envelope=$8 FROM deleted
+ WHERE l.start_command_id=$5 AND l.tenant_id=$1 AND l.organization_id=$2 AND l.provider_id=$3 AND l.protocol='oidc'
+ AND l.callback_command_id=$6 AND l.provider_version<deleted.metadata_version AND l.completed_at IS NULL
+ AND l.verifier_envelope IS NOT NULL AND sha256(l.binding_envelope)=$7`
+
+func (p *providerLoginRetirementPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
+	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
+		return identity.FeatureReceipt{}, err
+	}
+	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
+		return identity.FeatureReceipt{}, err
+	}
+	prepared := p.prepared
+	if prepared.originalDigest == ([32]byte{}) || prepared.callback == "" || len(prepared.terminal) == 0 || len(prepared.terminal) > 65536 {
+		return identity.FeatureReceipt{}, identity.ForbiddenError{}
+	}
+	count, err := w.Exec(ctx, retireUnstartedProviderLoginSQL, string(p.binding.TenantID), p.service.updateOrganization, string(p.provider), p.cascade,
+		p.binding.RecordID, string(prepared.callback), prepared.originalDigest[:], prepared.terminal)
+	if err != nil {
+		return identity.FeatureReceipt{}, err
+	}
+	if count != 1 {
+		return identity.FeatureReceipt{}, identity.ConflictError{}
+	}
+	return identity.FeatureReceipt{Operation: providerLoginRetirementOperation(), AfterVersion: 1}, nil
+}
+
+func (p *providerLoginRetirementPhase) RecoverParticipant(_ context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
+	b, registration, lifecycle, err := w.FeatureScope(p)
+	if err != nil || b != p.binding || registration != p.registration() || lifecycle != p.lifecycle() {
+		return kernel.RecoveryUnknown, identity.ForbiddenError{}
+	}
+	return kernel.RecoveryNotCommitted, nil
+}

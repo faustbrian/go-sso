@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Let an authorized deletion owner retire one original OIDC sign-in after
+  provider deletion if its callback has never been claimed. Retain terminal
+  correlation and remove the executable binding and verifier. Held or
+  uncertain custody remains untouched; no deletion acknowledgement is issued.
+
 - Let a canceling directory run settle its exact batch if all children are
   known, or stop at its original checkpoint if only a committed prefix is
   known. After provider deletion, no new child may run and cursor settlement

@@ -865,6 +865,15 @@ unknown, in-progress, or committed command cannot anchor another attempt.
 any consumer finished cleanup. This operation does not emit a terminal event
 or erase credentials.
 
+For an original OIDC sign-in whose callback never claimed its command ID, use
+`RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,
+startID)` on the same organization-bound deletion service. Select the original
+tenant's `ProviderLoginService` on the same primary with retained binding keys
+and its native command-admission policy. The method removes the executable
+binding and PKCE verifier, records one local retirement, and preserves terminal
+correlation for repeats. A legal hold or any existing callback claim prevents
+retirement. A nil result does not erase other custody or acknowledge the cascade.
+
 ### Verified-domain provider routing
 
 `NewProviderRouter` opts trusted native composition into routing. Pass a
