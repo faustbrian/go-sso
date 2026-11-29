@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Allow a freshly authenticated organization owner or administrator to disable
+  one required SSO revision through the ordinary policy update. Commit the
+  disabled successor, audit and lifecycle event together, without contacting a
+  provider or issuing or consuming emergency credentials.
+
 - Activate required SSO with an original owner password/TOTP session, a verified
   current OIDC route, and a separately authorized recovery path. Emergency
   disable consumes the original restricted recovery session in the same

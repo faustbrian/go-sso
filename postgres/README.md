@@ -1283,6 +1283,15 @@ that the owner's original password/TOTP path can pass the successor policy.
 It stores one required successor, one protected audit and one lifecycle event
 without issuing a session or recovery grant.
 
+For an ordinary policy change, construct `NewEnforcementDeactivationService`
+with the same primary and an ordinary administration and receipt policy. Call
+`Deactivate` with the original fresh password/TOTP cookie, its CSRF synchronizer,
+the exact required revision and a command ID. The service rechecks the caller's
+`org:sso-enforce` authority before commit. It clears the obsolete recovery
+binding and commits one disabled successor, one audit and one lifecycle event.
+It does not require an available provider or a break-glass credential. Recover
+an ambiguous outcome using the original command ID through `Recover`.
+
 After approved recovery grant redemption, pass the original restricted cookie,
 its CSRF synchronizer, exact origin, session ID and current policy revision to
 `BreakGlassConsumeService.EmergencyDisableEnforcement`. It commits one disabled
