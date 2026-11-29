@@ -43,6 +43,7 @@ type providerDeletionSessionAckPhase struct {
 	audit                    *providerDeletionAuditWork
 	orgRoles                 *providerDeletionOrganizationRoleWork
 	authorizationApplication *providerDeletionAuthorizationApplicationEvidence
+	authorizationCache       *providerDeletionAuthorizationCacheEvidence
 	organizationApplication  *providerDeletionOrganizationApplicationEvidence
 	scimRetirement           *providerDeletionSCIMRetirementWork
 	scimSettlement           *providerDeletionSCIMSettlementWork
@@ -55,6 +56,9 @@ type providerDeletionSessionAckPhase struct {
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.authorizationCache != nil {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-authorization-cache-ack", Version: 1}
+	}
 	if p.acknowledgesSSOOIDC() {
 		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-apply-sso-oidc-ack", Version: 1}
 	}
@@ -108,6 +112,11 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.authorizationCache != nil {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-authorization-cache-ack",
+			SchemaID: "sso-provider-deletion-apply-authorization-cache-ack-v1", SchemaVersion: 1,
+			RecordRequirement: identity.FeatureRecordRequired, SubjectRequirement: identity.FeatureSubjectUser, VersionPolicy: identity.FeatureVersionSequential}
+	}
 	if p.acknowledgesSSOOIDC() {
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.apply-sso-oidc-ack",
 			SchemaID: "sso-provider-deletion-apply-sso-oidc-ack-v1", SchemaVersion: 1,
@@ -164,6 +173,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.authorizationCache != nil {
+		return kernel.LifecyclePlan{EventType: "sso.provider_authorization_cache.applied.v1", AfterVersion: 1}
+	}
 	if p.acknowledgesSSOOIDC() {
 		return kernel.LifecyclePlan{EventType: "sso.provider_internal.applied.v1", AfterVersion: 1}
 	}
@@ -213,6 +225,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.authorizationCache != nil {
+		return "sso/provider-deletion-apply-authorization-cache-ack/v1"
+	}
 	if p.acknowledgesSSOOIDC() {
 		return "sso/provider-deletion-apply-sso-oidc-ack/v1"
 	}
@@ -266,6 +281,9 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 }
 
 func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.authorizationCache != nil {
+		return "sso_provider_authorization_cache_settlement"
+	}
 	if p.acknowledgesSSOOIDC() {
 		return "sso_provider_internal_settlement"
 	}
@@ -309,6 +327,9 @@ func (p *providerDeletionSessionAckPhase) subjectType() string {
 }
 
 func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
+	if p.authorizationCache != nil {
+		return p.authorizationCacheFields()
+	}
 	fields := p.scope.Fields()
 	if p.oidcCredential != nil {
 		fields = append(fields,
@@ -464,6 +485,10 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 	if p.acknowledgesSSOOIDC() {
 		oidcCredential += "\x00" + string(p.oidcCredential.retirement)
 	}
+	var authorizationCache string
+	if p.authorizationCache != nil {
+		authorizationCache = p.authorizationCache.identity()
+	}
 	wire, err := json.Marshal(struct {
 		Namespace           string
 		Actor               kernel.RequestKeyScope
@@ -482,7 +507,8 @@ func (p *providerDeletionSessionAckPhase) requestContext(b kernel.RequestKeyPrep
 		SCIMDirectoryTeam   *organizationpg.SSOProviderDeletionDirectoryTeamGrantRetirementScope       `json:",omitempty"`
 		SCIMMembershipGrant *organizationpg.SSOProviderDeletionDirectoryMembershipGrantRetirementScope `json:",omitempty"`
 		OIDCCredential      string                                                                     `json:",omitempty"`
-	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID, retirementScope, scimTarget, scimSource, scimSettlement, scimEvent, scimMembership, scimDirectoryTeam, scimMembershipGrant, oidcCredential})
+		AuthorizationCache  string                                                                     `json:",omitempty"`
+	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, b.IntentDigest, p.scope, p.service.config.PolicyID, retirementScope, scimTarget, scimSource, scimSettlement, scimEvent, scimMembership, scimDirectoryTeam, scimMembershipGrant, oidcCredential, authorizationCache})
 	if err != nil {
 		return envelope.Context{}, sso.ErrUnavailable
 	}
@@ -605,6 +631,9 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 	}
 	selector := []byte(p.profile() + "\x00" + string(p.scope.CascadeID) + "\x00" +
 		strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed))
+	if p.authorizationCache != nil {
+		selector = append(append(selector, 0), p.authorizationCache.identity()...)
+	}
 	if p.oidcCredential != nil {
 		selector = append(append(selector, 0), p.oidcCredential.rotation...)
 	}
@@ -777,6 +806,9 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 	if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, b, true); err != nil {
 		return err
 	}
+	if p.authorizationCache != nil {
+		return p.checkAuthorizationCacheAcknowledgement(ctx, w)
+	}
 	if p.acknowledgesSSOOIDC() {
 		return p.checkSSOOIDCAcknowledgement(ctx, w)
 	}
@@ -804,6 +836,12 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
 		return identity.FeatureReceipt{}, err
+	}
+	if p.authorizationCache != nil {
+		if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, p.binding, true); err != nil {
+			return identity.FeatureReceipt{}, err
+		}
+		return p.applyAuthorizationCacheAcknowledgement(ctx, w)
 	}
 	if p.oidcCredential != nil {
 		if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, p.binding, true); err != nil {
@@ -867,6 +905,11 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
 	if b, _, _, err := w.FeatureScope(p); err != nil || b != p.binding {
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}
+	}
+	if p.authorizationCache != nil {
+		// A cache floor is not a commit result. The original native journal
+		// alone can recover the application, before signed-row disclosure.
+		return kernel.RecoveryUnknown, nil
 	}
 	if p.oidcCredential != nil {
 		// Missing custody cannot attribute completion to this command. The

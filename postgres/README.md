@@ -905,6 +905,20 @@ not begin. That does not settle SCIM or any other independent owner. An
 uncertain commit returns no proof; repeat the same input to recover the
 original signed acknowledgement. The provider remains deletion-pending.
 
+For `authorization/valkey`, configure the same scoped role-projection
+repository for native permission reads and SSO `Organizations`. Install
+both `ProviderDeletionAuthorizationCacheConsumerMigrationSource` phases
+after the SSO acknowledgement schema. Select the native authorization proof
+verifier and `WithProviderDeletionAuthorizationCacheApplication`. After the
+native `authorization` proof is applied, call
+`ApplyProviderDeletionAuthorizationCacheAcknowledgement`. The operation
+confirms the repository's own Valkey advance using the current PostgreSQL
+organization version, then checks that exact observation in the original
+transaction before signing only the cache consumer. It preserves held
+history and does not finalize the provider. A lost cache reply leaves the
+consumer pending; exact retry after an unknown database COMMIT recovers the
+same signed result, but a different projection cannot reuse that result.
+
 Install the existing provider protocol and enablement histories and the
 organization and SSO provider-role source projections. Apply
 `organization/postgres.ProviderRoleSourceDeletionMigrationSource`,

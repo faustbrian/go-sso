@@ -49,6 +49,7 @@ func TestNativeProviderDeletionOIDCCredentialRetirementQueryScale(t *testing.T) 
 		ProviderDeletionSCIMConsumerMigrationSource{Version: 423, ValidationVersion: 424},
 		ProviderDeletionSCIMOrganizationConsumerMigrationSource{Version: 425, ValidationVersion: 426},
 		ProviderDeletionSSOConsumerMigrationSource{Version: 427, ValidationVersion: 428},
+		ProviderDeletionAuthorizationCacheConsumerMigrationSource{Version: 429, ValidationVersion: 430},
 	} {
 		history, err := source.Load(ctx)
 		if err != nil {
@@ -175,18 +176,23 @@ func TestNativeProviderDeletionOIDCCredentialRetirementQueryScale(t *testing.T) 
 		t.Fatal("inspect exact credential-retirement query population", err)
 	}
 	t.Logf("PostgreSQL=%s installed=%d rotation-effects=%d committed-rotations=%d simulated-retirements=%d cascades=%d consumers=%d; hot-tenant=%d, 100 cold tenants with 40 scopes each; 2048-byte synthetic envelopes; real migrations/FKs/CHECKs, normal planner and refreshed statistics; isolated warm serial measurements, no competing load; excludes public admission, pool acquisition and commit", engine, installed, effects, commands, retirements, cascades, consumers, hot)
-	var guardPlan []byte
-	if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+providerDeletionSSOOIDCAcknowledgementGuardSQL).Scan(&guardPlan); err != nil {
-		t.Fatal("explain actual validated SSO acknowledgement catalog guard", err)
-	}
-	t.Logf("sso-acknowledgement-guard-plan=%s", guardPlan)
-	for range 5 {
-		started := time.Now()
-		var guarded bool
-		if err := tx.QueryRow(ctx, providerDeletionSSOOIDCAcknowledgementGuardSQL).Scan(&guarded); err != nil || !guarded {
-			t.Fatal("actual SSO proof migration/retention guard did not admit measurement", err)
+	for _, guard := range []struct{ name, sql string }{
+		{"sso-acknowledgement", providerDeletionSSOOIDCAcknowledgementGuardSQL},
+		{"authorization-cache", providerDeletionAuthorizationCacheGuardSQL},
+	} {
+		var guardPlan []byte
+		if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+guard.sql).Scan(&guardPlan); err != nil {
+			t.Fatal("explain actual validated acknowledgement catalog guard", guard.name, err)
 		}
-		t.Logf("sso-acknowledgement-guard elapsed=%s; no parameters, warmed native catalog read, excludes EXPLAIN/setup", time.Since(started))
+		t.Logf("%s-guard-plan=%s", guard.name, guardPlan)
+		for range 5 {
+			started := time.Now()
+			var guarded bool
+			if err := tx.QueryRow(ctx, guard.sql).Scan(&guarded); err != nil || !guarded {
+				t.Fatal("actual proof migration/retention guard did not admit measurement", guard.name, err)
+			}
+			t.Logf("%s-guard elapsed=%s; no parameters, warmed native catalog read, excludes EXPLAIN/setup", guard.name, time.Since(started))
+		}
 	}
 	for _, scope := range []struct {
 		name, tenant, organization string
@@ -329,6 +335,81 @@ func TestNativeProviderDeletionOIDCCredentialRetirementQueryScale(t *testing.T) 
 		}
 		if err := tx.QueryRow(ctx, consumerScopeSnapshot, cascade[:16]).Scan(&restored); err != nil || !bytes.Equal(consumerBefore, restored) {
 			t.Fatal("acknowledgement read/write fixture retained provisional proof", err)
+		}
+
+		// These are retained SQL shapes, not signed source evidence or a
+		// confirmed live policy epoch. Native acceptance owns those checks.
+		if _, err := tx.Exec(ctx, "SAVEPOINT authorization_cache_acknowledgement_scope"); err != nil {
+			t.Fatal(err)
+		}
+		cacheArgs := slices.Clone(args[:8])
+		cachePending := []any{fmt.Sprintf("%x", event[:]), "pending", nil, nil, nil, nil, nil, nil, nil}
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{
+			{"pending-read", selectProviderDeletionAuthorizationCacheSQL, false},
+			{"pending-locked-work", lockProviderDeletionAuthorizationCacheSQL, true},
+		} {
+			measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/authorization-cache/"+mode.name, mode.sql, cacheArgs, mode.work, cachePending, 1)
+			for _, mismatch := range []struct {
+				name  string
+				index int
+				value any
+			}{
+				{"scope-miss", 1, "oidc-credential-cost-absent"},
+				{"cascade-miss", 3, bytes.Repeat([]byte{0x81}, 16)},
+				{"fingerprint-miss", 7, bytes.Repeat([]byte{0x82}, 32)},
+			} {
+				miss := slices.Clone(cacheArgs)
+				miss[mismatch.index] = mismatch.value
+				measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/authorization-cache/"+mode.name+"/"+mismatch.name, mode.sql, miss, mode.work, nil, 0)
+			}
+		}
+		cacheApplication := sha256.Sum256(fmt.Appendf(nil, "oidc-credential-cost-cache-application-%d", scope.number))
+		projection := sha256.Sum256(fmt.Appendf(nil, "oidc-credential-cost-cache-projection-%d", scope.number))
+		authorizationSource := sha256.Sum256(fmt.Appendf(nil, "oidc-credential-cost-authorization-application-%d", scope.number))
+		cacheWire := bytes.Repeat([]byte{0x83}, 375)
+		const epoch = "19"
+		cacheUpdate := []any{cascade[:16], "1", int64(contract.Version), contract.Fingerprint[:], cacheApplication[:16], at,
+			int64(7), cacheWire, projection[:], authorizationSource[:16], epoch}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/authorization-cache/update", updateProviderDeletionAuthorizationCacheSQL, cacheUpdate, true, nil, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"cascade-miss", 0, bytes.Repeat([]byte{0x84}, 16)},
+			{"generation-miss", 1, "2"},
+			{"fingerprint-miss", 3, bytes.Repeat([]byte{0x85}, 32)},
+		} {
+			miss := slices.Clone(cacheUpdate)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/authorization-cache/update/"+mismatch.name, updateProviderDeletionAuthorizationCacheSQL, miss, true, nil, 0)
+		}
+		if err := tx.QueryRow(ctx, consumerScopeSnapshot, cascade[:16]).Scan(&restored); err != nil || !bytes.Equal(consumerBefore, restored) {
+			t.Fatal("rollback-only authorization-cache update samples changed a consumer or sibling", err)
+		}
+		changed, err = tx.Exec(ctx, updateProviderDeletionAuthorizationCacheSQL, cacheUpdate...)
+		if err != nil || changed.RowsAffected() != 1 {
+			t.Fatal("construct actual applied authorization-cache SQL row shape for retained-proof reads", err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT applied_at FROM sso_providers.provider_deletion_consumers WHERE cascade_id=$1 AND consumer_id='authorization/valkey'`, cascade[:16]).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		cacheApplied := []any{fmt.Sprintf("%x", event[:]), "applied", cacheApplication[:16], at, int64(7), cacheWire, projection[:], authorizationSource[:16], epoch}
+		measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/authorization-cache/applied-read", selectProviderDeletionAuthorizationCacheSQL, cacheArgs, false, cacheApplied, 1)
+		measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/authorization-cache/applied-locked-work", lockProviderDeletionAuthorizationCacheSQL, cacheArgs, true, cacheApplied, 1)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/authorization-cache/update/already-applied", updateProviderDeletionAuthorizationCacheSQL, cacheUpdate, true, nil, 0)
+		if err := tx.QueryRow(ctx, `SELECT count(*)=8 AND bool_and(state='pending') FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=1 AND consumer_id<>'authorization/valkey'`, cascade[:16]).Scan(&siblings); err != nil || !siblings {
+			t.Fatal("authorization-cache cost fixture changed another admitted consumer", err)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT authorization_cache_acknowledgement_scope; RELEASE SAVEPOINT authorization_cache_acknowledgement_scope"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.QueryRow(ctx, consumerScopeSnapshot, cascade[:16]).Scan(&restored); err != nil || !bytes.Equal(consumerBefore, restored) {
+			t.Fatal("authorization-cache query fixture retained provisional proof", err)
 		}
 	}
 	var retained int

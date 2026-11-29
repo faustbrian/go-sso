@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Acknowledge authorization cache withdrawal only after the selected Valkey
+  projection confirms the current PostgreSQL epoch. Retain the original
+  signed proof for exact replay, without closing sibling consumers.
+
 - Sign and apply the SSO consumer acknowledgement for a never-enabled OIDC
   provider after its original installed credential retirement is proven.
   Recover the same signed result without settling sibling consumers.

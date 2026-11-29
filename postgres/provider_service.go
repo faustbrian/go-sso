@@ -57,6 +57,7 @@ type ProviderServiceConfig struct {
 type ProviderService struct {
 	pool                        *database.Pool
 	config                      ProviderServiceConfig
+	configuredOrganizations     *organizationpg.Repository
 	authentication              organization.Authentication
 	network                     string
 	directory                   *kernel.Repository
@@ -77,6 +78,7 @@ type ProviderService struct {
 	deletionOrganizationRoles   bool
 	deletionOrganizationAck     *ProviderDeletionOrganizationAcknowledgementConfig
 	deletionAuthorizationAck    *ProviderDeletionAuthorizationAcknowledgementConfig
+	deletionAuthorizationCache  *ProviderDeletionAuthorizationCacheAcknowledgementConfig
 	deletionSCIM                *scimpg.ManagedConnectionService
 	deletionSCIMAck             *ProviderDeletionSCIMAcknowledgementConfig
 	deletionSCIMOrganizationAck *ProviderDeletionSCIMAcknowledgementConfig
@@ -135,7 +137,7 @@ func NewProviderService(pool *database.Pool, c ProviderServiceConfig, a organiza
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
-	return &ProviderService{pool: pool, config: c, authentication: a, network: network, directory: directory}, nil
+	return &ProviderService{pool: pool, config: c, configuredOrganizations: c.Organizations, authentication: a, network: network, directory: directory}, nil
 }
 
 // WithEnforcementPolicyMetadata returns an opt-in copy. Install

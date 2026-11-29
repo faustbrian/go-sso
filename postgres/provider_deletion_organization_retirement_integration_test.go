@@ -63,6 +63,11 @@ type nativeProviderOrganizationRetirementFixture struct {
 
 func newNativeProviderOrganizationRetirementFixture(t *testing.T) nativeProviderOrganizationRetirementFixture {
 	t.Helper()
+	return newNativeProviderOrganizationRetirementFixtureBeforeDelete(t, nil)
+}
+
+func newNativeProviderOrganizationRetirementFixtureBeforeDelete(t *testing.T, beforeDelete func(*providerEnableFixture, sso.ProviderID)) nativeProviderOrganizationRetirementFixture {
+	t.Helper()
 	x, provider := newNativeProviderDeletionFixture(t)
 	f := x.f
 	for _, source := range []migrations.Source{
@@ -122,6 +127,9 @@ func newNativeProviderOrganizationRetirementFixture(t *testing.T) nativeProvider
 		if _, err := f.pool.Raw().Exec(f.ctx, statement, parameters...); err != nil {
 			t.Fatal("seed original live-source links and independent organization authority", err)
 		}
+	}
+	if beforeDelete != nil {
+		beforeDelete(&x, provider)
 	}
 	before := nativeProviderOrganizationHistoricalState(t, f)
 	deleted, err := nativeProviderDeletionService(t, x.base, false).ProviderDelete(f.ctx, sso.ProviderDeleteRequest{
