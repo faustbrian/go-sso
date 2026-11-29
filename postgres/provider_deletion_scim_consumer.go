@@ -36,20 +36,26 @@ func (ProviderDeletionSCIMAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 // and signing on the existing retirement adapter. Install both phases of the
 // SCIM consumer migration before calling the batch API.
 func (s *ProviderService) WithProviderDeletionSCIMConsumerApplication(c ProviderDeletionSCIMAcknowledgementConfig) (*ProviderService, error) {
-	var missing identity.LifecycleAcknowledgementEvidenceKey
-	if s == nil || s.pool == nil || s.deletion == nil || s.deletionSCIM == nil ||
-		c.CurrentKeyVersion == 0 || len(c.Keys) > 64 || c.Keys[c.CurrentKeyVersion] == missing {
+	if s == nil || s.pool == nil || s.deletion == nil || s.deletionSCIM == nil || !c.valid() {
 		return nil, sso.ErrInvalidInput
-	}
-	for version, key := range c.Keys {
-		if version == 0 || key == missing {
-			return nil, sso.ErrInvalidInput
-		}
 	}
 	selected := *s
 	c.Keys = maps.Clone(c.Keys)
 	selected.deletionSCIMAck = &c
 	return &selected, nil
+}
+
+func (c ProviderDeletionSCIMAcknowledgementConfig) valid() bool {
+	var missing identity.LifecycleAcknowledgementEvidenceKey
+	if c.CurrentKeyVersion == 0 || len(c.Keys) > 64 || c.Keys[c.CurrentKeyVersion] == missing {
+		return false
+	}
+	for version, key := range c.Keys {
+		if version == 0 || key == missing {
+			return false
+		}
+	}
+	return true
 }
 
 type storedProviderDeletionSCIMConsumer struct {

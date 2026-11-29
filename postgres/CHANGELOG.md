@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sign and apply the independent SCIM organization acknowledgement only after
+  both protected directory grant inventories are exhausted. Recover the
+  original signed proof after an uncertain commit.
+
 - List bounded active directory work under current provider-deletion authority
   and prepare exact SCIM versions for membership removal. Retire an exact
   source separately when independently authorized membership must remain.

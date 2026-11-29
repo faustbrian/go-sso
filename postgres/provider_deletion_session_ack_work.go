@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strconv"
 
@@ -48,10 +49,14 @@ type providerDeletionSessionAckPhase struct {
 	scimMembership           *providerDeletionSCIMMembershipWork
 	scimDirectoryTeam        *providerDeletionSCIMDirectoryTeamWork
 	scimMembershipGrant      *providerDeletionSCIMMembershipGrantWork
+	scimOrganization         *providerDeletionSCIMOrganizationWork
 	resume                   identity.CommandID
 }
 
 func (p *providerDeletionSessionAckPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.scimOrganization != nil {
+		return organizationpg.SSOProviderDirectoryExhaustionDescriptor()
+	}
 	if p.scimMembershipGrant != nil {
 		return organizationpg.SSOProviderDeletionDirectoryMembershipGrantRetirementDescriptor()
 	}
@@ -93,6 +98,9 @@ func (p *providerDeletionSessionAckPhase) FeatureOperations() []identity.Feature
 }
 
 func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation {
+	if p.scimOrganization != nil {
+		return organizationpg.SSOProviderDirectoryExhaustionOperation()
+	}
 	if p.scimMembershipGrant != nil {
 		return organizationpg.SSOProviderDeletionDirectoryMembershipGrantRetirementOperation()
 	}
@@ -133,6 +141,9 @@ func (p *providerDeletionSessionAckPhase) operation() identity.FeatureOperation 
 }
 
 func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
+	if p.scimOrganization != nil {
+		return organizationpg.SSOProviderDirectoryExhaustionTransition()
+	}
 	if p.scimMembershipGrant != nil {
 		return p.scimMembershipGrant.scope.Transition()
 	}
@@ -170,6 +181,9 @@ func (p *providerDeletionSessionAckPhase) transition() kernel.LifecyclePlan {
 }
 
 func (p *providerDeletionSessionAckPhase) profile() string {
+	if p.scimOrganization != nil {
+		return "sso/provider-deletion-apply-scim-organization-ack/v1"
+	}
 	if p.scimMembershipGrant != nil {
 		return "sso/provider-deletion-retire-scim-membership-grant/v1"
 	}
@@ -211,6 +225,9 @@ func (p *providerDeletionSessionAckPhase) registration() kernel.FeatureRegistrat
 }
 
 func (p *providerDeletionSessionAckPhase) subjectType() string {
+	if p.scimOrganization != nil {
+		return "scim_organization_directory_settlement"
+	}
 	if p.scimMembershipGrant != nil {
 		return "directory_membership_grant_retirement"
 	}
@@ -243,6 +260,9 @@ func (p *providerDeletionSessionAckPhase) subjectType() string {
 
 func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	fields := p.scope.Fields()
+	if p.scimOrganization != nil {
+		fields = append([]identity.FeatureField(nil), p.scimOrganization.fields...)
+	}
 	if p.scimMembershipGrant != nil {
 		fields = append([]identity.FeatureField(nil), p.scimMembershipGrant.fields...)
 	}
@@ -280,7 +300,9 @@ func (p *providerDeletionSessionAckPhase) fields() []identity.FeatureField {
 	if p.audit != nil {
 		failedField = "provider.failed-audit-ack-command"
 	}
-	if p.scimMembershipGrant != nil {
+	if p.scimOrganization != nil {
+		failedField = "provider.failed-scim-organization-ack-command"
+	} else if p.scimMembershipGrant != nil {
 		failedField = "provider.failed-scim-membership-grant-retirement-command"
 	} else if p.scimDirectoryTeam != nil {
 		failedField = "provider.failed-scim-directory-team-retirement-command"
@@ -596,7 +618,13 @@ func (p *providerDeletionSessionAckPhase) execute(ctx context.Context) (identity
 		return result, identity.UnknownCommitError{CommandID: p.binding.CommandID}
 	}
 	if matches && result.Outcome == identity.CommitOutcomeNotCommitted && ctx.Err() == nil {
-		return result, identity.NotCommittedError{CommandID: p.binding.CommandID}
+		notCommitted := identity.NotCommittedError{CommandID: p.binding.CommandID}
+		if p.scimOrganization != nil && observeErr != nil {
+			// Preserve the current attempt's redacted reason as well as the
+			// durable retry identity. Recovery need not reproduce that reason.
+			return result, errors.Join(notCommitted, providerError(ctx, observeErr))
+		}
+		return result, notCommitted
 	}
 	if observeErr != nil {
 		return result, providerError(ctx, observeErr)
@@ -656,6 +684,9 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 	if err != nil || c != p.command || b != p.binding || registration != p.registration() || transition != p.transition() {
 		return identity.ForbiddenError{}
 	}
+	if p.scimOrganization != nil {
+		return p.checkSCIMOrganizationApplication(ctx, w, c)
+	}
 	if p.scimMembershipGrant != nil {
 		return p.checkSCIMMembershipGrantRetirement(ctx, w, c)
 	}
@@ -692,6 +723,9 @@ func (p *providerDeletionSessionAckPhase) CheckFeatureCommit(ctx context.Context
 func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
 		return identity.FeatureReceipt{}, err
+	}
+	if p.scimOrganization != nil {
+		return p.applySCIMOrganization(ctx, w, c)
 	}
 	if p.scimMembershipGrant != nil {
 		return p.applySCIMMembershipGrantRetirement(ctx, w, c)
@@ -743,6 +777,9 @@ func (p *providerDeletionSessionAckPhase) ApplyFeature(ctx context.Context, w ke
 func (p *providerDeletionSessionAckPhase) RecoverParticipant(ctx context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
 	if b, _, _, err := w.FeatureScope(p); err != nil || b != p.binding {
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}
+	}
+	if p.scimOrganization != nil {
+		return p.recoverSCIMOrganizationApplication(ctx, w)
 	}
 	if p.scimMembershipGrant != nil {
 		// A current inactive source cannot identify the original operator's

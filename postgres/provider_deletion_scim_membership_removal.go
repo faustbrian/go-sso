@@ -119,9 +119,11 @@ func (p *providerDeletionSessionAckPhase) scimMembershipSourceArgs() []any {
 		strconv.FormatUint(p.scope.Generation, 10), providerDeletionRequested, int64(contract.Version), contract.Fingerprint[:]}
 }
 
-const selectProviderDeletionSCIMMembershipSourceSQL = `SELECT c.aggregate_version::text,COALESCE(p.metadata_mapping_version,p.mapping_version)::text` + providerDeletionOriginalSourceSQL + `
+const providerDeletionSCIMMembershipScopeSQL = providerDeletionOriginalSourceSQL + `
  AND u.consumer_id='scim/organization' AND u.state IN ('pending','applied')
  AND u.contract_version=$7 AND u.contract_fingerprint=$8`
+
+const selectProviderDeletionSCIMMembershipSourceSQL = `SELECT c.aggregate_version::text,COALESCE(p.metadata_mapping_version,p.mapping_version)::text` + providerDeletionSCIMMembershipScopeSQL
 
 const lockProviderDeletionSCIMMembershipSourceSQL = selectProviderDeletionSCIMMembershipSourceSQL + ` AND u.state='pending' FOR SHARE OF p,c,e,u`
 

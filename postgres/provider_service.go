@@ -55,35 +55,36 @@ type ProviderServiceConfig struct {
 // each mutation gets a separate native contributor and immutable admission.
 // Authentication and network are trusted transport inputs, not request fields.
 type ProviderService struct {
-	pool                      *database.Pool
-	config                    ProviderServiceConfig
-	authentication            organization.Authentication
-	network                   string
-	directory                 *kernel.Repository
-	directoryBrowser          *directoryBrowserSession
-	updateOrganization        string
-	updateAuthorization       ProviderUpdateAuthorization
-	enableAuthorization       ProviderEnableAuthorization
-	disableAuthorization      ProviderDisableAuthorization
-	deletion                  *ProviderDeletionConfig
-	deletionSessionSettlement bool
-	deletionSessionSources    bool
-	deletionSessionAck        *ProviderDeletionSessionAcknowledgementConfig
-	applyDeletionSessionAck   bool
-	deletionSessionCache      *providerDeletionSessionCacheBinding
-	applyDeletionSessionCache bool
-	deletionAuditAck          *ProviderDeletionAuditAcknowledgementConfig
-	applyDeletionAuditAck     bool
-	deletionOrganizationRoles bool
-	deletionOrganizationAck   *ProviderDeletionOrganizationAcknowledgementConfig
-	deletionAuthorizationAck  *ProviderDeletionAuthorizationAcknowledgementConfig
-	deletionSCIM              *scimpg.ManagedConnectionService
-	deletionSCIMAck           *ProviderDeletionSCIMAcknowledgementConfig
-	oauthRegistration         bool
-	samlOrigin                string
-	samlValidator             sso.SAMLRegistrationValidator
-	samlSigningValidator      sso.SAMLSigningCredentialValidator
-	enforcementMetadata       bool
+	pool                        *database.Pool
+	config                      ProviderServiceConfig
+	authentication              organization.Authentication
+	network                     string
+	directory                   *kernel.Repository
+	directoryBrowser            *directoryBrowserSession
+	updateOrganization          string
+	updateAuthorization         ProviderUpdateAuthorization
+	enableAuthorization         ProviderEnableAuthorization
+	disableAuthorization        ProviderDisableAuthorization
+	deletion                    *ProviderDeletionConfig
+	deletionSessionSettlement   bool
+	deletionSessionSources      bool
+	deletionSessionAck          *ProviderDeletionSessionAcknowledgementConfig
+	applyDeletionSessionAck     bool
+	deletionSessionCache        *providerDeletionSessionCacheBinding
+	applyDeletionSessionCache   bool
+	deletionAuditAck            *ProviderDeletionAuditAcknowledgementConfig
+	applyDeletionAuditAck       bool
+	deletionOrganizationRoles   bool
+	deletionOrganizationAck     *ProviderDeletionOrganizationAcknowledgementConfig
+	deletionAuthorizationAck    *ProviderDeletionAuthorizationAcknowledgementConfig
+	deletionSCIM                *scimpg.ManagedConnectionService
+	deletionSCIMAck             *ProviderDeletionSCIMAcknowledgementConfig
+	deletionSCIMOrganizationAck *ProviderDeletionSCIMAcknowledgementConfig
+	oauthRegistration           bool
+	samlOrigin                  string
+	samlValidator               sso.SAMLRegistrationValidator
+	samlSigningValidator        sso.SAMLSigningCredentialValidator
+	enforcementMetadata         bool
 }
 
 func (ProviderService) Format(s fmt.State, _ rune) {

@@ -125,6 +125,19 @@ func TestNativeProviderDeletionSCIMConsumerQueryScale(t *testing.T) {
 	}
 	measureProviderDeletionSCIMProofGuard(t, ctx, tx, "validated/authorization", providerDeletionAuthorizationSourceRetentionSQL, true)
 	measureProviderDeletionSCIMProofGuard(t, ctx, tx, "validated/scim", providerDeletionSCIMProofGuardSQL, true)
+	measureProviderDeletionSCIMProofGuard(t, ctx, tx, "directory-uninstalled", providerDeletionSCIMOrganizationGuardSQL, false)
+	directory, err := (ProviderDeletionSCIMOrganizationConsumerMigrationSource{Version: 427, ValidationVersion: 428}).Load(ctx)
+	if err != nil || len(directory) != 2 {
+		t.Fatal("load directory consumer phases", err)
+	}
+	if _, err := tx.Exec(ctx, directory[0].UpSQL()); err != nil {
+		t.Fatal("expand the directory proof layout", err)
+	}
+	measureProviderDeletionSCIMProofGuard(t, ctx, tx, "directory-unvalidated", providerDeletionSCIMOrganizationGuardSQL, false)
+	if _, err := tx.Exec(ctx, directory[1].UpSQL()); err != nil {
+		t.Fatal("validate the directory proof layout", err)
+	}
+	measureProviderDeletionSCIMProofGuard(t, ctx, tx, "directory-validated", providerDeletionSCIMOrganizationGuardSQL, true)
 	if _, err := tx.Exec(ctx, `ANALYZE sso_providers.providers; ANALYZE sso_providers.command_effects; ANALYZE sso_providers.provider_deletion_cascades; ANALYZE sso_providers.provider_deletion_consumers; SET LOCAL statement_timeout='1s'`); err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +232,24 @@ func TestNativeProviderDeletionSCIMConsumerQueryScale(t *testing.T) {
 			t.Fatal(err)
 		}
 		measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/rollback-pending", lockProviderDeletionSCIMConsumerSQL, args, true, want, 1)
+		directoryPending := []any{"4", "1", fmt.Sprintf("%x", event[:]), "pending", nil, nil, nil, nil}
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{
+			{"directory-read", selectProviderDeletionSCIMOrganizationConsumerSQL, false},
+			{"directory-lock", lockProviderDeletionSCIMOrganizationConsumerSQL, true},
+			{"directory-recovery", recoverProviderDeletionSCIMOrganizationConsumerSQL, true},
+		} {
+			measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/"+mode.name, mode.sql, args, mode.work, directoryPending, 1)
+			miss := slices.Clone(args)
+			miss[7] = bytes.Repeat([]byte{0x73}, 32)
+			measureProviderDeletionAuthorizationRead(t, ctx, tx, scope.name+"/"+mode.name+"-wrong-contract", mode.sql, miss, mode.work, nil, 0)
+		}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/directory-cas", updateProviderDeletionSCIMOrganizationConsumerSQL, update, true, nil, 1)
+		miss := slices.Clone(update)
+		miss[3] = bytes.Repeat([]byte{0x74}, 32)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/directory-cas-wrong-contract", updateProviderDeletionSCIMOrganizationConsumerSQL, miss, true, nil, 0)
 	}
 	t.Log("incremental SSO work: indexed current scim consumer read/lock, bounded catalog guard and one contract/state CAS; existing donor inventory/settlement measurements are reused; no production, signature or complete-command latency claim")
 }

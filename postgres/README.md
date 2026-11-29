@@ -1137,7 +1137,20 @@ surviving contribution from a distinct active provider; another connection of
 the deleted provider does not qualify. Both actions use the original native
 journal for replay. An empty observation is never a settlement receipt.
 
-To settle the consumer, install the SCIM admission fence and settlement
+To acknowledge the directory consumer, install both phases of
+`ProviderDeletionSCIMOrganizationConsumerMigrationSource` after validating the
+SCIM core consumer migration. Install the organization inventory guards and
+indexes and select `WithProviderDeletionSCIMOrganizationConsumerApplication`
+with the directory signing and retained verification keys. Call
+`ApplyProviderDeletionSCIMOrganizationAcknowledgement` after draining both
+grant types. The original transaction locks organization writers and checks
+both active tails again before committing the signed `scim/organization`
+proof. Active grants, unavailable guards or changed authority keep it pending.
+Repeat identical arguments after an uncertain commit; use the returned
+proved noncommit identity to select a successor after a refused attempt.
+This does not acknowledge SCIM core or finalize the provider.
+
+To settle SCIM core, install the SCIM admission fence and settlement
 history, then both phases of `ProviderDeletionSCIMConsumerMigrationSource`
 after the existing authorization application migration. Select
 `WithProviderDeletionSCIMConsumerApplication` on the same retirement
