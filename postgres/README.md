@@ -911,6 +911,21 @@ unknown, in-progress, or committed command cannot anchor another attempt.
 any consumer finished cleanup. This operation does not emit a terminal event
 or erase credentials.
 
+To durably revoke one session issued by that provider, install both phases of
+`identity/session/postgres.SSOProviderDeletionSessionRevocationMigrationSource`
+on the configured session store. Call `ApplyProviderDeletionSession` with the
+provider ID, exact cascade ID and generation, and original issuance command ID.
+The original provider account determines scope; the caller cannot select a
+user or a session ID. The same currently authorized operator can repeat an
+uncertain call with the same arguments to recover its original receipt.
+When the original instead returns `identity.NotCommittedError`, correct the
+failure and pass that exact failed command ID and unchanged arguments to
+`RetryProviderDeletionSession`. Repeating the same retry only recovers its
+one successor. An unknown or committed command cannot anchor a new attempt.
+The operation revokes authority even under legal hold, retains the original
+record and journal, and does not revoke the family, alter other providers'
+sessions, or acknowledge the session consumer.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

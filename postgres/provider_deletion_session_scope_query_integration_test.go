@@ -1,0 +1,329 @@
+//go:build integration
+
+package postgres
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	identity "github.com/faustbrian/go-identity"
+	kernel "github.com/faustbrian/go-identity/postgres"
+	"github.com/faustbrian/go-identity/session"
+	migrations "github.com/faustbrian/go-migrations/v3"
+	organization "github.com/faustbrian/go-organization"
+	"github.com/faustbrian/go-sso"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+// This measures the new scope read and its transaction-locked form, not the
+// original issuance observation, protected admission, revocation or commit.
+func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	t.Cleanup(cancel)
+	conn := samlSubjectQueryDatabase(t, ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := tx.Rollback(cleanup); err != nil && err != pgx.ErrTxClosed {
+			t.Error("rollback session scope query fixture", err)
+		}
+	})
+	for _, source := range []migrations.Source{
+		kernel.AccountMigrationSource{Version: 22, Base: kernel.CredentialMigrationSource{Version: 21, Base: kernel.MigrationSource{}}},
+		ProviderMigrationSource{Version: 320}, ProviderUpdateMigrationSource{Version: 321}, ProviderEnableMigrationSource{Version: 323},
+		ProviderProtocolMigrationSource{Version: 330, ValidationVersion: 331},
+		ProviderSAMLProtocolMigrationSource{Version: 334, ValidationVersion: 335},
+		ProviderDeletionMigrationSource{Version: 410, ValidationVersion: 411}, ProviderDeletionAdmissionMigrationSource{Version: 412},
+	} {
+		history, err := source.Load(ctx)
+		if err != nil {
+			t.Fatal("load actual provider and account scope schema", err)
+		}
+		for _, step := range history {
+			if _, err := tx.Exec(ctx, step.UpSQL()); err != nil {
+				t.Fatal("install actual provider and account scope schema", err)
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'; SET LOCAL lock_timeout='1s'"); err != nil {
+		t.Fatal(err)
+	}
+	const tenant, provider, user = "session-scope-hot", "session-scope-provider", "session-scope-user"
+	scopes := []struct {
+		name, tenant, organization, namespace string
+		number                                int
+	}{
+		{name: "dense", tenant: tenant, organization: "session-scope-org-16000", number: 16000},
+		{name: "sparse", tenant: "session-scope-cold-1", organization: "session-scope-org-40", number: 19901},
+	}
+	for i := range scopes {
+		scopes[i].namespace, err = SSOSAMLAccountProviderNamespace(organization.ID(scopes[i].organization), sso.ProviderID(provider))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	contract := kernel.StatusConsumerContract{Version: 1, Fingerprint: sha256.Sum256([]byte("session-scope-contract-v1"))}
+	for _, statement := range []string{
+		`INSERT INTO sso_providers.providers
+ (tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains,
+ metadata_version,metadata_configuration_envelope,metadata_mapping_version,protocol,deletion_cascade_id)
+ SELECT CASE WHEN n<=16000 THEN $1::text ELSE 'session-scope-cold-'||(1+(n-16001)%100)::text END,
+ 'session-scope-org-'||CASE WHEN n<=16000 THEN n ELSE 1+(n-16001)/100 END::text,
+ 'session-scope-provider',sha256(convert_to('session-scope-issuer-'||n::text,'UTF8')),decode('01','hex'),1,1,4,decode('01','hex'),1,'saml',
+ substring(sha256(convert_to('session-scope-cascade-'||n::text,'UTF8')) FROM 1 FOR 16) FROM generate_series(1,20000) n`,
+		`INSERT INTO sso_providers.command_effects(command_id,tenant_id,organization_id,provider_id,binding,fingerprint,generation)
+ SELECT 'session-scope-command-'||n::text,
+ CASE WHEN n<=16000 THEN $1::text ELSE 'session-scope-cold-'||(1+(n-16001)%100)::text END,
+ 'session-scope-org-'||CASE WHEN n<=16000 THEN n ELSE 1+(n-16001)/100 END::text,'session-scope-provider',
+ decode('01','hex'),sha256(convert_to('session-scope-command-'||n::text,'UTF8')),1 FROM generate_series(1,20000) n`,
+	} {
+		if tag, err := tx.Exec(ctx, statement, tenant); err != nil || tag.RowsAffected() != 20000 {
+			t.Fatal("seed skewed provider and retained effect owners", err)
+		}
+	}
+	if tag, err := tx.Exec(ctx, `INSERT INTO sso_providers.provider_deletion_cascades
+ (cascade_id,generation,command_id,manifest_version,aggregate_version,organization_version,trigger_event_id,
+ trigger_schema_version,requested_at,deadline,legal_hold,legal_hold_version,state)
+ SELECT substring(sha256(convert_to('session-scope-cascade-'||n::text,'UTF8')) FROM 1 FOR 16),1,
+ 'session-scope-command-'||n::text,'identity-lifecycle-consumers-v1',4,2,
+ encode(sha256(convert_to('session-scope-event-'||n::text,'UTF8')),'hex'),1,
+ statement_timestamp(),statement_timestamp()+interval '1 day',false,1,'pending' FROM generate_series(1,20000) n`); err != nil || tag.RowsAffected() != 20000 {
+		t.Fatal("seed exact pending deletion generations", err)
+	}
+	if tag, err := tx.Exec(ctx, `INSERT INTO sso_providers.provider_deletion_consumers
+ (cascade_id,generation,consumer_id,contract_version,contract_fingerprint,state)
+ SELECT c.cascade_id,c.generation,u.id,1,$1,'pending' FROM sso_providers.provider_deletion_cascades c
+ CROSS JOIN unnest($2::text[]) u(id)`, contract.Fingerprint[:], providerDeletionConsumers[:]); err != nil || tag.RowsAffected() != 180000 {
+		t.Fatal("seed the complete nine-consumer manifests", err)
+	}
+	if tag, err := tx.Exec(ctx, `INSERT INTO identity.users(tenant_id,user_id,status,version)
+ SELECT CASE WHEN n=0 THEN $1::text ELSE 'session-scope-cold-'||n::text END,$2,'active',1
+ FROM generate_series(0,100) n`, tenant, user); err != nil || tag.RowsAffected() != 101 {
+		t.Fatal("seed native account user owners", err)
+	}
+	if tag, err := tx.Exec(ctx, `INSERT INTO identity.credential_references(tenant_id,user_id,credential_id,kind,owner,version,enabled)
+ SELECT CASE WHEN n<=16000 THEN $1::text ELSE 'session-scope-cold-'||(1+(n-16001)%100)::text END,$2,
+ 'session-scope-credential-'||n::text,3,'sso',2,false FROM generate_series(1,20000) n`, tenant, user); err != nil || tag.RowsAffected() != 20000 {
+		t.Fatal("seed retained disabled provider credentials", err)
+	}
+	if tag, err := tx.Exec(ctx, `WITH population AS (
+ SELECT tenant_id,user_id,'session-scope-account-'||substring(credential_id FROM '[0-9]+$') AS account_id,
+ CASE credential_id WHEN 'session-scope-credential-16000' THEN $1::text
+ WHEN 'session-scope-credential-19901' THEN $2::text ELSE 'session-scope-other' END AS provider,
+ 'urn:example:session-scope'::text AS issuer,credential_id::text AS subject FROM identity.credential_references)
+ INSERT INTO identity.accounts(tenant_id,user_id,account_id,provider,issuer,subject,subject_key,version,social_link_version,linked)
+ SELECT tenant_id,user_id,account_id,provider,issuer,subject,
+ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issuer)::text||':'||issuer||octet_length(subject)::text||':'||subject,'UTF8')),
+ 2,2,false FROM population`, scopes[0].namespace, scopes[1].namespace); err != nil || tag.RowsAffected() != 20000 {
+		t.Fatal("seed retained unlinked accounts with real namespace commitments", err)
+	}
+	if tag, err := tx.Exec(ctx, `INSERT INTO identity.account_credentials(tenant_id,user_id,credential_id,account_id)
+ SELECT tenant_id,user_id,credential_id,'session-scope-account-'||substring(credential_id FROM '[0-9]+$')
+ FROM identity.credential_references`); err != nil || tag.RowsAffected() != 20000 {
+		t.Fatal("seed actual credential/account foreign-key edges", err)
+	}
+	if _, err := tx.Exec(ctx, `ANALYZE sso_providers.providers; ANALYZE sso_providers.command_effects;
+ ANALYZE sso_providers.provider_deletion_cascades; ANALYZE sso_providers.provider_deletion_consumers;
+ ANALYZE identity.credential_references; ANALYZE identity.accounts; ANALYZE identity.account_credentials;
+ SET LOCAL statement_timeout='1s'`); err != nil {
+		t.Fatal(err)
+	}
+	var engine string
+	var total, dense, sparse int
+	var columns, indexes []byte
+	if err := tx.QueryRow(ctx, `SELECT current_setting('server_version'),count(*),count(*) FILTER(WHERE tenant_id=$1),
+ count(*) FILTER(WHERE tenant_id='session-scope-cold-1'),
+ (SELECT jsonb_agg(jsonb_build_object('schema',n.nspname,'table',c.relname,'column',a.attname,'type',format_type(a.atttypid,a.atttypmod)) ORDER BY n.nspname,c.relname,a.attnum)
+ FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE ((n.nspname='sso_providers' AND c.relname IN ('providers','command_effects','provider_deletion_cascades','provider_deletion_consumers'))
+ OR (n.nspname='identity' AND c.relname IN ('accounts','account_credentials','credential_references'))) AND a.attnum>0 AND NOT a.attisdropped),
+ (SELECT jsonb_agg(jsonb_build_object('schema',n.nspname,'table',c.relname,'definition',pg_get_indexdef(i.indexrelid),'usable',i.indisvalid AND i.indisready) ORDER BY n.nspname,c.relname,i.indexrelid)
+ FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE (n.nspname='sso_providers' AND c.relname IN ('providers','command_effects','provider_deletion_cascades','provider_deletion_consumers'))
+ OR (n.nspname='identity' AND c.relname IN ('accounts','account_credentials','credential_references')))
+ FROM identity.accounts`, tenant).Scan(&engine, &total, &dense, &sparse, &columns, &indexes); err != nil || total != 20000 || dense != 16000 || sparse != 40 {
+		t.Fatal("inspect representative retained account distribution", total, dense, sparse, err)
+	}
+	t.Logf("PostgreSQL=%s; 20000 providers/effects/cascades/accounts/credential edges, 180000 consumer rows; dense tenant/user=%d, 100 sparse tenants=%d each; actual-column-types=%s actual-indexes=%s; normal planner, refreshed statistics, isolated warmed data, no competing load", engine, dense, sparse, columns, indexes)
+	for _, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		phase := providerDeletionSessionPhase{service: &ProviderService{updateOrganization: scope.organization},
+			original: session.SessionSpec{TenantID: identity.TenantID(scope.tenant), UserID: identity.UserID(user)},
+			provider: sso.ProviderID(provider), rawCascade: cascade[:16], generation: 1, protocol: providerProtocolSAML,
+			namespace: scope.namespace, contract: contract}
+		phase.original.Authentication.CredentialID = fmt.Sprintf("session-scope-credential-%d", scope.number)
+		phase.original.Authentication.CredentialVersion = 1
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{{"preflight", providerDeletionSessionScopeSQL, false}, {"work-locked", providerDeletionSessionScopeSQL + " FOR SHARE OF p,c,u,m,k,a", true}} {
+			args := phase.scopeArgs()
+			measureProviderDeletionSessionScope(t, ctx, tx, scope.name+"/"+mode.name+"/retained-hit", mode.sql, args, mode.work, 1)
+			for _, mismatch := range []struct {
+				name  string
+				index int
+				value any
+			}{
+				{"tenant", 0, "session-scope-absent"}, {"organization", 1, "session-scope-absent"}, {"provider", 2, "session-scope-absent"},
+				{"cascade", 3, bytes.Repeat([]byte{0x77}, 16)}, {"generation", 4, "2"}, {"protocol", 5, "oidc"},
+				{"manifest-contract-version", 6, int64(2)}, {"manifest-contract-fingerprint", 7, bytes.Repeat([]byte{0x78}, 32)},
+				{"user", 8, "session-scope-absent"}, {"credential", 9, "session-scope-absent"},
+				{"credential-version-behind", 10, "3"}, {"wrong-provider-namespace", 11, "session-scope-other"},
+			} {
+				miss := slices.Clone(args)
+				miss[mismatch.index] = mismatch.value
+				measureProviderDeletionSessionScope(t, ctx, tx, scope.name+"/"+mode.name+"/"+mismatch.name, mode.sql, miss, mode.work, 0)
+			}
+			if _, err := tx.Exec(ctx, "SAVEPOINT session_scope_missing_manifest"); err != nil {
+				t.Fatal(err)
+			}
+			if tag, err := tx.Exec(ctx, `DELETE FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=1 AND consumer_id='identity/session'`, cascade[:16]); err != nil || tag.RowsAffected() != 1 {
+				t.Fatal("remove only the measured manifest's session contract", err)
+			}
+			measureProviderDeletionSessionScope(t, ctx, tx, scope.name+"/"+mode.name+"/missing-session-consumer", mode.sql, args, mode.work, 0)
+			if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_scope_missing_manifest; RELEASE SAVEPOINT session_scope_missing_manifest"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Log("New statements have no predecessor: incremental scope statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+}
+
+func measureProviderDeletionSessionScope(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want int) {
+	t.Helper()
+	codecs := tx.Conn().TypeMap()
+	values, oids, formats, types := make([][]byte, len(args)), make([]uint32, len(args)), make([]int16, len(args)), make([]string, len(args))
+	if work {
+		// Match kernel.encodeWorkParameters, including the contract's int64.
+		codecs = pgtype.NewMap()
+		for i, arg := range args {
+			formats[i] = pgtype.BinaryFormatCode
+			switch arg.(type) {
+			case string:
+				oids[i] = pgtype.TextOID
+			case []byte:
+				oids[i] = pgtype.ByteaOID
+			case int64:
+				oids[i] = pgtype.Int8OID
+			default:
+				t.Fatalf("unmeasured native session scope Work scalar %T", arg)
+			}
+			var err error
+			values[i], err = codecs.Encode(oids[i], formats[i], arg, make([]byte, 0))
+			if err != nil {
+				t.Fatal("encode exact native session scope Work binding", name, i, err)
+			}
+		}
+	} else {
+		description, err := tx.Conn().Prepare(ctx, "", sql)
+		if err != nil {
+			t.Fatal("describe exact session scope preflight", name, err)
+		}
+		var builder pgx.ExtendedQueryBuilder
+		if err := builder.Build(codecs, description, args); err != nil {
+			t.Fatal("encode exact session scope preflight", name, err)
+		}
+		values, oids, formats = builder.ParamValues, description.ParamOIDs, builder.ParamFormats
+	}
+	for i, arg := range args {
+		types[i] = fmt.Sprintf("%T", arg)
+		wantOID, wantFormat := uint32(pgtype.TextOID), int16(pgtype.BinaryFormatCode)
+		if !work {
+			wantFormat = pgtype.TextFormatCode
+			if i == 4 || i == 10 {
+				wantOID = pgtype.NumericOID
+			}
+		}
+		switch arg.(type) {
+		case []byte:
+			wantOID, wantFormat = pgtype.ByteaOID, pgtype.BinaryFormatCode
+		case int64:
+			wantOID, wantFormat = pgtype.Int8OID, pgtype.BinaryFormatCode
+		}
+		if oids[i] != wantOID || formats[i] != wantFormat {
+			t.Fatal("session scope native binding profile changed", name, i, types, oids, formats)
+		}
+	}
+	query := func(statement string) pgx.Rows {
+		return pgx.RowsFromResultReader(codecs, tx.Conn().PgConn().ExecParams(ctx, statement, values, oids, formats, nil))
+	}
+	elapsed := make([]time.Duration, 0, 5)
+	for sample := range 6 {
+		if _, err := tx.Exec(ctx, "SAVEPOINT session_scope_sample"); err != nil {
+			t.Fatal(err)
+		}
+		wire, err := pgx.CollectExactlyOneRow(query("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+sql), pgx.RowTo[[]byte])
+		if err != nil {
+			t.Fatal("explain exact session scope statement", name, err)
+		}
+		var plans []struct {
+			Plan      enforcementMutationQueryPlan `json:"Plan"`
+			Planning  float64                      `json:"Planning Time"`
+			Execution float64                      `json:"Execution Time"`
+		}
+		if err := json.Unmarshal(wire, &plans); err != nil || len(plans) != 1 {
+			t.Fatal("decode session scope plan", name, err)
+		}
+		clear(wire)
+		var inspect func(enforcementMutationQueryPlan)
+		inspect = func(p enforcementMutationQueryPlan) {
+			if p.Rows*p.Loops > 1 || p.Filtered*p.Loops > 1 || p.JoinFiltered*p.Loops > 1 || p.SharedHit+p.SharedRead > 256 || p.TempRead != 0 || p.TempWritten != 0 {
+				t.Fatal("session scope exceeded bounded key lookup work", name, p)
+			}
+			if p.Relation != "" && strings.Contains(p.Node, "Scan") && p.Index == "" && p.Node != "Bitmap Heap Scan" {
+				t.Fatal("session scope lost indexed relation access", name, p)
+			}
+			for _, child := range p.Plans {
+				inspect(child)
+			}
+		}
+		inspect(plans[0].Plan)
+		if sample == 0 {
+			plan, err := json.Marshal(plans)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("query=%s SQL=%s Go-types=%v native-OIDs=%v formats=%v first-plan=%s", name, sql, types, oids, formats, plan)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_scope_sample"); err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		rows := query(sql)
+		count := 0
+		for rows.Next() {
+			var present bool
+			if err := rows.Scan(&present); err != nil || !present {
+				rows.Close()
+				t.Fatal("session scope returned an invalid authorization result", name, err)
+			}
+			count++
+		}
+		rows.Close()
+		took := time.Since(started)
+		if err := rows.Err(); err != nil || count != want {
+			t.Fatal("wrong session scope cardinality", name, count, want, err)
+		}
+		if sample > 0 {
+			elapsed = append(elapsed, took)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_scope_sample; RELEASE SAVEPOINT session_scope_sample"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(elapsed)
+	t.Logf("query=%s rows=%d; five warm client executions after one warmup min=%s median=%s max=%s; statement/lock timeout=1s; excludes EXPLAIN, setup, rollback, pool acquisition, coordinator and commit", name, want, elapsed[0], elapsed[2], elapsed[4])
+}

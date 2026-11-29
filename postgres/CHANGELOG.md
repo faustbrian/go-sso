@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Durably revoke one original provider-issued session for its exact deletion
+  generation. Preserve the source session record, other providers' sessions,
+  and all pending deletion consumers, including when legal hold is in effect.
+
 - Clear one settled outbound SAML logout request without RelayState after
   provider deletion. Preserve its signed response and original request key.
   Keep unsettled requests and requests under legal hold unchanged.

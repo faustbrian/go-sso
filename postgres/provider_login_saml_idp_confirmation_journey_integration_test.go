@@ -31,8 +31,13 @@ func TestNativeSAMLIDPConfirmationCommitsLinkedMemberSessionAndReplayPairOnce(t 
 	t.Run("with-logout-custody", func(t *testing.T) { assertNativeSAMLIDPConfirmationJourney(t, true) })
 }
 
-func assertNativeSAMLIDPConfirmationJourney(t *testing.T, withLogoutCustody bool) {
+type nativeSAMLIDPConfirmedSessionObserver func(*nativeSAMLIDPAdmissionFixture, ssopg.ProviderLoginCallbackResult, func() int)
+
+func assertNativeSAMLIDPConfirmationJourney(t *testing.T, withLogoutCustody bool, afterConfirmation ...nativeSAMLIDPConfirmedSessionObserver) {
 	t.Helper()
+	if len(afterConfirmation) > 1 || len(afterConfirmation) == 1 && afterConfirmation[0] == nil {
+		t.Fatal("select at most one post-confirmation session acceptance partition")
+	}
 	x := newNativeSAMLIDPAdmissionFixture(t)
 	seedSAMLIDPLinkedRecipient(t, x)
 	f, tenant := x.enable.f, x.enable.proof.TenantID
@@ -312,6 +317,10 @@ FROM sso_providers.saml_idp_confirmations WHERE tenant_id=$1`, tenant).
 		spec.Authentication.Proof.Method != "sso-saml" || spec.Authentication.CredentialID != "idp-credential" ||
 		got.Completion.Binding.RecordID != string(pending.CommandID) || got.Completion.Binding.CommandID == pending.CommandID {
 		t.Fatal("confirmation substituted the linked identity or original arrival", err)
+	}
+	if len(afterConfirmation) == 1 {
+		afterConfirmation[0](x, got, func() int { return verifications })
+		return
 	}
 	remember, err := spec.Remember.Bindings()
 	if err != nil || remember.Choice != session.BrowserSession {
