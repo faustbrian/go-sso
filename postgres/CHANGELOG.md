@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Select native password admission from every current active organization.
+  Required SSO permits only the exact persisted owner/administrator recovery
+  user's pending challenge and matching TOTP completion; ordinary fallback and
+  unavailable authority deny. Install the additive required-enforcement recovery
+  migration before selection. This does not expose a policy writer or enable SSO.
+
 - Redeem the original SSO recovery grant and browser cookie together. Commit
   one restricted session and protected use audit without changing enforcement
   or signing the recipient into an ordinary session.
