@@ -1019,6 +1019,22 @@ opaque session ID even after ordinary expiry removes its live payload.
 Missing journal evidence fails the whole page. This read does not call
 Valkey, persist cache progress, or acknowledge the cache consumer.
 
+Install `ProviderDeletionSessionCacheProgressMigrationSource` and call
+`WithProviderDeletionSessionCacheInvalidation` with the application’s exact
+session positive cache. `SettleProviderDeletionSessionCacheBatch` accepts
+an expected revision and a bounded limit, never a caller-chosen cursor.
+It invalidates exact session IDs outside PostgreSQL, then writes only the
+confirmed prefix in the native audited command. An unknown reply leaves its
+target unresolved; a reconstructed caller resumes from the saved cursor and
+may safely repeat that invalidation. If the native checkpoint outcome is
+uncertain, pass its command ID as `RecoverCheckpoint` with the original
+expected revision. For a proved noncommit, pass that ID as `FailedCheckpoint`
+to save the original confirmed prefix. Neither operation calls the cache.
+The applied session receipt and cache
+projection identity remain fixed; a stale revision or different projection
+cannot advance. Exhaustion proves progress for this projection, not consumer
+acknowledgement or provider deletion.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

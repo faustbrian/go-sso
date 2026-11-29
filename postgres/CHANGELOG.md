@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Invalidate bounded exact provider session cache targets against one selected
+  Valkey projection. Persist confirmed progress without skipping unknown
+  replies or closing the cache consumer.
+
 - Page the exact retained provider revocation targets for cache cleanup,
   including sessions whose live PostgreSQL payload has already expired.
 

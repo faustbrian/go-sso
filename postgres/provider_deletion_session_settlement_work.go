@@ -24,6 +24,7 @@ import (
 )
 
 const providerDeletionSessionCheckpointProfile = "sso/provider-deletion-session-checkpoint/v1"
+const providerDeletionSessionCacheCheckpointProfile = "sso/provider-deletion-session-cache-checkpoint/v1"
 const providerDeletionSessionCheckpointSubject = "sso_provider_session_settlement"
 
 // Only the settlement driver constructs this phase, after proving the exact
@@ -43,13 +44,22 @@ type providerDeletionSessionCheckpointPhase struct {
 	failed     identity.CommandID
 	binding    identity.CommandBinding
 	command    identity.Command
+	cache      *providerDeletionSessionCacheCheckpointEvidence
+	unresolved identity.CommandID
 }
 
 func (p *providerDeletionSessionCheckpointPhase) Descriptor() kernel.ContributorDescriptor {
+	if p.cache != nil {
+		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-session-cache-checkpoint", Version: 1}
+	}
 	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-session-checkpoint", Version: 1}
 }
 
 func (p *providerDeletionSessionCheckpointPhase) operation() identity.FeatureOperation {
+	if p.cache != nil {
+		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.session-cache-checkpoint",
+			SchemaID: "sso-provider-deletion-session-cache-checkpoint-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+	}
 	return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.session-checkpoint",
 		SchemaID: "sso-provider-deletion-session-checkpoint-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
 }
@@ -63,25 +73,36 @@ func (p *providerDeletionSessionCheckpointPhase) registration() kernel.FeatureRe
 }
 
 func (p *providerDeletionSessionCheckpointPhase) transition() kernel.LifecyclePlan {
+	if p.cache != nil {
+		return kernel.LifecyclePlan{EventType: "sso.provider_session_cache.progressed.v1",
+			BeforeVersion: p.before.Revision, AfterVersion: p.after.Revision}
+	}
 	return kernel.LifecyclePlan{EventType: "sso.provider_session_settlement.progressed.v1",
 		BeforeVersion: p.before.Revision, AfterVersion: p.after.Revision}
 }
 
 func (p *providerDeletionSessionCheckpointPhase) recordID() string {
 	suffix := "-sp"
-	if p.source == ProviderDeletionSessionIDP {
+	if p.cache != nil {
+		suffix = "-cache"
+	} else if p.source == ProviderDeletionSessionIDP {
 		suffix = "-idp"
 	}
 	return string(p.cascade) + suffix
 }
 
-func (p *providerDeletionSessionCheckpointPhase) prefixFields() []identity.FeatureField {
+func (p *providerDeletionSessionCheckpointPhase) scopeFields() []identity.FeatureField {
 	return []identity.FeatureField{
 		{Name: "provider.organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: p.service.updateOrganization}},
 		{Name: "provider.id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.provider)}},
 		{Name: "provider.cascade", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.cascade)}},
 		{Name: "provider.generation", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: p.generation}},
 		{Name: "provider.source", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: uint64(p.source)}},
+	}
+}
+
+func (p *providerDeletionSessionCheckpointPhase) prefixFields() []identity.FeatureField {
+	fields := append(p.scopeFields(), []identity.FeatureField{
 		{Name: "checkpoint.before-revision", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: p.before.Revision}},
 		{Name: "checkpoint.before-count", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: p.before.SettledCount}},
 		{Name: "checkpoint.before-after", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.before.After)}},
@@ -91,7 +112,26 @@ func (p *providerDeletionSessionCheckpointPhase) prefixFields() []identity.Featu
 		{Name: "checkpoint.after-after", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.after.After)}},
 		{Name: "checkpoint.after-exhausted", Value: identity.FeatureValue{Kind: identity.FeatureBool, Bool: p.after.Exhausted}},
 		{Name: "checkpoint.prefix-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.proof[:]}},
+	}...)
+	if p.cache != nil {
+		fields = append(fields, p.cacheFields()...)
+		fields = append(fields, identity.FeatureField{Name: "cache.unresolved", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.unresolved)}})
 	}
+	return fields
+}
+
+func (p *providerDeletionSessionCheckpointPhase) cacheFields() []identity.FeatureField {
+	return []identity.FeatureField{
+		{Name: "cache.projection", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.cache.projection[:]}},
+		{Name: "cache.session-ack", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.cache.sessionAck[:]}},
+	}
+}
+
+func (p *providerDeletionSessionCheckpointPhase) profile() string {
+	if p.cache != nil {
+		return providerDeletionSessionCacheCheckpointProfile
+	}
+	return providerDeletionSessionCheckpointProfile
 }
 
 func (p *providerDeletionSessionCheckpointPhase) fields() []identity.FeatureField {
@@ -103,14 +143,28 @@ func (p *providerDeletionSessionCheckpointPhase) fields() []identity.FeatureFiel
 }
 
 func (p *providerDeletionSessionCheckpointPhase) intent() (identity.IdempotencyKey, identity.RequestIntent, error) {
-	// Scope selects one attempt for a given old revision. A changed prefix is
-	// an intent conflict, never permission to allocate a silent successor.
+	// Original source settlement selects one attempt for the old revision.
+	// Cache actions can safely repeat when a caller loses the whole reply (and
+	// with it the command ID). A newly confirmed cache prefix can reserve a
+	// distinct attempt, but the same old revision can commit only once.
 	wire, err := json.Marshal([7]string{p.service.updateOrganization, string(p.provider), string(p.cascade),
 		strconv.FormatUint(p.generation, 10), strconv.FormatUint(uint64(p.source), 10), strconv.FormatUint(p.before.Revision, 10), string(p.failed)})
 	if err != nil {
 		return identity.IdempotencyKey{}, identity.RequestIntent{}, err
 	}
-	digest := sha256.Sum256(append([]byte(providerDeletionSessionCheckpointProfile+"\x00"), wire...))
+	keyWire := append([]byte(p.profile()+"\x00"), wire...)
+	if p.cache != nil {
+		attempt, err := p.marshalCacheCheckpointAttempt()
+		if err != nil {
+			return identity.IdempotencyKey{}, identity.RequestIntent{}, err
+		}
+		keyWire = append(keyWire, 0)
+		keyWire = append(keyWire, p.cache.projection[:]...)
+		keyWire = append(keyWire, p.cache.sessionAck[:]...)
+		keyWire = append(keyWire, attempt...)
+		clear(attempt)
+	}
+	digest := sha256.Sum256(keyWire)
 	key, err := identity.NewIdempotencyKey([]byte(base64.RawURLEncoding.EncodeToString(digest[:])))
 	if err != nil {
 		return identity.IdempotencyKey{}, identity.RequestIntent{}, err
@@ -141,6 +195,13 @@ func (p *providerDeletionSessionCheckpointPhase) requestContext(b kernel.Request
 	if _, err := identity.ParseCommandID(string(b.Admission.CommandID)); err != nil {
 		return envelope.Context{}, sso.ErrForbidden
 	}
+	target := p.prefixFields()
+	if p.cache != nil {
+		// The original persisted native intent still binds every prefix field.
+		// The envelope must be openable by the exact owner before it knows
+		// which partial prefix was confirmed and may now need recovery.
+		target = append(p.scopeFields(), p.cacheFields()...)
+	}
 	wire, err := json.Marshal(struct {
 		Namespace string
 		Scope     kernel.RequestKeyScope
@@ -150,12 +211,12 @@ func (p *providerDeletionSessionCheckpointPhase) requestContext(b kernel.Request
 		PolicyID  string
 		Intent    [32]byte
 		Target    []identity.FeatureField
-	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, p.service.config.PolicyID, b.IntentDigest, p.prefixFields()})
+	}{b.Namespace, b.Scope, b.Admission, b.Feature, b.PolicyVersion, p.service.config.PolicyID, b.IntentDigest, target})
 	if err != nil {
 		return envelope.Context{}, err
 	}
 	digest := sha256.Sum256(wire)
-	return envelope.NewContext(map[string]string{"owner": providerDeletionSessionCheckpointProfile, "binding": hex.EncodeToString(digest[:])})
+	return envelope.NewContext(map[string]string{"owner": p.profile(), "binding": hex.EncodeToString(digest[:])})
 }
 
 func (p *providerDeletionSessionCheckpointPhase) PrepareRequestKey(ctx context.Context, b kernel.RequestKeyPreparationBinding, intent identity.RequestIntent) ([]byte, error) {
@@ -175,7 +236,13 @@ func (p *providerDeletionSessionCheckpointPhase) PrepareRequestKey(ctx context.C
 	// The authenticated prefix is common to exact retries. Retain the
 	// particular failed-precursor ID in the sealed intent; the kernel's
 	// authoritative intent digest also binds it as a command field.
-	plain := []byte(providerDeletionSessionCheckpointProfile + "\x00" + string(p.failed))
+	plain := []byte(p.profile() + "\x00" + string(p.failed))
+	if p.cache != nil {
+		plain, err = p.marshalCacheCheckpointAttempt()
+		if err != nil {
+			return nil, err
+		}
+	}
 	defer clear(plain)
 	sealed, err := p.service.config.Envelope.Encrypt(ctx, envelope.EncryptRequest{
 		Plaintext: plain, KeyReference: p.service.config.KeyReference, Context: aad})
@@ -195,8 +262,15 @@ func (p *providerDeletionSessionCheckpointPhase) RestoreRequestKey(ctx context.C
 
 func (p *providerDeletionSessionCheckpointPhase) openCheckpointRequestKey(ctx context.Context, b kernel.RequestKeyPreparationBinding, wire []byte) (identity.CommandBinding, identity.CommandID, error) {
 	var zero identity.CommandBinding
+	if p.cache != nil {
+		attempt, err := p.openCacheCheckpointAttempt(ctx, b, wire)
+		if err != nil || attempt.Before != p.before || attempt.After != p.after || attempt.Proof != p.proof || attempt.Unresolved != p.unresolved {
+			return zero, "", sso.ErrForbidden
+		}
+		return p.commandBinding(b.Scope, b.Admission.CommandID), attempt.Failed, nil
+	}
 	aad, err := p.requestContext(b)
-	const header = providerDeletionSessionCheckpointProfile + "\x00"
+	header := p.profile() + "\x00"
 	if err != nil || len(wire) == 0 || len(wire) > len(header)+22+providerEnvelopeOverheadMaximumBytes {
 		return zero, "", sso.ErrForbidden
 	}
@@ -219,9 +293,13 @@ func (p *providerDeletionSessionCheckpointPhase) openCheckpointRequestKey(ctx co
 }
 
 func (p *providerDeletionSessionCheckpointPhase) validTransition() bool {
-	if p.source.index() == "" || p.generation == 0 || p.proof == ([32]byte{}) || p.before.Exhausted ||
+	if p.cache == nil && p.source.index() == "" || p.generation == 0 || p.proof == ([32]byte{}) || p.before.Exhausted ||
 		p.before.Revision >= math.MaxInt64 || p.after.Revision != p.before.Revision+1 ||
 		p.after.SettledCount > math.MaxInt64 || p.after.SettledCount < p.before.SettledCount {
+		return false
+	}
+	if p.cache != nil && (p.source != 0 || p.cache.projection == ([32]byte{}) || p.cache.sessionAck == ([32]byte{}) ||
+		p.after.SettledCount-p.before.SettledCount > 64 || !p.validCacheUnresolved()) {
 		return false
 	}
 	if p.before.Revision == 0 && p.before != (ProviderDeletionSessionSettlementProgress{}) {
@@ -260,19 +338,7 @@ func (p *providerDeletionSessionCheckpointPhase) execute(ctx context.Context) (i
 	if err != nil {
 		return zero, sso.ErrForbidden
 	}
-	auditing, err := auditpg.NewIdentityContributor(auditpg.Config{})
-	if err != nil {
-		return zero, providerError(ctx, err)
-	}
-	lifecycle, err := lifecyclepg.NewContributor()
-	if err != nil {
-		return zero, providerError(ctx, err)
-	}
-	registry, err := kernel.NewContributorRegistry([]kernel.Contributor{s.directory, auditing, lifecycle, p})
-	if err != nil {
-		return zero, providerError(ctx, err)
-	}
-	coordinator, err := kernel.NewCoordinatorWithRequestKeys(s.pool, registry, s.config.Coordinator, s.config.RequestKeys)
+	coordinator, registry, err := p.coordinator()
 	if err != nil {
 		return zero, providerError(ctx, err)
 	}
@@ -367,6 +433,24 @@ func (p *providerDeletionSessionCheckpointPhase) execute(ctx context.Context) (i
 	return result, nil
 }
 
+func (p *providerDeletionSessionCheckpointPhase) coordinator() (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
+	auditing, err := auditpg.NewIdentityContributor(auditpg.Config{})
+	if err != nil {
+		return nil, nil, err
+	}
+	lifecycle, err := lifecyclepg.NewContributor()
+	if err != nil {
+		return nil, nil, err
+	}
+	s := p.service
+	registry, err := kernel.NewContributorRegistry([]kernel.Contributor{s.directory, auditing, lifecycle, p})
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := kernel.NewCoordinatorWithRequestKeys(s.pool, registry, s.config.Coordinator, s.config.RequestKeys)
+	return c, registry, err
+}
+
 func (p *providerDeletionSessionCheckpointPhase) plan(registry *kernel.ContributorRegistry) (kernel.CommandPlan, error) {
 	b, registration, transition := p.binding, p.registration(), p.transition()
 	builder, err := audit.NewBuilder(audit.BuilderConfig{})
@@ -432,6 +516,9 @@ func (p *providerDeletionSessionCheckpointPhase) ApplyFeature(ctx context.Contex
 	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
+	if p.cache != nil {
+		return p.applyCacheCheckpoint(ctx, w)
+	}
 	contract := p.service.deletion.ConsumerContracts["identity/session"]
 	rows, err := w.Query(ctx, providerDeletionSessionInventoryScopeSQL+" FOR SHARE OF p,c,u",
 		string(p.binding.TenantID), p.service.updateOrganization, string(p.provider), p.rawCascade, strconv.FormatUint(p.generation, 10),
@@ -485,6 +572,9 @@ func (p *providerDeletionSessionCheckpointPhase) RecoverParticipant(ctx context.
 	b, registration, transition, err := w.FeatureScope(p)
 	if err != nil || b != p.binding || registration != p.registration() || transition != p.transition() || !p.validTransition() {
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}
+	}
+	if p.cache != nil {
+		return p.recoverCacheCheckpoint(ctx, w)
 	}
 	rows, err := w.Query(ctx, readProviderDeletionSessionCheckpointRecoverySQL, p.rawCascade, strconv.FormatUint(p.generation, 10), int16(p.source))
 	if err != nil {

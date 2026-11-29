@@ -556,7 +556,132 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 		measureProviderDeletionSessionCacheLinkPage(t, ctx, tx, scope.name+"/cache-targets/after-page/exhausted", providerDeletionSessionCacheRevocationAfterPageSQL,
 			[]any{cascade[:16], "1", links[len(links)-1][0], int32(65)}, nil)
 	}
-	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement, consumer application and cache-link statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'"); err != nil {
+		t.Fatal(err)
+	}
+	cacheHistory, err := (ProviderDeletionSessionCacheProgressMigrationSource{Version: 417}).Load(ctx)
+	if err != nil || len(cacheHistory) != 1 {
+		t.Fatal("load actual native cache-progress history", err)
+	}
+	if _, err := tx.Exec(ctx, cacheHistory[0].UpSQL()); err != nil {
+		t.Fatal("install native cache-progress storage", err)
+	}
+	projection := sha256.Sum256([]byte("session-cache-projection-v1"))
+	if tag, err := tx.Exec(ctx, `INSERT INTO sso_providers.provider_deletion_session_cache_progress
+ (cascade_id,generation,projection_digest,session_ack_digest,revision,after_issuance,invalidated_count,exhausted,last_command_id)
+ SELECT substring(sha256(convert_to('session-scope-cascade-'||n::text,'UTF8')) FROM 1 FOR 16),1,$1,
+ sha256(convert_to('session-application-digest-'||n::text,'UTF8')),1,NULL,0,true,
+ substring(sha256(convert_to('session-cache-progress-command-'||n::text,'UTF8')) FROM 1 FOR 16)
+ FROM generate_series(1,20000) n WHERE n NOT IN (16000,19901)`, projection[:]); err != nil || tag.RowsAffected() != 19998 {
+		t.Fatal("seed representative native empty cache checkpoints", err)
+	}
+	if _, err := tx.Exec(ctx, "ANALYZE sso_providers.provider_deletion_session_cache_progress; SET LOCAL statement_timeout='1s'; SET LOCAL lock_timeout='1s'"); err != nil {
+		t.Fatal(err)
+	}
+	cacheCursors := make([][2][]byte, len(scopes))
+	for i, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		application := sha256.Sum256(fmt.Appendf(nil, "session-application-command-%d", scope.number))
+		ack := sha256.Sum256(fmt.Appendf(nil, "session-application-ack-%d", scope.number))
+		digest := sha256.Sum256(fmt.Appendf(nil, "session-application-digest-%d", scope.number))
+		at := time.Date(2026, time.November, 29, 12, 0, 0, 123456000, time.UTC)
+		if tag, err := tx.Exec(ctx, updateProviderDeletionSessionApplicationSQL, cascade[:16], "1", int64(contract.Version), contract.Fingerprint[:],
+			application[:16], ack[:16], digest[:], at); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("retain exact applied session proof before cache checkpoint measurements", scope.name, err)
+		}
+		step := 1
+		if scope.number > 16000 {
+			step = 100
+		}
+		before := sha256.Sum256(fmt.Appendf(nil, "session-settlement-issuance-%d", scope.number-step))
+		after := sha256.Sum256(fmt.Appendf(nil, "session-settlement-issuance-%d", scope.number))
+		cacheCursors[i] = [2][]byte{before[:16], after[:16]}
+		if bytes.Compare(before[:16], after[:16]) > 0 {
+			cacheCursors[i] = [2][]byte{after[:16], before[:16]}
+		}
+		command := sha256.Sum256(fmt.Appendf(nil, "session-cache-progress-command-%d", scope.number))
+		create := []any{cascade[:16], "1", projection[:], digest[:], []byte(nil), int64(0), true, command[:16]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/create-null-cursor", createProviderDeletionSessionCacheProgressSQL,
+			create, true, nil, 1)
+		create[4], create[5], create[6] = cacheCursors[i][0], int64(1), false
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/create-linked-cursor", createProviderDeletionSessionCacheProgressSQL,
+			create, true, nil, 1)
+		if tag, err := tx.Exec(ctx, createProviderDeletionSessionCacheProgressSQL, create...); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("populate the selected exact linked cache checkpoint", scope.name, err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "ANALYZE sso_providers.provider_deletion_session_cache_progress"); err != nil {
+		t.Fatal(err)
+	}
+	var cacheRows int
+	if err := tx.QueryRow(ctx, `SELECT count(*),
+ (SELECT jsonb_agg(jsonb_build_object('column',a.attname,'type',format_type(a.atttypid,a.atttypmod)) ORDER BY a.attnum)
+ FROM pg_attribute a WHERE a.attrelid='sso_providers.provider_deletion_session_cache_progress'::regclass AND a.attnum>0 AND NOT a.attisdropped),
+ (SELECT jsonb_agg(jsonb_build_object('definition',pg_get_indexdef(i.indexrelid),'usable',i.indisvalid AND i.indisready) ORDER BY i.indexrelid)
+ FROM pg_index i WHERE i.indrelid='sso_providers.provider_deletion_session_cache_progress'::regclass)
+ FROM sso_providers.provider_deletion_session_cache_progress`).Scan(&cacheRows, &columns, &indexes); err != nil || cacheRows != 20000 {
+		t.Fatal("inspect populated cache checkpoint storage", cacheRows, err)
+	}
+	t.Logf("cache-progress PostgreSQL=%s; progress=%d on the existing dense/sparse owner corpus; actual-column-types=%s actual-indexes=%s; normal planner, refreshed statistics, isolated warmed data, no competing load", engine, cacheRows, columns, indexes)
+	for i, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		digest := sha256.Sum256(fmt.Appendf(nil, "session-application-digest-%d", scope.number))
+		command := sha256.Sum256(fmt.Appendf(nil, "session-cache-progress-command-%d", scope.number))
+		locked := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:], digest[:], int64(contract.Version), contract.Fingerprint[:]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/locked-scope", lockProviderDeletionSessionCacheCheckpointScopeSQL,
+			locked, true, []any{true}, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"generation", 4, "2"}, {"session-ack-digest", 8, bytes.Repeat([]byte{0x78}, 32)}, {"cache-contract", 9, int64(2)},
+		} {
+			miss := slices.Clone(locked)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/locked-scope/"+mismatch.name,
+				lockProviderDeletionSessionCacheCheckpointScopeSQL, miss, true, nil, 0)
+		}
+		for _, mode := range []struct {
+			name, sql string
+			work      bool
+		}{
+			{"ordinary", selectProviderDeletionSessionCacheProgressSQL, false},
+			{"recovery-share", selectProviderDeletionSessionCacheProgressSQL + " FOR SHARE", true},
+		} {
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/"+mode.name, mode.sql,
+				[]any{cascade[:16], "1"}, mode.work, []any{projection[:], digest[:], int64(1), cacheCursors[i][0], int64(1), false, command[:16]}, 1)
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/"+mode.name+"/generation-miss", mode.sql,
+				[]any{cascade[:16], "2"}, mode.work, nil, 0)
+		}
+		create := []any{cascade[:16], "1", projection[:], digest[:], cacheCursors[i][0], int64(1), false, command[:16]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/create-conflict", createProviderDeletionSessionCacheProgressSQL,
+			create, true, nil, 0)
+		nextCommand := sha256.Sum256(fmt.Appendf(nil, "session-cache-progress-next-%d", scope.number))
+		update := []any{cascade[:16], "1", projection[:], digest[:], int64(2), cacheCursors[i][1], int64(2), false,
+			nextCommand[:16], int64(1), cacheCursors[i][0], int64(1)}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/update-linked-cursor", updateProviderDeletionSessionCacheProgressSQL,
+			update, true, nil, 1)
+		terminal := slices.Clone(update)
+		terminal[5], terminal[6], terminal[7] = cacheCursors[i][0], int64(1), true
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/exhaust-same-cursor", updateProviderDeletionSessionCacheProgressSQL,
+			terminal, true, nil, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"stale-revision", 9, int64(0)}, {"projection", 2, bytes.Repeat([]byte{0x78}, 32)},
+			{"session-ack-digest", 3, bytes.Repeat([]byte{0x78}, 32)}, {"null-old-cursor", 10, []byte(nil)}, {"old-count", 11, int64(0)},
+		} {
+			miss := slices.Clone(update)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-checkpoint/update/"+mismatch.name,
+				updateProviderDeletionSessionCacheProgressSQL, miss, true, nil, 0)
+		}
+	}
+	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement, consumer application, cache-link and cache-checkpoint statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
 }
 
 func measureProviderDeletionSessionCacheLinkPage(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, want [][2][]byte) {
@@ -660,6 +785,15 @@ func measureProviderDeletionSessionCacheLinkPage(t *testing.T, ctx context.Conte
 
 func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want []any, wantAffected int64) {
 	t.Helper()
+	cacheMutation := sql == createProviderDeletionSessionCacheProgressSQL || sql == updateProviderDeletionSessionCacheProgressSQL
+	var cacheBefore storedProviderDeletionSessionCacheProgress
+	var cacheBeforeErr error
+	if cacheMutation {
+		cacheBeforeErr = cacheBefore.scan(tx.QueryRow(ctx, selectProviderDeletionSessionCacheProgressSQL, args[:2]...))
+		if cacheBeforeErr != nil && cacheBeforeErr != pgx.ErrNoRows {
+			t.Fatal("read exact cache checkpoint predecessor", name, cacheBeforeErr)
+		}
+	}
 	codecs := tx.Conn().TypeMap()
 	values, oids, formats, types := make([][]byte, len(args)), make([]uint32, len(args)), make([]int16, len(args)), make([]string, len(args))
 	if work {
@@ -736,6 +870,9 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		if oids[i] != wantOID || formats[i] != wantFormat {
 			t.Fatal("settlement native binding profile changed", name, i, types, oids, formats)
 		}
+		if raw, ok := arg.([]byte); cacheMutation && ok && raw == nil && values[i] != nil {
+			t.Fatal("native nil byte cursor was not encoded as typed SQL NULL", name, i)
+		}
 	}
 	query := func(statement string) pgx.Rows {
 		return pgx.RowsFromResultReader(codecs, tx.Conn().PgConn().ExecParams(ctx, statement, values, oids, formats, nil))
@@ -799,6 +936,24 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		if err := rows.Err(); err != nil || count != wantRows || rows.CommandTag().RowsAffected() != wantAffected {
 			t.Fatal("wrong settlement row cardinality", name, count, wantRows, rows.CommandTag(), err)
 		}
+		if cacheMutation {
+			expected, expectedErr := cacheBefore, cacheBeforeErr
+			if wantAffected == 1 {
+				expectedErr = nil
+				if sql == createProviderDeletionSessionCacheProgressSQL {
+					expected = storedProviderDeletionSessionCacheProgress{projection: args[2].([]byte), ack: args[3].([]byte), revision: 1,
+						cursor: args[4].([]byte), count: args[5].(int64), exhausted: args[6].(bool), command: args[7].([]byte)}
+				} else {
+					expected.revision, expected.cursor, expected.count = args[4].(int64), args[5].([]byte), args[6].(int64)
+					expected.exhausted, expected.command = args[7].(bool), args[8].([]byte)
+				}
+			}
+			var actual storedProviderDeletionSessionCacheProgress
+			err := actual.scan(tx.QueryRow(ctx, selectProviderDeletionSessionCacheProgressSQL, args[:2]...))
+			if err != expectedErr || err == nil && !reflect.DeepEqual(actual, expected) {
+				t.Fatal("cache checkpoint mutation returned the wrong exact stored proof", name, actual, expected, err)
+			}
+		}
 		if sql == linkProviderDeletionSessionRevocationSQL {
 			var linked []byte
 			if err := tx.QueryRow(ctx, readProviderDeletionSessionRevocationLinkSQL, args[:3]...).Scan(&linked); err != nil || !bytes.Equal(linked, args[3].([]byte)) {
@@ -841,6 +996,13 @@ func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Contex
 		}
 		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_settlement_sample; RELEASE SAVEPOINT session_settlement_sample"); err != nil {
 			t.Fatal(err)
+		}
+		if cacheMutation {
+			var actual storedProviderDeletionSessionCacheProgress
+			err := actual.scan(tx.QueryRow(ctx, selectProviderDeletionSessionCacheProgressSQL, args[:2]...))
+			if err != cacheBeforeErr || err == nil && !reflect.DeepEqual(actual, cacheBefore) {
+				t.Fatal("rolled-back cache checkpoint mutation changed its predecessor", name, actual, cacheBefore, err)
+			}
 		}
 		if sql == linkProviderDeletionSessionRevocationSQL {
 			var linked []byte

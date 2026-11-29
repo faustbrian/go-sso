@@ -41,6 +41,12 @@ const selectPendingProviderDeletionSessionCacheConsumerSQL = `SELECT true
  WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='identity/session/valkey'
  AND state='pending' AND contract_version=$3 AND contract_fingerprint=$4`
 
+type providerDeletionSessionCacheTargetScope struct {
+	store         *sessionpg.Repository
+	raw           []byte
+	sessionDigest [32]byte
+}
+
 // ListProviderDeletionSessionCacheTargets reads at most 64 exact targets
 // after the signed session receipt was applied by the provider owner. It
 // requires current ordinary deletion authority and the admitted pending cache
@@ -65,6 +71,24 @@ func (s *ProviderService) ListProviderDeletionSessionCacheTargets(ctx context.Co
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.config.MaximumDuration)
 	defer cancel()
+	scope, err := s.openProviderDeletionSessionCacheTargetScope(ctx, provider, cascade, parsed, generation)
+	if err != nil {
+		return zero, err
+	}
+	page, err := s.readProviderDeletionSessionCacheTargets(ctx, scope, generation, query)
+	if err != nil {
+		return zero, err
+	}
+	if _, err := s.admitDelete(ctx); err != nil {
+		return zero, err
+	}
+	return page, nil
+}
+
+func (s *ProviderService) openProviderDeletionSessionCacheTargetScope(ctx context.Context, provider sso.ProviderID,
+	cascade organization.CascadeID, parsed identity.CascadeID, generation uint64,
+) (providerDeletionSessionCacheTargetScope, error) {
+	var zero providerDeletionSessionCacheTargetScope
 	manifest, err := s.ObserveProviderDeletionSessionSourceManifest(ctx, provider, cascade, generation)
 	if err != nil {
 		return zero, err
@@ -110,10 +134,17 @@ func (s *ProviderService) ListProviderDeletionSessionCacheTargets(ctx context.Co
 		!manifest.Requires(ProviderDeletionSessionSP) || receipt.SPRevision == 0 || (receipt.IDPRevision > 0) != manifest.Requires(ProviderDeletionSessionIDP) {
 		return zero, sso.ErrUnavailable
 	}
+	return providerDeletionSessionCacheTargetScope{store: store, raw: raw, sessionDigest: digest}, nil
+}
+
+func (s *ProviderService) readProviderDeletionSessionCacheTargets(ctx context.Context, scope providerDeletionSessionCacheTargetScope,
+	generation uint64, query ProviderDeletionSessionCacheTargetQuery,
+) (ProviderDeletionSessionCacheTargetPage, error) {
+	var zero ProviderDeletionSessionCacheTargetPage
 	// The original revocation writer locks identity/session as pending. Owner
 	// application waited for that lock before closing it, so no writer can
 	// extend the exact generation's linked set after the applied gate.
-	links, next, err := s.readProviderDeletionSessionCacheRevocationPage(ctx, raw, generation, query.After, query.Limit)
+	links, next, err := s.readProviderDeletionSessionCacheRevocationPage(ctx, scope.raw, generation, query.After, query.Limit)
 	if err != nil {
 		return zero, providerError(ctx, err)
 	}
@@ -121,7 +152,7 @@ func (s *ProviderService) ListProviderDeletionSessionCacheTargets(ctx context.Co
 	for i, link := range links {
 		commands[i] = link.RevocationCommandID
 	}
-	retained, err := store.ObserveSSOProviderDeletionRevocations(ctx, s.authentication.TenantID, commands)
+	retained, err := scope.store.ObserveSSOProviderDeletionRevocations(ctx, s.authentication.TenantID, commands)
 	if err != nil {
 		return zero, providerError(ctx, err)
 	}
@@ -136,9 +167,6 @@ func (s *ProviderService) ListProviderDeletionSessionCacheTargets(ctx context.Co
 		page.Targets = append(page.Targets, ProviderDeletionSessionCacheTarget{
 			IssuanceCommandID: link.IssuanceCommandID, RevocationCommandID: link.RevocationCommandID, SessionID: retained[i].SessionID,
 		})
-	}
-	if _, err := s.admitDelete(ctx); err != nil {
-		return zero, err
 	}
 	return page, nil
 }
