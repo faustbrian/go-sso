@@ -179,7 +179,7 @@ func (s *ProviderService) providerDisable(ctx context.Context, r sso.ProviderDis
 	query.Request.Action = authorization.Action(op.OperationID)
 	if failed != "" {
 		prior := identity.RecoveryQuery{CommandID: failed, TenantID: bound.TenantID, UserID: bound.UserID, ActorID: identity.ActorID(bound.UserID), ActorKind: authorization.SubjectUser, OperationID: op.OperationID, RecordID: r.ProviderID}
-		if err = p.requireFailedDisable(ctx, prior, query, registration); err != nil {
+		if err = p.requireFailedProviderCommand(ctx, prior, query, registration); err != nil {
 			return out, err
 		}
 	}
@@ -226,7 +226,7 @@ func (s *ProviderService) providerDisable(ctx context.Context, r sso.ProviderDis
 	return out, nil
 }
 
-func (p *ProviderContributor) requireFailedDisable(ctx context.Context, prior identity.RecoveryQuery, caller authorization.DecisionContext, registration kernel.FeatureRegistration) error {
+func (p *ProviderContributor) requireFailedProviderCommand(ctx context.Context, prior identity.RecoveryQuery, caller authorization.DecisionContext, registration kernel.FeatureRegistration) error {
 	input, wire, err := p.coordinator.QueryRequestPreparation(ctx, prior, caller, registration, p)
 	defer clear(wire)
 	if err != nil {

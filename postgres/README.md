@@ -836,6 +836,35 @@ admitting one fresh attempt. Repeating that failed ID recovers only its single
 successor attempt. Never use a pending, unknown, or committed result as a retry
 anchor; use the original method and request to reconcile an unknown outcome.
 
+### Native provider deletion admission
+
+Install the existing provider protocol and enablement histories and the
+organization and SSO provider-role source projections. Apply
+`organization/postgres.ProviderRoleSourceDeletionMigrationSource`,
+`ProviderDeletionMigrationSource`, `ProviderDeletionAdmissionMigrationSource`,
+and `ProviderDeletionRoleProjectionMigrationSource` in that order. Keep
+each expansion and its validation in separate transactions. Older writers
+cannot enable a tombstoned provider or advance its metadata revision.
+
+Bind `ProviderService` to the owning organization and call
+`WithProviderDeletion` with the native `org:sso-write` policy, the pinned
+nine consumer contracts, and a deadline duration of one hour to 30 days.
+Call `ProviderDelete` with the exact provider ID and current version. OIDC,
+OAuth 2.0, and SAML provider rows share this operation. It stops local routing
+and commits the provider tombstone, organization version change, legal-hold
+snapshot, required audit, and pending cascade event together. It does not
+contact the provider or mount an HTTP route.
+
+Retry an unknown outcome with the same provider and expected version under
+current authorization. The matching result returns the existing cascade and
+generation. If that call confirms `identity.NotCommittedError`, pass its
+command ID and the unchanged request to `RetryProviderDelete` after correcting
+the cause. Repeat that same retry to reconcile an uncertain successor; an
+unknown, in-progress, or committed command cannot anchor another attempt.
+`CascadeDeletionPending` means that admission committed, not that
+any consumer finished cleanup. This operation does not emit a terminal event
+or erase credentials.
+
 ### Verified-domain provider routing
 
 `NewProviderRouter` opts trusted native composition into routing. Pass a

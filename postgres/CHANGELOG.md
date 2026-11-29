@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Admit deletion of an exact OIDC, OAuth 2.0, or SAML provider revision without
+  calling that provider. Stop local routing and retain the original pending
+  cascade, legal-hold state, and consumer contracts with its audit and outbox
+  event. An authorized repeat recovers the original cascade. No consumer is
+  acknowledged and no credential is erased by admission alone.
+
 - Allow a freshly authenticated organization owner or administrator to disable
   one required SSO revision through the ordinary policy update. Commit the
   disabled successor, audit and lifecycle event together, without contacting a

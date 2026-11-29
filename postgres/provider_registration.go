@@ -52,6 +52,7 @@ type ProviderContributor struct {
 	update        *sso.ProviderUpdateRequest
 	enable        *providerEnable
 	disable       *providerDisable
+	deletion      *providerDeletion
 	request       providerCommandInput
 	admission     providerAdmission
 	intent        identity.RequestIntent
@@ -84,6 +85,11 @@ func (ProviderContributor) MarshalJSON() ([]byte, error) { return nil, sso.ErrSe
 func (ProviderContributor) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
 
 type providerStoredBinding identity.CommandBinding
+
+type storedProviderDeletionBinding struct {
+	Binding         providerStoredBinding
+	ExpectedVersion uint64
+}
 
 // The coordinator consumes the shared provider command shape, not one
 // protocol's public registration request.
@@ -121,7 +127,9 @@ func (s *ProviderService) composeProvider(p *ProviderContributor) error {
 	if err != nil {
 		return sso.ErrInvalidInput
 	}
-	if p.disable != nil {
+	if p.deletion != nil {
+		p.coordinator, err = kernel.NewCoordinatorWithCanonicalPostRequestKeys(s.pool, p.registry, s.config.Coordinator, s.deleteRequestKeys())
+	} else if p.disable != nil {
 		p.coordinator, err = kernel.NewCoordinatorWithCanonicalPostRequestKeys(s.pool, p.registry, s.config.Coordinator, s.disableRequestKeys())
 	} else {
 		p.coordinator, err = kernel.NewCoordinatorWithRequestKeys(s.pool, p.registry, s.config.Coordinator, s.config.RequestKeys)
@@ -277,6 +285,9 @@ func (p *ProviderContributor) requestContext(b kernel.RequestKeyPreparationBindi
 	if p.disable != nil {
 		namespace = p.service.disableRequestKeys().Namespace
 	}
+	if p.deletion != nil {
+		namespace = p.service.deleteRequestKeys().Namespace
+	}
 	if b.Namespace != namespace || b.Scope.RouteID != p.operation().OperationID || b.Scope.Method != "POST" || b.Feature != (kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: p.operation()}) || b.PolicyVersion != p.service.config.PolicyVersion || b.Admission.CommandID == "" || b.IntentDigest == ([32]byte{}) {
 		return envelope.Context{}, sso.ErrInvalidInput
 	}
@@ -310,6 +321,9 @@ func (p *ProviderContributor) requestContext(b kernel.RequestKeyPreparationBindi
 		if p.request.providerProtocol() == providerProtocolOAuth2 {
 			profile = "static-oauth2-disable-v1"
 		}
+	}
+	if p.deletion != nil {
+		owner, profile = "sso/provider-delete", "provider-delete-v1"
 	}
 	return envelope.NewContext(map[string]string{"owner": owner, "profile": profile, "binding": hex.EncodeToString(digest[:])})
 }
@@ -355,7 +369,9 @@ func (p *ProviderContributor) PrepareRequestKey(ctx context.Context, b kernel.Re
 		return nil, err
 	}
 	var plain []byte
-	if p.disable != nil {
+	if p.deletion != nil {
+		plain, err = json.Marshal(storedProviderDeletionBinding{Binding: providerStoredBinding(p.binding), ExpectedVersion: p.beforeVersion()})
+	} else if p.disable != nil {
 		plain, err = json.Marshal(p.disable.storedBinding(providerStoredBinding(p.binding)))
 	} else {
 		plain, err = json.Marshal(providerStoredBinding(p.binding))
@@ -381,7 +397,12 @@ func (p *ProviderContributor) prepare(ctx context.Context, b kernel.RequestKeyPr
 		return sso.ErrForbidden
 	}
 	var provider identity.SubjectID
-	if p.disable != nil {
+	if p.deletion != nil {
+		provider = identity.SubjectID(p.deletion.request.ProviderID)
+		if err := p.prepareDeletion(ctx); err != nil {
+			return err
+		}
+	} else if p.disable != nil {
 		provider = identity.SubjectID(p.disable.selection.ProviderID)
 		if err := p.prepareDisable(ctx); err != nil {
 			return err
@@ -405,7 +426,7 @@ func (p *ProviderContributor) prepare(ctx context.Context, b kernel.RequestKeyPr
 	}
 	a = p.admission
 	correlation := p.request.CommandID
-	if p.enable != nil || p.disable != nil {
+	if p.enable != nil || p.disable != nil || p.deletion != nil {
 		correlation = b.Admission.CommandID
 	}
 	op := p.operation()
@@ -435,6 +456,9 @@ func (p *ProviderContributor) prepare(ctx context.Context, b kernel.RequestKeyPr
 		copy(frame[64:], p.disable.predecessorHash[:])
 		configurationHash = sha256.Sum256(frame[:])
 	}
+	if p.deletion != nil {
+		configurationHash = p.deletionCommitment(b.IntentDigest, configurationHash)
+	}
 	frame, err := json.Marshal(struct {
 		Binding                  providerStoredBinding
 		Configuration            [32]byte
@@ -453,6 +477,9 @@ func (p *ProviderContributor) prepare(ctx context.Context, b kernel.RequestKeyPr
 		return sso.ErrForbidden
 	}
 	fields = append(fields, identity.FeatureField{Name: "provider.intent", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: p.commitment[:]}})
+	if p.deletion != nil {
+		fields = append(fields, identity.FeatureField{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: p.request.OrganizationID}})
+	}
 	command, err := identity.NewFeatureSessionCommand(identity.FeatureCommandSpec{Binding: p.binding, Operation: op, Fields: fields}, s.authentication.Bearer)
 	if err != nil {
 		return sso.ErrInvalidInput
@@ -488,6 +515,12 @@ func (p *ProviderContributor) RestoreRequestKey(ctx context.Context, b kernel.Re
 			return identity.CommandBinding{}, sso.ErrUnavailable
 		}
 	}
+	if p.deletion != nil {
+		correlation = b.Admission.CommandID
+		if original.RecordID != p.deletion.request.ProviderID {
+			return identity.CommandBinding{}, sso.ErrUnavailable
+		}
+	}
 	if original.ValidateFor(p.operation()) != nil || original.CommandID != b.Admission.CommandID || original.TenantID != b.Scope.TenantID || original.UserID != identity.UserID(b.Scope.ActorID) || original.ActorID != b.Scope.ActorID || original.ActorKind != b.Scope.ActorKind || original.PolicyID != p.service.config.PolicyID || original.PolicyVersion != b.PolicyVersion || original.CorrelationID != string(correlation) {
 		return identity.CommandBinding{}, sso.ErrUnavailable
 	}
@@ -497,6 +530,21 @@ func (p *ProviderContributor) RestoreRequestKey(ctx context.Context, b kernel.Re
 func (p *ProviderContributor) decodeStoredProviderBinding(plain []byte) (identity.CommandBinding, error) {
 	var binding providerStoredBinding
 	var canonical []byte
+	if p.deletion != nil {
+		var saved storedProviderDeletionBinding
+		if json.Unmarshal(plain, &saved) != nil {
+			return identity.CommandBinding{}, sso.ErrUnavailable
+		}
+		canonical, _ = json.Marshal(saved)
+		defer clear(canonical)
+		if !bytes.Equal(canonical, plain) {
+			return identity.CommandBinding{}, sso.ErrUnavailable
+		}
+		if saved.ExpectedVersion != p.beforeVersion() {
+			return identity.CommandBinding{}, sso.ErrConflict
+		}
+		return identity.CommandBinding(saved.Binding), nil
+	}
 	if p.disable != nil {
 		var saved storedDisableBinding
 		if json.Unmarshal(plain, &saved) != nil {
@@ -565,6 +613,10 @@ func (p *ProviderContributor) plan(final bool) (kernel.CommandPlan, error) {
 }
 
 func (p *ProviderContributor) admit(ctx context.Context, w kernel.Work, c identity.Command) error {
+	return p.admitProvider(ctx, w, c, p.deletion != nil)
+}
+
+func (p *ProviderContributor) admitProvider(ctx context.Context, w kernel.Work, c identity.Command, deletionWriteLock bool) error {
 	if c != p.command {
 		return identity.ForbiddenError{}
 	}
@@ -574,10 +626,14 @@ func (p *ProviderContributor) admit(ctx context.Context, w kernel.Work, c identi
 	}
 	a := p.admission
 	config := p.service.config
-	return requireProviderAdminSession(ctx, w, p, c, config, a, p.binding, p.enable != nil || p.disable != nil)
+	return requireProviderAdminSessionWithFence(ctx, w, p, c, config, a, p.binding, p.enable != nil || p.disable != nil, deletionWriteLock)
 }
 
 func requireProviderAdminSession(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, c identity.Command, config ProviderServiceConfig, a providerAdmission, binding identity.CommandBinding, fresh bool) error {
+	return requireProviderAdminSessionWithFence(ctx, w, owner, c, config, a, binding, fresh, false)
+}
+
+func requireProviderAdminSessionWithFence(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, c identity.Command, config ProviderServiceConfig, a providerAdmission, binding identity.CommandBinding, fresh, deletionWriteLock bool) error {
 	spec, err := a.session.Session.Bindings()
 	if err != nil {
 		return identity.ForbiddenError{}
@@ -617,7 +673,12 @@ func requireProviderAdminSession(ctx context.Context, w kernel.Work, owner kerne
 	if err = sessionpg.RequireSession(ctx, w, config.Session, a.session.Session); err != nil {
 		return err
 	}
-	if err = config.Organizations.RequireCredentialAuthority(ctx, w, owner, a.organization); err != nil {
+	if deletionWriteLock {
+		err = config.Organizations.RequireProviderDeletionAuthority(ctx, w, owner, c, a.organization)
+	} else {
+		err = config.Organizations.RequireCredentialAuthority(ctx, w, owner, a.organization)
+	}
+	if err != nil {
 		return err
 	}
 	at, err := w.DatabaseTime(ctx)
@@ -636,7 +697,7 @@ func requireProviderAdminSession(ctx context.Context, w kernel.Work, owner kerne
 	return nil
 }
 func (p *ProviderContributor) AdmitFeaturePreparation(ctx context.Context, w kernel.Work, c identity.Command) error {
-	return p.admit(ctx, w, c)
+	return p.admitProvider(ctx, w, c, false)
 }
 func (p *ProviderContributor) CheckFeatureCommit(ctx context.Context, w kernel.Work, c identity.Command) error {
 	return p.admit(ctx, w, c)
@@ -677,7 +738,7 @@ func (p *ProviderContributor) GenerateFeaturePreparation(ctx context.Context, c 
 	if err != nil {
 		return nil, err
 	}
-	versioned := p.update != nil || p.enable != nil || p.disable != nil
+	versioned := p.update != nil || p.enable != nil || p.disable != nil || p.deletion != nil
 	if versioned && len(configuration) > providerConfigurationEnvelopeMaximumBytes {
 		return nil, sso.ErrUnavailable
 	}
@@ -717,7 +778,7 @@ func (p *ProviderContributor) preparationMaximumBytes() int {
 		// metadata frame and must fit within the native preparation limit.
 		return 112 << 10
 	}
-	if p.update != nil || p.disable != nil {
+	if p.update != nil || p.disable != nil || p.deletion != nil {
 		return providerUpdatePreparationMaximumBytes
 	}
 	return providerLegacyPreparationMaximumBytes
@@ -747,7 +808,7 @@ func (p *ProviderContributor) RestoreFeaturePreparation(ctx context.Context, c i
 	} else if len(output.EnableProof) != 0 {
 		return identity.Command{}, kernel.CommandPlan{}, sso.ErrUnavailable
 	}
-	if p.disable != nil {
+	if p.disable != nil || p.deletion != nil {
 		clear(p.configuration)
 	}
 	p.configuration = output.Configuration
@@ -798,6 +859,11 @@ func (p *ProviderContributor) ApplyFeature(ctx context.Context, w kernel.Work, c
 			return identity.FeatureReceipt{}, err
 		}
 	}
+	if p.deletion != nil {
+		if err := p.persistDeletionReceipt(ctx, w, b); err != nil {
+			return identity.FeatureReceipt{}, err
+		}
+	}
 	return identity.FeatureReceipt{Operation: p.operation(), BeforeVersion: p.beforeVersion(), AfterVersion: p.afterVersion()}, nil
 }
 
@@ -808,6 +874,9 @@ func (p *ProviderContributor) RecoverParticipant(ctx context.Context, w kernel.R
 	}
 	if p.disable != nil {
 		return p.recoverDisable(ctx, w, b)
+	}
+	if p.deletion != nil {
+		return p.recoverDeletion(ctx, w, b)
 	}
 	rows, err := w.Query(ctx, `SELECT binding,organization_id,provider_id FROM sso_providers.command_effects WHERE command_id=$1 AND tenant_id=$2`, string(b.CommandID), string(b.TenantID))
 	if err != nil {

@@ -389,6 +389,8 @@ func samlLogoutRelayQueryRows(t *testing.T, ctx context.Context, tx pgx.Tx, sql 
 			}
 			oids[i] = pgtype.TimestamptzOID
 			value = v.UTC()
+		case bool:
+			oids[i] = pgtype.BoolOID
 		default:
 			t.Fatalf("relay query uses an unmeasured Work scalar type %T", value)
 		}

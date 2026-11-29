@@ -51,6 +51,10 @@ func (s *ProviderService) admitUpdate(ctx context.Context) (providerAdmission, e
 	if s.updateAuthorization == nil {
 		return providerAdmission{}, sso.ErrForbidden
 	}
+	return s.admitProviderPolicyWrite(ctx, s.updateAuthorization.ObserveProviderUpdateAuthorization)
+}
+
+func (s *ProviderService) admitProviderPolicyWrite(ctx context.Context, observe func(context.Context, authorization.DecisionContext, uint64) (ProviderUpdateAuthorizationEvidence, error)) (providerAdmission, error) {
 	a, err := s.admit(ctx, s.updateOrganization, "org:sso-write")
 	if err != nil {
 		return providerAdmission{}, err
@@ -67,7 +71,7 @@ func (s *ProviderService) admitUpdate(ctx context.Context) (providerAdmission, e
 	// This is the existing admission's primary time, not a fresh local-clock
 	// lease anchor. Work later compares database time to its unchanged minimum.
 	dc.Request.Environment.Time = a.verified
-	evidence, err := s.updateAuthorization.ObserveProviderUpdateAuthorization(ctx, dc.Clone(), authority.Authorization.Version)
+	evidence, err := observe(ctx, dc.Clone(), authority.Authorization.Version)
 	if err != nil {
 		return providerAdmission{}, providerError(ctx, err)
 	}

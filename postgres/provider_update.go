@@ -30,6 +30,9 @@ func (s *ProviderService) ForOrganization(organizationID string) (*ProviderServi
 }
 
 func (p *ProviderContributor) operation() identity.FeatureOperation {
+	if p.deletion != nil {
+		return identity.FeatureOperation{Owner: "sso", OperationID: providerDeleteOperation, SchemaID: "sso-provider-delete-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+	}
 	if p.disable != nil {
 		switch p.request.providerProtocol() {
 		case providerProtocolOAuth2:
@@ -63,6 +66,9 @@ func (p *ProviderContributor) operation() identity.FeatureOperation {
 	}
 }
 func (p *ProviderContributor) beforeVersion() uint64 {
+	if p.deletion != nil {
+		return p.deletion.request.ExpectedVersion
+	}
 	if p.disable != nil {
 		return p.disable.predecessorVersion()
 	}
@@ -85,6 +91,9 @@ func (p *ProviderContributor) lifecycle() kernel.LifecyclePlan {
 	}
 	if p.disable != nil {
 		event = "enterprise_provider.disabled.v1"
+	}
+	if p.deletion != nil {
+		event = providerDeletionRequested
 	}
 	return kernel.LifecyclePlan{EventType: event, BeforeVersion: p.beforeVersion(), AfterVersion: p.afterVersion()}
 }
@@ -239,6 +248,9 @@ func (p *ProviderContributor) openUpdateConfiguration(ctx context.Context, aad e
 }
 
 func (p *ProviderContributor) writeProvider(ctx context.Context, w kernel.Work, b identity.CommandBinding) error {
+	if p.deletion != nil {
+		return p.writeDeletion(ctx, w, b)
+	}
 	if p.disable != nil {
 		return p.writeDisable(ctx, w, b)
 	}
