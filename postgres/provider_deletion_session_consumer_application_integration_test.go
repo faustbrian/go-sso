@@ -147,6 +147,11 @@ func TestNativeProviderDeletionSessionConsumerApplication(t *testing.T) {
 		t.Fatal("independently authenticate the original session receipt before owner application", err)
 	}
 	assertNoApplication()
+	if page, err := admin.ListProviderDeletionSessionCacheTargets(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
+		ssopg.ProviderDeletionSessionCacheTargetQuery{Limit: 1}); !errors.Is(err, sso.ErrConflict) || !reflect.DeepEqual(page, ssopg.ProviderDeletionSessionCacheTargetPage{}) {
+		t.Fatal("a signed session receipt without provider-owner application must not expose cache targets", err)
+	}
+	assertNoApplication()
 	for _, scope := range []struct {
 		provider   sso.ProviderID
 		cascade    organization.CascadeID
@@ -310,5 +315,89 @@ func TestNativeProviderDeletionSessionConsumerApplication(t *testing.T) {
 		if !unchanged || x.calls != 1 {
 			t.Fatal("replay duplicated owner effects, changed retained authority or contacted the provider")
 		}
+	}
+	var rawRevocation []byte
+	if err := f.pool.Raw().QueryRow(ctx, `SELECT l.revocation_command_id
+ FROM sso_providers.provider_deletion_session_revocation_links l
+ JOIN organization_sessions.session_issuances i ON i.tenant_id=$1 AND i.command_id=l.issuance_command_id
+ JOIN organization_sessions.session_revocations r ON r.tenant_id=i.tenant_id AND r.command_id=l.revocation_command_id AND r.session_id=i.session_id
+ WHERE l.cascade_id=$2 AND l.generation=$3::numeric AND l.issuance_command_id=$4
+ AND i.session_id=$5 AND i.purpose='identity.sso.saml-acs'
+ AND r.purpose='identity.sso.provider-deletion.session-revoke'`,
+		tenant, rawCascade, deleted.Cascade.Generation, x.binary, exact.SessionID).Scan(&rawRevocation); err != nil {
+		t.Fatal("retain the original native session, issuance and exact atomic revocation binding for cache cleanup", err)
+	}
+	defer clear(rawRevocation)
+	wantTarget := ssopg.ProviderDeletionSessionCacheTarget{
+		IssuanceCommandID:   issued.Issuance.CommandID,
+		RevocationCommandID: identity.CommandID(base64.RawURLEncoding.EncodeToString(rawRevocation)),
+		SessionID:           exact.SessionID,
+	}
+	page, err := reconstruct().ListProviderDeletionSessionCacheTargets(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
+		ssopg.ProviderDeletionSessionCacheTargetQuery{Limit: 1})
+	if err != nil || len(page.Targets) != 1 || page.Targets[0] != wantTarget || page.Next != "" {
+		t.Fatal("an applied session consumer must expose only its exact committed native cache-target binding", err)
+	}
+	pruneRevokedSettlementSession(t, x, exact)
+	pruned := readPreserved()
+	defer clear(pruned)
+	for range 2 {
+		observed, err := reconstruct().ListProviderDeletionSessionCacheTargets(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
+			ssopg.ProviderDeletionSessionCacheTargetQuery{Limit: 1})
+		if err != nil || !reflect.DeepEqual(observed, page) {
+			t.Fatal("native expiry must not remove or replace the exact historical cache target on repeated observation", err)
+		}
+		exhausted, err := reconstruct().ListProviderDeletionSessionCacheTargets(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
+			ssopg.ProviderDeletionSessionCacheTargetQuery{After: wantTarget.IssuanceCommandID, Limit: 1})
+		if err != nil || len(exhausted.Targets) != 0 || exhausted.Next != "" {
+			t.Fatal("the exact exclusive issuance cursor must exhaust the cache targets without a continuation", err)
+		}
+	}
+	for _, scope := range []struct {
+		provider   sso.ProviderID
+		cascade    organization.CascadeID
+		generation uint64
+	}{
+		{"another-provider", deleted.Cascade.CascadeID, deleted.Cascade.Generation},
+		{profile.ProviderID, organization.CascadeID(commandID(t)), deleted.Cascade.Generation},
+		{profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation + 1},
+	} {
+		observed, err := admin.ListProviderDeletionSessionCacheTargets(ctx, scope.provider, scope.cascade, scope.generation,
+			ssopg.ProviderDeletionSessionCacheTargetQuery{Limit: 1})
+		if !errors.Is(err, sso.ErrForbidden) || !reflect.DeepEqual(observed, ssopg.ProviderDeletionSessionCacheTargetPage{}) {
+			t.Fatal("another provider, cascade or generation must not disclose the historical cache target", err)
+		}
+	}
+	if observed, err := denied.ListProviderDeletionSessionCacheTargets(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
+		ssopg.ProviderDeletionSessionCacheTargetQuery{Limit: 1}); !errors.Is(err, sso.ErrForbidden) || !reflect.DeepEqual(observed, ssopg.ProviderDeletionSessionCacheTargetPage{}) {
+		t.Fatal("historical cache-target observation still requires current deletion authority", err)
+	}
+	var cachePending bool
+	if err := f.pool.Raw().QueryRow(ctx, `SELECT count(*)=1 AND bool_and(state='pending')
+ FROM sso_providers.provider_deletion_consumers
+ WHERE cascade_id=$1 AND generation=$2::numeric AND consumer_id='identity/session/valkey'`,
+		rawCascade, deleted.Cascade.Generation).Scan(&cachePending); err != nil || !cachePending {
+		t.Fatal("observing expired-session cache targets must not acknowledge the independent cache consumer", err)
+	}
+	application, retained := readApplication(), readPreserved()
+	unchanged := bytes.Equal(final, application) && bytes.Equal(pruned, retained)
+	clear(application)
+	clear(retained)
+	if !unchanged || x.calls != 1 {
+		t.Fatal("cache-target observation changed retained authority, owner effects or contacted the provider")
+	}
+	if page, err := admin.ListProviderDeletionSessionCacheTargets(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
+		ssopg.ProviderDeletionSessionCacheTargetQuery{After: commandID(t), Limit: 1}); !errors.Is(err, sso.ErrInvalidInput) || len(page.Targets) != 0 || page.Next != "" {
+		t.Fatal("a cursor not retained by the exact generation must not skip its targets", err)
+	}
+	// Remove only this disposable test's journal row to prove that the owner
+	// fails closed on incomplete relational evidence. The link is still present.
+	if tag, err := f.pool.Raw().Exec(ctx, `DELETE FROM organization_sessions.session_revocations WHERE tenant_id=$1 AND command_id=$2`,
+		tenant, rawRevocation); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("establish missing target evidence in the disposable test journal", err)
+	}
+	if page, err := admin.ListProviderDeletionSessionCacheTargets(ctx, profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation,
+		ssopg.ProviderDeletionSessionCacheTargetQuery{Limit: 1}); !errors.Is(err, sso.ErrUnavailable) || len(page.Targets) != 0 || page.Next != "" {
+		t.Fatal("an original link without its exact positive journal must fail the entire page", err)
 	}
 }

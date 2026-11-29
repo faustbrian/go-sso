@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Page the exact retained provider revocation targets for cache cleanup,
+  including sessions whose live PostgreSQL payload has already expired.
+
 - Apply the signed session receipt to one exact provider-deletion consumer.
   Preserve the original receipt and leave the provider and other consumers
   pending.

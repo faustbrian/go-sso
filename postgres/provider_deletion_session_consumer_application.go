@@ -162,9 +162,13 @@ const selectProviderDeletionSessionApplicationSQL = `SELECT u.state,u.applied_co
  AND u.consumer_id='identity/session' AND u.contract_version=$7 AND u.contract_fingerprint=$8`
 
 func (p *providerDeletionSessionAckPhase) applicationArgs() []any {
-	contract := p.service.deletion.ConsumerContracts["identity/session"]
-	return []any{string(p.service.authentication.TenantID), p.scope.OrganizationID, p.scope.ProviderID, p.raw,
-		strconv.FormatUint(p.scope.Generation, 10), providerDeletionRequested, int64(contract.Version), contract.Fingerprint[:]}
+	return p.service.sessionApplicationScopeArgs(p.scope, p.raw)
+}
+
+func (s *ProviderService) sessionApplicationScopeArgs(scope sessionpg.SSOProviderDeletionAcknowledgementScope, raw []byte) []any {
+	contract := s.deletion.ConsumerContracts["identity/session"]
+	return []any{string(s.authentication.TenantID), scope.OrganizationID, scope.ProviderID, raw,
+		strconv.FormatUint(scope.Generation, 10), providerDeletionRequested, int64(contract.Version), contract.Fingerprint[:]}
 }
 
 type storedProviderDeletionSessionApplication struct {

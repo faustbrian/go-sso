@@ -500,7 +500,162 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement and consumer application statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	for _, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		consumerArgs := []any{cascade[:16], "1", int64(contract.Version), contract.Fingerprint[:]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-targets/pending-consumer", selectPendingProviderDeletionSessionCacheConsumerSQL,
+			consumerArgs, false, []any{true}, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"generation", 1, "2"}, {"contract-version", 2, int64(2)}, {"contract-fingerprint", 3, bytes.Repeat([]byte{0x78}, 32)},
+		} {
+			miss := slices.Clone(consumerArgs)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-targets/pending-consumer/"+mismatch.name,
+				selectPendingProviderDeletionSessionCacheConsumerSQL, miss, false, nil, 0)
+		}
+		var links [][2][]byte
+		for n := 1; n <= 20000; n++ {
+			owner := 16000
+			if n > 16000 {
+				owner = 19901 + (n-16001)%100
+			}
+			if owner != scope.number {
+				continue
+			}
+			issuance := sha256.Sum256(fmt.Appendf(nil, "session-settlement-issuance-%d", n))
+			revocation := sha256.Sum256(fmt.Appendf(nil, "session-settlement-revocation-%d", n))
+			links = append(links, [2][]byte{issuance[:16], revocation[:16]})
+		}
+		slices.SortFunc(links, func(a, b [2][]byte) int { return bytes.Compare(a[0], b[0]) })
+		cursor := len(links) / 2
+		cursorArgs := []any{cascade[:16], "1", links[cursor][0]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-targets/exact-cursor", providerDeletionSessionCacheRevocationCursorSQL,
+			cursorArgs, false, []any{links[cursor][0], links[cursor][1]}, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"generation", 1, "2"}, {"issuance", 2, bytes.Repeat([]byte{0x78}, 16)},
+		} {
+			miss := slices.Clone(cursorArgs)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/cache-targets/exact-cursor/"+mismatch.name,
+				providerDeletionSessionCacheRevocationCursorSQL, miss, false, nil, 0)
+		}
+		measureProviderDeletionSessionCacheLinkPage(t, ctx, tx, scope.name+"/cache-targets/first-page", providerDeletionSessionCacheRevocationFirstPageSQL,
+			[]any{cascade[:16], "1", int32(65)}, links[:min(65, len(links))])
+		measureProviderDeletionSessionCacheLinkPage(t, ctx, tx, scope.name+"/cache-targets/first-page/generation-miss", providerDeletionSessionCacheRevocationFirstPageSQL,
+			[]any{cascade[:16], "2", int32(65)}, nil)
+		measureProviderDeletionSessionCacheLinkPage(t, ctx, tx, scope.name+"/cache-targets/after-page", providerDeletionSessionCacheRevocationAfterPageSQL,
+			[]any{cascade[:16], "1", links[cursor][0], int32(65)}, links[cursor+1:min(cursor+66, len(links))])
+		measureProviderDeletionSessionCacheLinkPage(t, ctx, tx, scope.name+"/cache-targets/after-page/exhausted", providerDeletionSessionCacheRevocationAfterPageSQL,
+			[]any{cascade[:16], "1", links[len(links)-1][0], int32(65)}, nil)
+	}
+	t.Log("New statements have no predecessor: incremental scope, settlement, link, source-manifest, acknowledgement, consumer application and cache-link statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+}
+
+func measureProviderDeletionSessionCacheLinkPage(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, want [][2][]byte) {
+	t.Helper()
+	description, err := tx.Conn().Prepare(ctx, "", sql)
+	if err != nil {
+		t.Fatal("describe native cache-link page", name, err)
+	}
+	var builder pgx.ExtendedQueryBuilder
+	if err := builder.Build(tx.Conn().TypeMap(), description, args); err != nil {
+		t.Fatal("encode actual native cache-link page bindings", name, err)
+	}
+	wantOIDs := []uint32{pgtype.ByteaOID, pgtype.NumericOID, pgtype.Int8OID}
+	wantFormats := []int16{pgtype.BinaryFormatCode, pgtype.TextFormatCode, pgtype.BinaryFormatCode}
+	after := sql == providerDeletionSessionCacheRevocationAfterPageSQL
+	if after {
+		wantOIDs = []uint32{pgtype.ByteaOID, pgtype.NumericOID, pgtype.ByteaOID, pgtype.Int8OID}
+		wantFormats = []int16{pgtype.BinaryFormatCode, pgtype.TextFormatCode, pgtype.BinaryFormatCode, pgtype.BinaryFormatCode}
+	}
+	limit, nativeLimit := args[len(args)-1].(int32)
+	if !nativeLimit || limit != 65 || !slices.Equal(description.ParamOIDs, wantOIDs) || !slices.Equal(builder.ParamFormats, wantFormats) {
+		t.Fatal("cache-link native reader binding profile changed", name, fmt.Sprintf("%T", args[len(args)-1]), description.ParamOIDs, builder.ParamFormats)
+	}
+	query := func(statement string) pgx.Rows {
+		return pgx.RowsFromResultReader(tx.Conn().TypeMap(), tx.Conn().PgConn().ExecParams(ctx, statement,
+			builder.ParamValues, description.ParamOIDs, builder.ParamFormats, nil))
+	}
+	elapsed := make([]time.Duration, 0, 5)
+	for sample := range 6 {
+		wire, err := pgx.CollectExactlyOneRow(query("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+sql), pgx.RowTo[[]byte])
+		if err != nil {
+			t.Fatal("explain native cache-link page", name, err)
+		}
+		var plans []struct{ Plan enforcementMutationQueryPlan }
+		if err := json.Unmarshal(wire, &plans); err != nil || len(plans) != 1 {
+			t.Fatal("decode cache-link page plan", name, err)
+		}
+		indexed := false
+		var inspect func(enforcementMutationQueryPlan)
+		inspect = func(p enforcementMutationQueryPlan) {
+			// A small range can use a bitmap probe and sort, but every node
+			// including its pre-sort scan must stay within the native page cap.
+			if p.Rows*p.Loops > float64(limit) || p.Filtered*p.Loops != 0 || p.RecheckFiltered*p.Loops != 0 || p.JoinFiltered*p.Loops != 0 ||
+				p.SharedHit+p.SharedRead > 256 || p.TempRead != 0 || p.TempWritten != 0 {
+				t.Fatal("cache-link page exceeded native bounded-range work", name, p)
+			}
+			if p.Relation != "" && strings.Contains(p.Node, "Scan") {
+				if p.Relation != "provider_deletion_session_revocation_links" ||
+					p.Index == "" && p.Node != "Bitmap Heap Scan" {
+					t.Fatal("cache-link page used unbounded link access", name, p)
+				}
+			}
+			if p.Index != "" {
+				if p.Index != "provider_deletion_session_revocation_links_pkey" || !strings.Contains(p.IndexCond, "cascade_id") ||
+					!strings.Contains(p.IndexCond, "generation") || (after && !strings.Contains(p.IndexCond, "issuance_command_id >")) {
+					t.Fatal("cache-link page lost its unique native prefix/range index", name, p)
+				}
+				indexed = true
+			}
+			for _, child := range p.Plans {
+				inspect(child)
+			}
+		}
+		inspect(plans[0].Plan)
+		if len(want) > 0 && !indexed {
+			t.Fatal("populated cache-link page did not use its native unique index", name)
+		}
+		if sample == 0 {
+			t.Logf("query=%s SQL=%s Go-bindings=(%T,%T,cursor-or-limit:%T) limit-type=%T OIDs=%v formats=%v first-plan=%s", name, sql,
+				args[0], args[1], args[2], args[len(args)-1], description.ParamOIDs, builder.ParamFormats, wire)
+		}
+		started := time.Now()
+		rows := query(sql)
+		count := 0
+		var previous []byte
+		if after {
+			previous = args[2].([]byte)
+		}
+		for rows.Next() {
+			var issuance, revocation []byte
+			if err := rows.Scan(&issuance, &revocation); err != nil || count >= len(want) || count >= int(limit) ||
+				!bytes.Equal(issuance, want[count][0]) || !bytes.Equal(revocation, want[count][1]) || bytes.Compare(issuance, previous) <= 0 {
+				rows.Close()
+				t.Fatal("cache-link page changed its exact raw order or bounded result", name, count, err)
+			}
+			previous = issuance
+			count++
+		}
+		rows.Close()
+		took := time.Since(started)
+		if err := rows.Err(); err != nil || count != len(want) {
+			t.Fatal("cache-link page returned the wrong bounded cardinality", name, count, len(want), err)
+		}
+		if sample > 0 {
+			elapsed = append(elapsed, took)
+		}
+	}
+	slices.Sort(elapsed)
+	t.Logf("query=%s returned-rows=%d requested-with-lookahead=%d; five warm client executions after one warmup min=%s median=%s max=%s; normal planner, isolated warmed data, statement/lock timeout=1s; excludes EXPLAIN, fixture expectations, pool acquisition and full target lineage observation", name, len(want), limit, elapsed[0], elapsed[2], elapsed[4])
 }
 
 func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want []any, wantAffected int64) {

@@ -1010,6 +1010,15 @@ arguments. A committed result records `identity/session` as applied and can
 be read back on exact replay, without closing the provider or changing the
 other consumers. The original session acknowledgement remains replayable.
 
+After applying the signed session receipt, use
+`ListProviderDeletionSessionCacheTargets` to read at most 64 exact targets
+for the still-pending `identity/session/valkey` consumer. Its optional
+exclusive cursor is a retained issuance command in that same generation.
+Each returned issuance and revocation command is linked to the original
+opaque session ID even after ordinary expiry removes its live payload.
+Missing journal evidence fails the whole page. This read does not call
+Valkey, persist cache progress, or acknowledge the cache consumer.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,
