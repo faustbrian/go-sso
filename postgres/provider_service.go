@@ -54,22 +54,23 @@ type ProviderServiceConfig struct {
 // each mutation gets a separate native contributor and immutable admission.
 // Authentication and network are trusted transport inputs, not request fields.
 type ProviderService struct {
-	pool                 *database.Pool
-	config               ProviderServiceConfig
-	authentication       organization.Authentication
-	network              string
-	directory            *kernel.Repository
-	directoryBrowser     *directoryBrowserSession
-	updateOrganization   string
-	updateAuthorization  ProviderUpdateAuthorization
-	enableAuthorization  ProviderEnableAuthorization
-	disableAuthorization ProviderDisableAuthorization
-	deletion             *ProviderDeletionConfig
-	oauthRegistration    bool
-	samlOrigin           string
-	samlValidator        sso.SAMLRegistrationValidator
-	samlSigningValidator sso.SAMLSigningCredentialValidator
-	enforcementMetadata  bool
+	pool                      *database.Pool
+	config                    ProviderServiceConfig
+	authentication            organization.Authentication
+	network                   string
+	directory                 *kernel.Repository
+	directoryBrowser          *directoryBrowserSession
+	updateOrganization        string
+	updateAuthorization       ProviderUpdateAuthorization
+	enableAuthorization       ProviderEnableAuthorization
+	disableAuthorization      ProviderDisableAuthorization
+	deletion                  *ProviderDeletionConfig
+	deletionSessionSettlement bool
+	oauthRegistration         bool
+	samlOrigin                string
+	samlValidator             sso.SAMLRegistrationValidator
+	samlSigningValidator      sso.SAMLSigningCredentialValidator
+	enforcementMetadata       bool
 }
 
 func (ProviderService) Format(s fmt.State, _ rune) {

@@ -373,7 +373,16 @@ func (p *providerDeletionSessionPhase) ApplyFeature(ctx context.Context, w kerne
 		return identity.FeatureReceipt{}, identity.UnavailableError{}
 	}
 	rows.Close()
-	return p.repository.ApplySSOProviderDeletionSession(ctx, w, p, c, p.target)
+	receipt, err := p.repository.ApplySSOProviderDeletionSession(ctx, w, p, c, p.target)
+	if err != nil {
+		return identity.FeatureReceipt{}, err
+	}
+	if p.service.deletionSessionSettlement {
+		if err := p.linkCommittedSessionRevocation(ctx, w); err != nil {
+			return identity.FeatureReceipt{}, err
+		}
+	}
+	return receipt, nil
 }
 
 func (p *providerDeletionSessionPhase) CheckFeatureCommit(ctx context.Context, w kernel.Work, c identity.Command) error {

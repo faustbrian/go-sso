@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
+	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	organization "github.com/faustbrian/go-organization"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
@@ -135,5 +136,118 @@ func TestNativeProviderDeletionSessionInventoryFindsOriginalIDPConfirmationIssua
 			t.Fatal("inventory without current deletion authority disclosed the original IdP source or session issuance", err)
 		}
 		assertPreserved()
+
+		settler, err := admin.WithProviderDeletionSessionSettlement()
+		if err != nil {
+			t.Fatal("explicitly select native IdP session settlement", err)
+		}
+		revocations, err := (sessionpg.RevokeOneMigrationSource{Base: sessionpg.RevocationMigrationSource{
+			Base: sessionpg.MigrationSource{Schema: "organization_sessions", Version: 20}, Version: 394,
+		}, Version: 862}).Load(ctx)
+		if err != nil || len(revocations) != 3 {
+			t.Fatal("load only the missing native one-session revocation journal", err)
+		}
+		installSAMLIDPStorage(t, f, migrationList(revocations[2:]))
+		installSAMLIDPStorage(t, f, sessionpg.SSOProviderDeletionSessionRevocationMigrationSource{
+			Schema: "organization_sessions", Version: 863, ValidationVersion: 864, PreviousConstraint: "session_revocations_purpose_check",
+		})
+		settlement, err := (ssopg.ProviderDeletionSessionSettlementMigrationSource{Version: 865, SAMLIDPVersion: 866}).Load(ctx)
+		if err != nil || len(settlement) != 2 {
+			t.Fatal("load the actual base settlement and separately selected IdP retention migrations", err)
+		}
+		// The IdP journey deliberately hides SP storage. Restore its name only
+		// while installing the base migration's SP retention guard.
+		if _, err := f.pool.Raw().Exec(ctx, `ALTER TABLE sso_providers.fixture_unavailable_sp_logins RENAME TO login_transactions`); err != nil {
+			t.Fatal("expose the existing SP table only for settlement migration installation", err)
+		}
+		installSAMLIDPStorage(t, f, migrationList(settlement[:1]))
+		if _, err := f.pool.Raw().Exec(ctx, `ALTER TABLE sso_providers.login_transactions RENAME TO fixture_unavailable_sp_logins`); err != nil {
+			t.Fatal("restore unavailable SP storage before IdP settlement", err)
+		}
+		settlementQuery := ssopg.ProviderDeletionSessionSettlementQuery{Source: ssopg.ProviderDeletionSessionIDP, Limit: 1}
+		if result, err := settler.SettleProviderDeletionSessionBatch(ctx, x.profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, settlementQuery); !errors.Is(err, sso.ErrUnavailable) || !reflect.DeepEqual(result, ssopg.ProviderDeletionSessionSettlementResult{}) {
+			t.Fatal("missing optional IdP retention must fail closed before any settlement effect", err)
+		}
+		assertPreserved()
+		var noEffects bool
+		if err := f.pool.Raw().QueryRow(ctx, `SELECT
+ NOT EXISTS(SELECT 1 FROM sso_providers.provider_deletion_session_progress WHERE cascade_id=$1)
+ AND NOT EXISTS(SELECT 1 FROM sso_providers.provider_deletion_session_revocation_links WHERE cascade_id=$1)
+ AND NOT EXISTS(SELECT 1 FROM organization_sessions.session_revocations WHERE tenant_id=$2)`, rawCascade, exact.TenantID).Scan(&noEffects); err != nil || !noEffects {
+			t.Fatal("missing optional IdP retention wrote a checkpoint, revocation link or session revocation", err)
+		}
+		readSettlementPreserved := func() []byte {
+			t.Helper()
+			var state []byte
+			if err := f.pool.Raw().QueryRow(ctx, `SELECT jsonb_build_object(
+ 'source',(SELECT to_jsonb(p) FROM sso_providers.saml_idp_confirmations p WHERE p.tenant_id=$1 AND p.confirmation_id=$2),
+ 'other_sessions',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.session_id) FROM organization_sessions.sessions s WHERE s.tenant_id=$1 AND s.session_id<>$3),
+ 'families',(SELECT jsonb_agg(to_jsonb(g) ORDER BY g.family_id) FROM organization_sessions.families g WHERE g.tenant_id=$1),
+ 'issuances',(SELECT jsonb_agg(to_jsonb(i) ORDER BY i.command_id) FROM organization_sessions.session_issuances i WHERE i.tenant_id=$1),
+ 'provider',(SELECT to_jsonb(p) FROM sso_providers.providers p WHERE p.tenant_id=$1 AND p.provider_id=$4),
+ 'cascade',(SELECT to_jsonb(c) FROM sso_providers.provider_deletion_cascades c WHERE c.cascade_id=$5),
+ 'consumers',(SELECT jsonb_agg(to_jsonb(u) ORDER BY u.consumer_id) FROM sso_providers.provider_deletion_consumers u WHERE u.cascade_id=$5))`,
+				exact.TenantID, rawSource, exact.SessionID, x.profile.ProviderID, rawCascade).Scan(&state); err != nil {
+				t.Fatal("observe original IdP source, other sessions and pending deletion custody", err)
+			}
+			return state
+		}
+		settlementPreserved := readSettlementPreserved()
+		defer clear(settlementPreserved)
+		installSAMLIDPStorage(t, f, migrationList(settlement[1:]))
+		result, err := settler.SettleProviderDeletionSessionBatch(ctx, x.profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, settlementQuery)
+		wantProgress := ssopg.ProviderDeletionSessionSettlementProgress{Revision: 1, SettledCount: 1, After: source, Exhausted: true}
+		if err != nil || result.Progress != wantProgress || result.UnresolvedSource != "" || result.Checkpoint.Validate() != nil || result.Checkpoint.Outcome != identity.CommitOutcomeCommitted {
+			t.Fatal("settle the genuine original IdP source without an SP login owner", err)
+		}
+		store, err := sessionpg.NewRepository(f.pool, x.enable.config.Session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := store.Get(ctx, exact.TenantID, exact.SessionID)
+		currentBinding, bindingErr := current.Session.Bindings()
+		if err != nil || bindingErr != nil || !current.Revoked || current.FamilyRevoked || currentBinding.Version != exact.Version {
+			t.Fatal("IdP settlement must revoke exactly the confirmation-issued session, not its family", err)
+		}
+		assertSettled := func() {
+			t.Helper()
+			after := readSettlementPreserved()
+			defer clear(after)
+			if !bytes.Equal(settlementPreserved, after) || verifications() != 1 {
+				t.Fatal("IdP settlement changed original source, other session authority or deletion acknowledgements")
+			}
+			var settled bool
+			if err := f.pool.Raw().QueryRow(ctx, `SELECT
+ (SELECT count(*)=1 AND bool_and(stream=2 AND revision=1 AND after_source=$2 AND settled_count=1 AND exhausted)
+  FROM sso_providers.provider_deletion_session_progress WHERE cascade_id=$1 AND generation=1 AND consumer_id='identity/session')
+ AND (SELECT count(*)=1 FROM sso_providers.provider_deletion_session_revocation_links l
+  JOIN organization_sessions.session_revocations r ON r.tenant_id=$3 AND r.command_id=l.revocation_command_id
+  WHERE l.cascade_id=$1 AND l.generation=1 AND l.consumer_id='identity/session' AND l.issuance_command_id=$4
+   AND r.session_id=$5 AND r.before_version=$6 AND r.after_version=$6+1 AND r.purpose='identity.sso.provider-deletion.session-revoke')
+ AND EXISTS(SELECT 1 FROM sso_providers.provider_deletion_cascades c WHERE c.cascade_id=$1 AND c.generation=1 AND c.state='pending'
+  AND (SELECT count(*)=9 AND bool_and(u.state='pending') FROM sso_providers.provider_deletion_consumers u WHERE u.cascade_id=c.cascade_id AND u.generation=c.generation))
+ AND NOT EXISTS(SELECT 1 FROM outbox_messages WHERE topic='enterprise_provider.deleted.v1')`,
+				rawCascade, string(source), exact.TenantID, rawIssuance, exact.SessionID, exact.Version).Scan(&settled); err != nil || !settled {
+				t.Fatal("retain exactly one durable exhausted IdP checkpoint and native revocation link, no SP checkpoint or deletion completion", err)
+			}
+		}
+		assertSettled()
+		reconstructed := nativeProviderDeletionService(t, x.enable.base, false)
+		settler, err = reconstructed.WithProviderDeletionSessionSettlement()
+		if err != nil {
+			t.Fatal("reconstruct the native IdP settlement owner", err)
+		}
+		settlementQuery.ExpectedRevision = wantProgress.Revision
+		beforeRepeat := readPreserved()
+		defer clear(beforeRepeat)
+		if repeated, err := settler.SettleProviderDeletionSessionBatch(ctx, x.profile.ProviderID, deleted.Cascade.CascadeID, deleted.Cascade.Generation, settlementQuery); err != nil || repeated.Progress != wantProgress || repeated.UnresolvedSource != "" {
+			t.Fatal("reconstructed IdP settlement must resume its durable exhausted checkpoint", err)
+		}
+		afterRepeat := readPreserved()
+		defer clear(afterRepeat)
+		if !bytes.Equal(beforeRepeat, afterRepeat) {
+			t.Fatal("repeating exhausted IdP settlement changed session, command, audit or event custody")
+		}
+		assertSettled()
 	})
 }

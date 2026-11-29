@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -47,6 +49,7 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 		ProviderProtocolMigrationSource{Version: 330, ValidationVersion: 331},
 		ProviderSAMLProtocolMigrationSource{Version: 334, ValidationVersion: 335},
 		ProviderDeletionMigrationSource{Version: 410, ValidationVersion: 411}, ProviderDeletionAdmissionMigrationSource{Version: 412},
+		ProviderDeletionSessionSettlementMigrationSource{Version: 413},
 	} {
 		history, err := source.Load(ctx)
 		if err != nil {
@@ -217,7 +220,278 @@ func TestNativeProviderDeletionSessionScopeQueryScale(t *testing.T) {
 			}
 		}
 	}
-	t.Log("New statements have no predecessor: incremental scope statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+	// Populate after the scope cases: those cases remove a consumer temporarily,
+	// whereas settlement rows deliberately retain their exact consumer owner.
+	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout='15s'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		statement string
+		rows      int64
+	}{
+		{`INSERT INTO sso_providers.provider_deletion_session_progress
+ (cascade_id,generation,stream,revision,after_source,settled_count,exhausted,last_command_id)
+ SELECT substring(sha256(convert_to('session-scope-cascade-'||n::text,'UTF8')) FROM 1 FOR 16),1,stream,7,
+ translate(rtrim(encode(substring(sha256(convert_to('session-settlement-source-'||n::text,'UTF8')) FROM 1 FOR 16),'base64'),'='),'+/','-_'),
+ n,n%2=0,substring(sha256(convert_to('session-settlement-checkpoint-'||n::text,'UTF8')) FROM 1 FOR 16)
+ FROM generate_series(1,20000) n CROSS JOIN (VALUES(1),(2)) streams(stream)`, 40000},
+		{`INSERT INTO sso_providers.provider_deletion_session_revocation_links
+ (cascade_id,generation,issuance_command_id,revocation_command_id)
+ SELECT substring(sha256(convert_to('session-scope-cascade-'||
+ CASE WHEN n<=16000 THEN 16000 ELSE 19901+(n-16001)%100 END::text,'UTF8')) FROM 1 FOR 16),1,
+ substring(sha256(convert_to('session-settlement-issuance-'||n::text,'UTF8')) FROM 1 FOR 16),
+ substring(sha256(convert_to('session-settlement-revocation-'||n::text,'UTF8')) FROM 1 FOR 16)
+ FROM generate_series(1,20000) n`, 20000},
+	} {
+		if tag, err := tx.Exec(ctx, fixture.statement); err != nil || tag.RowsAffected() != fixture.rows {
+			t.Fatal("seed retained settlement progress and native revocation links", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `ANALYZE sso_providers.provider_deletion_session_progress;
+ ANALYZE sso_providers.provider_deletion_session_revocation_links; SET LOCAL statement_timeout='1s'`); err != nil {
+		t.Fatal("refresh populated settlement statistics", err)
+	}
+	var progressRows, linkRows, denseLinks, sparseLinks int
+	if err := tx.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM sso_providers.provider_deletion_session_progress),
+ (SELECT count(*) FROM sso_providers.provider_deletion_session_revocation_links),
+ (SELECT count(*) FROM sso_providers.provider_deletion_session_revocation_links
+ WHERE cascade_id=substring(sha256(convert_to('session-scope-cascade-16000','UTF8')) FROM 1 FOR 16)),
+ (SELECT count(*) FROM sso_providers.provider_deletion_session_revocation_links
+ WHERE cascade_id=substring(sha256(convert_to('session-scope-cascade-19901','UTF8')) FROM 1 FOR 16)),
+ (SELECT jsonb_agg(jsonb_build_object('table',c.relname,'column',a.attname,'type',format_type(a.atttypid,a.atttypmod)) ORDER BY c.relname,a.attnum)
+ FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='sso_providers' AND c.relname IN ('provider_deletion_session_progress','provider_deletion_session_revocation_links')
+ AND a.attnum>0 AND NOT a.attisdropped),
+ (SELECT jsonb_agg(jsonb_build_object('table',c.relname,'definition',pg_get_indexdef(i.indexrelid),'usable',i.indisvalid AND i.indisready) ORDER BY c.relname,i.indexrelid)
+ FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='sso_providers' AND c.relname IN ('provider_deletion_session_progress','provider_deletion_session_revocation_links'))`).
+		Scan(&progressRows, &linkRows, &denseLinks, &sparseLinks, &columns, &indexes); err != nil || progressRows != 40000 || linkRows != 20000 || denseLinks != 16000 || sparseLinks != 40 {
+		t.Fatal("inspect populated settlement tables", progressRows, linkRows, denseLinks, sparseLinks, err)
+	}
+	t.Logf("settlement PostgreSQL=%s; progress=%d across both native streams and all 20000 cascade owners; links=%d with %d issuances in the dense cascade and 100x%d in sparse cascades; actual-column-types=%s actual-indexes=%s; normal planner, refreshed statistics, isolated warmed data, no competing load", engine, progressRows, linkRows, denseLinks, sparseLinks, columns, indexes)
+	for _, scope := range scopes {
+		cascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", scope.number))
+		source := sha256.Sum256(fmt.Appendf(nil, "session-settlement-source-%d", scope.number))
+		issuance := sha256.Sum256(fmt.Appendf(nil, "session-settlement-issuance-%d", scope.number))
+		revocation := sha256.Sum256(fmt.Appendf(nil, "session-settlement-revocation-%d", scope.number))
+		for _, stream := range []ProviderDeletionSessionSource{ProviderDeletionSessionSP, ProviderDeletionSessionIDP} {
+			args := []any{cascade[:16], "1", int16(stream)}
+			name := fmt.Sprintf("%s/progress/stream-%d", scope.name, stream)
+			want := []any{int64(7), base64.RawURLEncoding.EncodeToString(source[:16]), int64(scope.number), scope.number%2 == 0}
+			measureProviderDeletionSettlementStatement(t, ctx, tx, name+"/retained-hit", readProviderDeletionSessionSettlementSQL, args, false, want, 1)
+			for _, mismatch := range []struct {
+				name  string
+				index int
+				value any
+			}{
+				{"missing-cascade", 0, bytes.Repeat([]byte{0x77}, 16)},
+				{"nonmatching-generation", 1, "2"},
+				{"nonmatching-stream", 2, int16(3)},
+			} {
+				miss := slices.Clone(args)
+				miss[mismatch.index] = mismatch.value
+				measureProviderDeletionSettlementStatement(t, ctx, tx, name+"/"+mismatch.name, readProviderDeletionSessionSettlementSQL, miss, false, nil, 0)
+			}
+		}
+		args := []any{cascade[:16], "1", issuance[:16]}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/link/retained-hit", readProviderDeletionSessionRevocationLinkSQL, args, false, []any{revocation[:16]}, 1)
+		for _, mismatch := range []struct {
+			name  string
+			index int
+			value any
+		}{
+			{"missing-cascade", 0, bytes.Repeat([]byte{0x77}, 16)},
+			{"nonmatching-generation", 1, "2"},
+			{"nonmatching-issuance", 2, bytes.Repeat([]byte{0x78}, 16)},
+		} {
+			miss := slices.Clone(args)
+			miss[mismatch.index] = mismatch.value
+			measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/link/"+mismatch.name, readProviderDeletionSessionRevocationLinkSQL, miss, false, nil, 0)
+		}
+		newIssuance := sha256.Sum256(fmt.Appendf(nil, "session-settlement-new-issuance-%d", scope.number))
+		newRevocation := sha256.Sum256(fmt.Appendf(nil, "session-settlement-new-revocation-%d", scope.number))
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/link/work-insert", linkProviderDeletionSessionRevocationSQL,
+			[]any{cascade[:16], "1", newIssuance[:16], newRevocation[:16]}, true, nil, 1)
+		casNumber := scope.number
+		if casNumber%2 == 0 {
+			casNumber-- // select a populated, not-yet-exhausted predecessor
+		}
+		casCascade := sha256.Sum256(fmt.Appendf(nil, "session-scope-cascade-%d", casNumber))
+		casBefore := sha256.Sum256(fmt.Appendf(nil, "session-settlement-source-%d", casNumber))
+		casLast := sha256.Sum256(fmt.Appendf(nil, "session-settlement-checkpoint-%d", casNumber))
+		before := base64.RawURLEncoding.EncodeToString(casBefore[:16])
+		after := base64.RawURLEncoding.EncodeToString(newIssuance[:16])
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/checkpoint/recovery-lock", readProviderDeletionSessionCheckpointRecoverySQL,
+			[]any{casCascade[:16], "1", int16(ProviderDeletionSessionSP)}, true,
+			[]any{int64(7), before, int64(casNumber), false, casLast[:16]}, 1)
+		update := []any{casCascade[:16], "1", int16(ProviderDeletionSessionSP), int64(8), after,
+			int64(casNumber + 1), false, newRevocation[:16], int64(7), before, int64(casNumber)}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/checkpoint/work-cas", updateProviderDeletionSessionCheckpointSQL, update, true, nil, 1)
+		stale := slices.Clone(update)
+		stale[8] = int64(6)
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/checkpoint/stale-cas", updateProviderDeletionSessionCheckpointSQL, stale, true, nil, 0)
+		lockedScope := []any{scope.tenant, scope.organization, provider, cascade[:16], "1", providerDeletionRequested,
+			int64(contract.Version), contract.Fingerprint[:], ProviderDeletionSessionSP.index()}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/checkpoint/locked-scope", providerDeletionSessionInventoryScopeSQL+" FOR SHARE OF p,c,u", lockedScope, true, []any{providerProtocolSAML, true}, 1)
+		if _, err := tx.Exec(ctx, "SAVEPOINT session_checkpoint_initial"); err != nil {
+			t.Fatal(err)
+		}
+		if tag, err := tx.Exec(ctx, `DELETE FROM sso_providers.provider_deletion_session_progress
+ WHERE cascade_id=$1 AND generation=1 AND stream=2`, cascade[:16]); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("select an initially empty checkpoint while retaining the consumer fixture", err)
+		}
+		measureProviderDeletionSettlementStatement(t, ctx, tx, scope.name+"/checkpoint/initial-insert", createProviderDeletionSessionCheckpointSQL,
+			[]any{cascade[:16], "1", int16(ProviderDeletionSessionIDP), "", int64(0), true, newRevocation[:16]}, true, nil, 1)
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_checkpoint_initial; RELEASE SAVEPOINT session_checkpoint_initial"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("New statements have no predecessor: incremental scope, settlement read and link-insert statement costs only; not full-command query count, issuer observation, admission, revocation, coordinator/commit latency, contention, cleanup completion or production latency")
+}
+
+func measureProviderDeletionSettlementStatement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, work bool, want []any, wantAffected int64) {
+	t.Helper()
+	codecs := tx.Conn().TypeMap()
+	values, oids, formats, types := make([][]byte, len(args)), make([]uint32, len(args)), make([]int16, len(args)), make([]string, len(args))
+	if work {
+		// Match kernel.encodeWorkParameters: generation remains binary text,
+		// not a value described and encoded as numeric by pgx's direct reader.
+		codecs = pgtype.NewMap()
+		for i, arg := range args {
+			formats[i] = pgtype.BinaryFormatCode
+			switch arg.(type) {
+			case string:
+				oids[i] = pgtype.TextOID
+			case []byte:
+				oids[i] = pgtype.ByteaOID
+			case int16:
+				oids[i] = pgtype.Int2OID
+			case int64:
+				oids[i] = pgtype.Int8OID
+			case bool:
+				oids[i] = pgtype.BoolOID
+			default:
+				t.Fatalf("unmeasured native settlement Work scalar %T", arg)
+			}
+			var err error
+			values[i], err = codecs.Encode(oids[i], formats[i], arg, make([]byte, 0))
+			if err != nil {
+				t.Fatal("encode exact native settlement Work binding", name, i, err)
+			}
+		}
+	} else {
+		description, err := tx.Conn().Prepare(ctx, "", sql)
+		if err != nil {
+			t.Fatal("describe exact settlement read", name, err)
+		}
+		var builder pgx.ExtendedQueryBuilder
+		if err := builder.Build(codecs, description, args); err != nil {
+			t.Fatal("encode exact settlement read", name, err)
+		}
+		values, oids, formats = builder.ParamValues, description.ParamOIDs, builder.ParamFormats
+	}
+	for i, arg := range args {
+		types[i] = fmt.Sprintf("%T", arg)
+		var wantOID uint32
+		wantFormat := int16(pgtype.BinaryFormatCode)
+		switch arg.(type) {
+		case string:
+			wantOID = pgtype.TextOID
+			if !work {
+				wantOID, wantFormat = pgtype.NumericOID, pgtype.TextFormatCode
+			}
+		case []byte:
+			wantOID = pgtype.ByteaOID
+		case int16:
+			wantOID = pgtype.Int2OID
+		case int64:
+			wantOID = pgtype.Int8OID
+		case bool:
+			wantOID = pgtype.BoolOID
+		default:
+			t.Fatalf("unmeasured native settlement scalar %T", arg)
+		}
+		if oids[i] != wantOID || formats[i] != wantFormat {
+			t.Fatal("settlement native binding profile changed", name, i, types, oids, formats)
+		}
+	}
+	query := func(statement string) pgx.Rows {
+		return pgx.RowsFromResultReader(codecs, tx.Conn().PgConn().ExecParams(ctx, statement, values, oids, formats, nil))
+	}
+	wantRows := 0
+	if len(want) != 0 {
+		wantRows = 1
+	}
+	elapsed := make([]time.Duration, 0, 5)
+	for sample := range 6 {
+		if _, err := tx.Exec(ctx, "SAVEPOINT session_settlement_sample"); err != nil {
+			t.Fatal(err)
+		}
+		wire, err := pgx.CollectExactlyOneRow(query("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+sql), pgx.RowTo[[]byte])
+		if err != nil {
+			t.Fatal("explain exact settlement statement", name, err)
+		}
+		var plans []struct{ Plan enforcementMutationQueryPlan }
+		if err := json.Unmarshal(wire, &plans); err != nil || len(plans) != 1 {
+			t.Fatal("decode settlement plan", name, err)
+		}
+		var inspect func(enforcementMutationQueryPlan)
+		inspect = func(p enforcementMutationQueryPlan) {
+			if p.Rows*p.Loops > 1 || p.Filtered*p.Loops > 1 || p.JoinFiltered*p.Loops > 1 || p.SharedHit+p.SharedRead > 256 || p.TempRead != 0 || p.TempWritten != 0 {
+				t.Fatal("settlement exceeded bounded exact-key work", name, p)
+			}
+			if p.Relation != "" && strings.Contains(p.Node, "Scan") && p.Index == "" && p.Node != "Bitmap Heap Scan" {
+				t.Fatal("settlement lost indexed relation access", name, p)
+			}
+			for _, child := range p.Plans {
+				inspect(child)
+			}
+		}
+		inspect(plans[0].Plan)
+		if sample == 0 {
+			t.Logf("query=%s SQL=%s Go-types=%v native-OIDs=%v formats=%v first-plan=%s", name, sql, types, oids, formats, wire)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_settlement_sample"); err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		rows := query(sql)
+		count := 0
+		for rows.Next() {
+			actual, err := rows.Values()
+			if err != nil || !reflect.DeepEqual(actual, want) {
+				rows.Close()
+				t.Fatal("settlement returned the wrong exact result", name, actual, want, err)
+			}
+			count++
+		}
+		rows.Close()
+		took := time.Since(started)
+		if err := rows.Err(); err != nil || count != wantRows || rows.CommandTag().RowsAffected() != wantAffected {
+			t.Fatal("wrong settlement row cardinality", name, count, wantRows, rows.CommandTag(), err)
+		}
+		if sql == linkProviderDeletionSessionRevocationSQL {
+			var linked []byte
+			if err := tx.QueryRow(ctx, readProviderDeletionSessionRevocationLinkSQL, args[:3]...).Scan(&linked); err != nil || !bytes.Equal(linked, args[3].([]byte)) {
+				t.Fatal("native Work insert did not retain the exact revocation link", name, err)
+			}
+		}
+		if sample > 0 {
+			elapsed = append(elapsed, took)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT session_settlement_sample; RELEASE SAVEPOINT session_settlement_sample"); err != nil {
+			t.Fatal(err)
+		}
+		if sql == linkProviderDeletionSessionRevocationSQL {
+			var linked []byte
+			if err := tx.QueryRow(ctx, readProviderDeletionSessionRevocationLinkSQL, args[:3]...).Scan(&linked); err != pgx.ErrNoRows {
+				t.Fatal("rolled-back native Work insert retained a revocation link", name, err)
+			}
+		}
+	}
+	slices.Sort(elapsed)
+	t.Logf("query=%s returned-rows=%d affected-rows=%d; five warm client executions after one warmup min=%s median=%s max=%s; statement/lock timeout=1s; excludes EXPLAIN, setup, rollback, pool acquisition, coordinator and commit", name, wantRows, wantAffected, elapsed[0], elapsed[2], elapsed[4])
 }
 
 func measureProviderDeletionInventoryScope(t *testing.T, ctx context.Context, tx pgx.Tx, name string, args []any, found, ready bool) {

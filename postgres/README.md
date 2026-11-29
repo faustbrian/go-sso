@@ -948,6 +948,31 @@ retirement schema. A false result leaves the source unproven; it is never
 authority to acknowledge cleanup. This lookup does not retire a source or
 write a session record.
 
+For resumable work, apply `ProviderDeletionSessionSettlementMigrationSource`
+after deletion admission and login transaction storage. Select its optional
+IdP migration when using IdP-initiated SAML. Apply the selected inventory
+indexes before opting in with `WithProviderDeletionSessionSettlement`.
+`SettleProviderDeletionSessionBatch` starts at expected revision zero, then
+returns the durable revision and source position. The service chooses the
+next 1–64 sources; callers cannot set a position. A stale revision returns
+the current progress with a conflict and does not settle another source.
+Recreating the service does not reset the cursor. Each call stops at its
+first unproved source and can advance only the proven prefix before it.
+
+The selected profile retains source keys and links each new exact session
+revocation to the native command in the same transaction. A revoked flag
+without exact lineage is not enough. The exact link and issuance receipt
+remain usable after normal expiry removes the live payload. No historical
+link is synthesized. An older revocation needs the original command's
+supported recovery or stays pending. The settlement event
+`sso.provider_session_settlement.progressed.v1` reports a local checkpoint,
+not consumer acknowledgement or aggregate terminalization. Preserve an
+unknown native result; select a failed revocation only after authoritative
+noncommit. A failed checkpoint can be retried only against the same proven
+prefix and original operator, without creating another session revocation.
+The profile makes no provider calls, performs no hard deletion,
+and does not acknowledge the `identity/session` consumer.
+
 For an original OIDC, OAuth2, or SP-initiated SAML sign-in whose callback never
 claimed its command ID, use
 `RetireUnstartedProviderLogin(ctx, login, providerID, result.Cascade.CascadeID,

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add opt-in resumable provider-session settlement with ordered durable progress,
+  exact revocation lineage, and no advancement over unresolved sources.
+
 - Observe exact terminal non-issuance for retired provider sources without
   treating pending, issued, or unknown custody as complete cleanup.
 
