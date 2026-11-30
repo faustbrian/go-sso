@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reconcile one already committed direct Group job after managed SCIM
+  deletion without rerunning provisioning or reviving its generation.
+
 - Select a trusted managed SCIM source for directory-sync Start without
   requiring fresh source admission for an exact authorized retry.
 

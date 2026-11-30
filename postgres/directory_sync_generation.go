@@ -269,13 +269,13 @@ func scanDirectoryGeneration(id identity.CommandID, scan func(...any) error) (st
 	out := storedDirectoryGeneration{current: DirectorySyncGeneration{ID: id}}
 	current := &out.current
 	var values [7]string
-	var mode, state string
+	var provider, mode, state string
 	var cursor, initial []byte
-	err := scan(&current.Provider, &values[0], &values[1], &values[2], &values[3], &mode, &state, &cursor, &initial, &values[4], &values[5], &values[6])
+	err := scan(&provider, &values[0], &values[1], &values[2], &values[3], &mode, &state, &cursor, &initial, &values[4], &values[5], &values[6])
 	if err != nil {
 		return storedDirectoryGeneration{}, err
 	}
-	current.Mode, current.State = DirectorySyncMode(mode), DirectorySyncState(state)
+	current.Provider, current.Mode, current.State = sso.ProviderID(provider), DirectorySyncMode(mode), DirectorySyncState(state)
 	targets := [...]*uint64{&current.Number, &current.Version, &current.ProviderVersion, &current.MappingVersion, &current.ReadCount, &current.AppliedCount, &current.RejectedCount}
 	for i, target := range targets {
 		*target, err = strconv.ParseUint(values[i], 10, 64)

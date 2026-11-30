@@ -83,6 +83,19 @@ Directory withdrawal does not remove local or other-source grants. Dry-run
 execution, nested groups, role sync and HTTP/Reference composition are not
 selected by this adapter.
 
+After standalone deletion of a managed SCIM connection, call
+`DirectorySyncService.ReconcileSCIMDeletionGroup` on the same
+`WithManagedSCIMSource` scope. Retain the original singleton Group batch,
+versioned mapper, deletion admission, expected generation version and request
+key. A fresh SSO administrator can cancel the held generation and record its
+original successor without a provisioning bearer or another grant write.
+The held commitment stays in place if the original receipt is missing,
+unresolved or belongs to a different batch. Exact keyed replay recovers the
+administrator result. This does not settle mixed work or acknowledge the
+whole deletion cascade. The selected risk owner must support the privileged
+`identity.sso.directory-sync-scim-deletion` command independently of ordinary
+directory-sync cancellation.
+
 Call `ObserveDrift` with a single mapped Group child and the exact Status
 checkpoint of a running Apply or dry-run generation. Authorize
 `identity.sso.directory-sync-inspect-drift` independently from Apply. The
