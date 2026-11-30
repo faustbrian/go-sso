@@ -30,6 +30,14 @@ The stored checkpoint is a commitment; the zero request value selects a
 source-scoped initial commitment. Neither call applies external membership
 changes, cancels work, advances a source cursor, or enables an HTTP route.
 
+For a native SCIM-backed source, select `WithSCIMSource(groups)` on the
+directory service copy. New starts must match the exact configured tenant,
+organization, provider and connection. Pending deletion, revocation or stale
+source authority denies the new generation in its original Work. Retry an
+existing command with its original key: committed replay requires current
+administrator authorization but does not re-admit the closing source.
+The selected and unselected Start profiles cannot share one key.
+
 `Cancel` requires a fresh authorized organization administrator, the exact
 generation and its expected version, and a retained idempotency key. An idle
 generation stops without changing its cursor, counts or applied grants. If a

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Opt into native SCIM source fencing for directory-sync Start, preserving
+  exact authorized replay without readmitting a closed source.
+
 - Settle an eligible never-enabled OIDC provider after all nine native
   owners acknowledge deletion. Commit and recover the terminal event without
   changing the original pending admission.

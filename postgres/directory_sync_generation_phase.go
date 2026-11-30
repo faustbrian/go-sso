@@ -9,6 +9,7 @@ import (
 	"github.com/faustbrian/go-audit"
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
+	scimpostgres "github.com/faustbrian/go-scim/postgres"
 	"github.com/faustbrian/go-sso"
 )
 
@@ -24,6 +25,7 @@ type directorySyncStartPhase struct {
 	binding  identity.CommandBinding
 	command  identity.Command
 	counter  kernel.CommandCounterPlan
+	source   scimpostgres.DirectorySourceObservation
 }
 
 func (*directorySyncStartPhase) Descriptor() kernel.ContributorDescriptor {
@@ -46,7 +48,7 @@ func (p *directorySyncStartPhase) intentFields() []identity.FeatureField {
 	text := func(name, value string) identity.FeatureField {
 		return identity.FeatureField{Name: name, Value: identity.FeatureValue{Kind: identity.FeatureText, Text: value}}
 	}
-	return []identity.FeatureField{
+	fields := []identity.FeatureField{
 		text("directory.source-id", p.service.connection),
 		text("directory.provider-id", string(p.request.ProviderID)),
 		text("directory.organization-id", p.service.provider.updateOrganization),
@@ -56,6 +58,10 @@ func (p *directorySyncStartPhase) intentFields() []identity.FeatureField {
 		text("directory.policy-id", p.service.provider.config.PolicyID),
 		{Name: "directory.checkpoint", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: bytes.Clone(p.request.Checkpoint[:])}},
 	}
+	if p.service.scimSource != nil {
+		fields = append(fields, text("directory.source-proof-profile", "native-scim-v1"))
+	}
+	return fields
 }
 
 func (p *directorySyncStartPhase) plan(registry *kernel.ContributorRegistry) (kernel.CommandPlan, error) {
@@ -132,6 +138,11 @@ func (p *directorySyncStartPhase) CheckFeatureCommit(ctx context.Context, w kern
 	s, r := p.service.provider, p.request
 	if err := requireProviderAdminSession(ctx, w, p, c, s.config, p.original, binding, true); err != nil {
 		return err
+	}
+	if source := p.service.scimSource; source != nil {
+		if err := source.RequireDirectorySyncStartSource(ctx, w, p, c, p.source); err != nil {
+			return err
+		}
 	}
 	rows, err := w.Query(ctx, directoryStartLockProviderSQL, string(binding.TenantID), s.updateOrganization, string(r.ProviderID),
 		strconv.FormatUint(r.ProviderVersion, 10), strconv.FormatUint(r.MappingVersion, 10))

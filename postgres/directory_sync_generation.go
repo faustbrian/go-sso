@@ -15,6 +15,7 @@ import (
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	organizationpg "github.com/faustbrian/go-organization/postgres"
 	database "github.com/faustbrian/go-postgres"
+	scimpostgres "github.com/faustbrian/go-scim/postgres"
 	"github.com/faustbrian/go-sso"
 	lifecyclepg "github.com/faustbrian/go-transactional-outbox/postgres/identity"
 	"github.com/jackc/pgx/v5"
@@ -87,6 +88,7 @@ type DirectorySyncService struct {
 	provider   *ProviderService
 	connection string
 	authority  DirectorySyncAuthorization
+	scimSource *scimpostgres.GroupsService
 }
 
 // DirectorySync selects native directory generation administration. Install
@@ -106,8 +108,9 @@ func (s *ProviderService) DirectorySync(connection string, authority DirectorySy
 }
 
 // Start admits a new run against the enabled provider and its exact mapping.
-// It creates only the SSO generation. It does not authenticate a SCIM source,
-// apply membership changes, read external data or infer organization roles.
+// It creates only the SSO generation. The optional WithSCIMSource profile
+// fences its configured SCIM source before admitting new work. It never
+// applies membership changes, reads external data or infers organization roles.
 func (s *DirectorySyncService) Start(ctx context.Context, r DirectorySyncStartRequest) (DirectorySyncStartResult, error) {
 	var out DirectorySyncStartResult
 	if s == nil || s.provider == nil || ctx == nil || !providerID(string(r.ProviderID)) || r.ProviderVersion == 0 ||
@@ -153,7 +156,11 @@ func (s *DirectorySyncService) Start(ctx context.Context, r DirectorySyncStartRe
 		caller := p.kernelDecisionFor(session.UserID, "identity.user", string(session.UserID), op.OperationID)
 		out.Completion, err = coordinator.RecoverFeatureCommand(ctx, providerRecovery(phase.binding), caller)
 	case errors.Is(readErr, pgx.ErrNoRows):
-		out.Completion, err = phase.execute(ctx, coordinator, registry, fields)
+		if s.scimSource != nil {
+			out.Completion, err = phase.executeSCIMSource(ctx, coordinator, registry, fields)
+		} else {
+			out.Completion, err = phase.execute(ctx, coordinator, registry, fields)
+		}
 		if out.Completion.Outcome == identity.CommitOutcomeCommitted {
 			generation, readErr = s.readGeneration(ctx, id)
 		}
@@ -286,28 +293,33 @@ func scanDirectoryGeneration(id identity.CommandID, scan func(...any) error) (st
 }
 
 func (p *directorySyncStartPhase) execute(ctx context.Context, coordinator *kernel.Coordinator, registry *kernel.ContributorRegistry, intent []identity.FeatureField) (identity.CommandResult, error) {
+	result, _, err := p.executeStart(ctx, coordinator, registry, intent)
+	return result, err
+}
+
+func (p *directorySyncStartPhase) executeStart(ctx context.Context, coordinator *kernel.Coordinator, registry *kernel.ContributorRegistry, intent []identity.FeatureField) (identity.CommandResult, bool, error) {
 	config := p.service.provider.config
 	fields, err := sessionpg.OriginalSessionFields(p.original.session.Session)
 	if err != nil {
-		return identity.CommandResult{}, sso.ErrForbidden
+		return identity.CommandResult{}, false, sso.ErrForbidden
 	}
 	fields = append(fields, intent...)
 	command, err := identity.NewFeatureSessionCommand(identity.FeatureCommandSpec{Binding: p.binding, Operation: directorySyncStartOperation(), Fields: fields}, p.service.provider.authentication.Bearer)
 	if err != nil {
-		return identity.CommandResult{}, sso.ErrInvalidInput
+		return identity.CommandResult{}, false, sso.ErrInvalidInput
 	}
 	resource, err := risk.DirectorySyncStartCounterResource(p.service.provider.updateOrganization, p.service.connection, string(p.request.ProviderID))
 	if err != nil {
-		return identity.CommandResult{}, sso.ErrInvalidInput
+		return identity.CommandResult{}, false, sso.ErrInvalidInput
 	}
 	p.command, p.counter, err = config.Counters.PrepareCommandCounters(command,
 		risk.Subject{Actor: string(p.binding.ActorID), Resource: resource, Network: p.service.provider.network}, p.original.verified)
 	if err != nil {
-		return identity.CommandResult{}, providerError(ctx, err)
+		return identity.CommandResult{}, false, providerError(ctx, err)
 	}
 	plan, err := p.plan(registry)
 	if err != nil {
-		return identity.CommandResult{}, err
+		return identity.CommandResult{}, false, err
 	}
-	return executeProviderLogoutCommand(ctx, coordinator, p.binding, p.command, plan)
+	return executeProviderFeatureCommand(ctx, coordinator, p.binding, p.command, plan)
 }
