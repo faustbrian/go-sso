@@ -11,12 +11,29 @@ import (
 	"github.com/faustbrian/go-sso"
 )
 
+type directoryStartSource interface {
+	ObserveDirectorySource(context.Context, scim.Scope) (scimpostgres.DirectorySourceObservation, error)
+	RequireDirectorySyncStartSource(context.Context, kernel.Work, kernel.FeatureExecutionContributor, identity.Command, scimpostgres.DirectorySourceObservation) error
+}
+
 // WithSCIMSource returns a selected copy that requires current native SCIM
 // authority for new directory-sync generations. The borrowed source must
 // match the exact tenant, organization, provider and connection at Start.
 // It grants no administrator permission and leaves the original service
 // unchanged. Exact committed recovery does not re-admit a closed source.
 func (s *DirectorySyncService) WithSCIMSource(source *scimpostgres.GroupsService) (*DirectorySyncService, error) {
+	if s == nil || s.provider == nil || source == nil {
+		return nil, sso.ErrInvalidInput
+	}
+	selected := *s
+	selected.scimSource = source
+	return &selected, nil
+}
+
+// WithManagedSCIMSource returns a selected copy that fences new Start commands
+// through the exact managed SCIM owner. Selecting the source does not observe it
+// or require it to be live: exact authorized replay must work after closure.
+func (s *DirectorySyncService) WithManagedSCIMSource(source *scimpostgres.ManagedDirectoryStartSource) (*DirectorySyncService, error) {
 	if s == nil || s.provider == nil || source == nil {
 		return nil, sso.ErrInvalidInput
 	}

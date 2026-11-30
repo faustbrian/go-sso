@@ -15,7 +15,6 @@ import (
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	organizationpg "github.com/faustbrian/go-organization/postgres"
 	database "github.com/faustbrian/go-postgres"
-	scimpostgres "github.com/faustbrian/go-scim/postgres"
 	"github.com/faustbrian/go-sso"
 	lifecyclepg "github.com/faustbrian/go-transactional-outbox/postgres/identity"
 	"github.com/jackc/pgx/v5"
@@ -88,7 +87,7 @@ type DirectorySyncService struct {
 	provider   *ProviderService
 	connection string
 	authority  DirectorySyncAuthorization
-	scimSource *scimpostgres.GroupsService
+	scimSource directoryStartSource
 }
 
 // DirectorySync selects native directory generation administration. Install

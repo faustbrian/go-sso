@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Select a trusted managed SCIM source for directory-sync Start without
+  requiring fresh source admission for an exact authorized retry.
+
 - Opt into native SCIM source fencing for directory-sync Start, preserving
   exact authorized replay without readmitting a closed source.
 
