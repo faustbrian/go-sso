@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Finalize a settled managed SCIM directory source under fresh SSO authority.
+  Persist the original signed acknowledgement and fence future generations,
+  including older writers, without closing the SCIM deletion.
+
 - Observe current open directory work for one exact pending managed SCIM
   deletion under fresh human administration, without disclosing child data
   or acknowledging, signing or closing its deletion consumer.

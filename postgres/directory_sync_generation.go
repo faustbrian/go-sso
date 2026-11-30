@@ -84,10 +84,11 @@ type DirectorySyncAuthorization interface {
 // DirectorySyncService is bound to one existing organization selector and one
 // configured source connection. It never starts background workers.
 type DirectorySyncService struct {
-	provider   *ProviderService
-	connection string
-	authority  DirectorySyncAuthorization
-	scimSource directoryStartSource
+	provider                     *ProviderService
+	connection                   string
+	authority                    DirectorySyncAuthorization
+	scimSource                   directoryStartSource
+	scimDeletionAcknowledgements *DirectorySyncSCIMDeletionAcknowledgementConfig
 }
 
 // DirectorySync selects native directory generation administration. Install

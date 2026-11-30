@@ -116,6 +116,18 @@ whole deletion cascade. The selected risk owner must support the privileged
 `identity.sso.directory-sync-scim-deletion` command independently of ordinary
 directory-sync cancellation.
 
+Once no work remains open, install `DirectorySyncSourceRetirementMigrationSource`
+after the generation migration and opt in with `WithSCIMDeletionAcknowledgements`.
+Pass the original scope and an idempotency key to
+`AcknowledgeSCIMDeletionDirectorySource`. This separately privileged command
+locks the native pending deletion and exact provider before checking all
+versions for open work. It permanently fences new generations of just that
+source, including older writers, and stores one signed `sso` acknowledgement
+with the native audit and lifecycle event. Keep the original signing key for
+exact replay and keep the migration installed across code rollback. If open
+work causes a definitive conflict, settle that work before making a new
+attempt. This command neither closes the SCIM cascade nor runs other consumers.
+
 Call `ObserveDrift` with a single mapped Group child and the exact Status
 checkpoint of a running Apply or dry-run generation. Authorize
 `identity.sso.directory-sync-inspect-drift` independently from Apply. The
