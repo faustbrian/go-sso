@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Observe current open directory work for one exact pending managed SCIM
+  deletion under fresh human administration, without disclosing child data
+  or acknowledging, signing or closing its deletion consumer.
+
 - Reconcile one already committed direct Group job after managed SCIM
   deletion without rerunning provisioning or reviving its generation.
 

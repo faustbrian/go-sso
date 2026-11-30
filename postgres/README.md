@@ -83,6 +83,26 @@ Directory withdrawal does not remove local or other-source grants. Dry-run
 execution, nested groups, role sync and HTTP/Reference composition are not
 selected by this adapter.
 
+For a pending standalone managed SCIM deletion, call
+`DirectorySyncService.ObserveSCIMDeletionDirectoryWork` on the exact
+`WithManagedSCIMSource` selection with its original
+`scimpostgres.ConnectionDeletionBulkScope`. A fresh human administrator needs
+current `org:sso-write` authorization before and after the read. The trusted
+SCIM owner also checks the same current pending deletion before and after it;
+no provisioning bearer is required. Missing or changed source admission,
+unavailable storage and inconsistent open work fail closed.
+
+The detached result reports only `Present`, the original open generation's
+`GenerationID`, existing `State`, and `BatchHeld`. It searches every generation
+and mapping version of that exact tenant, organization, provider and connection,
+including running work that retains a batch. The existing partial unique
+open-source index bounds the lookup; no migration or new index is needed.
+`Present=false` is an explicit zero result meaning no open work in that snapshot.
+It is not stable exhaustion, settled child evidence, a consumer acknowledgement,
+signing authority or cascade closure. The operation takes no row locks, writes
+no state or journal, and discloses no grant, child input, cursor or commitment.
+Later mutations must independently re-admit and fence their own authority.
+
 After standalone deletion of a managed SCIM connection, call
 `DirectorySyncService.ReconcileSCIMDeletionGroup` on the same
 `WithManagedSCIMSource` scope. Retain the original singleton Group batch,
