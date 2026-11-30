@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Consume authentication v3 proof and assurance contracts while retaining
+  stable v2 bearer credentials. Original provider-login proof deadlines,
+  consent bindings and durable session and lifecycle effects are unchanged.
+
 - Finalize a settled managed SCIM directory source under fresh SSO authority.
   Persist the original signed acknowledgement and fence future generations,
   including older writers, without closing the SCIM deletion.
