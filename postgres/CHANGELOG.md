@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify stored managed SCIM verifier disposal after actual SSO, organization,
+  Bulk and retained-audit checkpoints and a current clear hold decision.
+  Preserve the pending connection, local organization and unaffected siblings.
+
 - Verify that the published managed SCIM consumer uses a real SSO retirement
   proof and exhausted Bulk checkpoint to acknowledge organization preservation
   without terminalizing either deletion aggregate.

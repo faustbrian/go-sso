@@ -265,6 +265,7 @@ func TestNativeDirectorySyncSCIMDeletionAcknowledgementDeliversActualRetirementP
 	if directoryDeletionOrganizationSnapshot(t, x) != organizationStable {
 		t.Fatal("observing the unaffected sibling changed retained organization acceptance")
 	}
+	exerciseDirectoryDeletionVerifierDelivery(t, x, organizationReconstructed, deletion)
 	changed, err := f.pool.Raw().Exec(f.ctx, `UPDATE organization.memberships
  SET role='member',version=version+1,authorization_version=authorization_version+1
  WHERE tenant_id=$1 AND organization_id=$2 AND user_id=$3 AND role='owner'`,
