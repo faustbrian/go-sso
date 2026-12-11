@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify that the published managed SCIM consumer uses a real SSO retirement
+  proof and exhausted Bulk checkpoint to acknowledge organization preservation
+  without terminalizing either deletion aggregate.
+
 - Consume authentication v3 proof and assurance contracts while retaining
   stable v2 bearer credentials. Original provider-login proof deadlines,
   consent bindings and durable session and lifecycle effects are unchanged.
