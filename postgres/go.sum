@@ -119,8 +119,8 @@ github.com/faustbrian/go-identity/password/postgres v0.0.0-20261130100526-40c4f1
 github.com/faustbrian/go-identity/password/postgres v0.0.0-20261130100526-40c4f1038ccf/go.mod h1:TUaieZmqbuKpt+mUl42mZAyemrA1Fb+Ys2dplsqRjMQ=
 github.com/faustbrian/go-identity/phone v0.0.0-20261130094019-481305d3078f h1:v5K+i52Hkl5l8aPu+c5xVE9bKQS4J45pyu/wRcz3z4Q=
 github.com/faustbrian/go-identity/phone v0.0.0-20261130094019-481305d3078f/go.mod h1:4cWNOiGg/Em/0cPNqlVjoIk4K7/g9mcxx0zspY068oo=
-github.com/faustbrian/go-identity/postgres v0.0.0-20261130085142-e9339d19092d h1:lCXjBWKuhuR4/XbHeH/+vX4/Yw/nX4LdJvXWU41WFqU=
-github.com/faustbrian/go-identity/postgres v0.0.0-20261130085142-e9339d19092d/go.mod h1:65XJO6MWg4Ech2XQSfMt+NTPhoVzQ50RrTurzem07e4=
+github.com/faustbrian/go-identity/postgres v0.0.0-20261130110520-4c8e7d44ddbd h1:USd/54rex0Psgazk7pe8h6GETy8dZcTzAF4Yb9F5ALk=
+github.com/faustbrian/go-identity/postgres v0.0.0-20261130110520-4c8e7d44ddbd/go.mod h1:65XJO6MWg4Ech2XQSfMt+NTPhoVzQ50RrTurzem07e4=
 github.com/faustbrian/go-identity/reference v0.0.0-20261018031204-02c6195bd789 h1:AcnrkJ3z7oITrIUc6nSJX3OwLitJek2bRJDRu+eE7SQ=
 github.com/faustbrian/go-identity/reference v0.0.0-20261018031204-02c6195bd789/go.mod h1:O/hmm6Lqqb8SknW6SGEhv+EornZU+sR8KVKCXK5h+uY=
 github.com/faustbrian/go-identity/risk v0.0.0-20261130041454-634481dbfac7 h1:iSSH4uQfmh4vypF9C3LdreYnhNVmrPr0QlpGEdIVZ8g=
@@ -163,8 +163,8 @@ github.com/faustbrian/go-scim v0.0.0-20261130061111-5761e01ed273 h1:O7mAl4GWgh9M
 github.com/faustbrian/go-scim v0.0.0-20261130061111-5761e01ed273/go.mod h1:ChL4Q7knl3U3xSBVnjNYSi2DMj3wx+2oeVRuonO+J40=
 github.com/faustbrian/go-scim/organization v0.0.0-20261125045503-4dffc1be962c h1:LFDWFUf1X14meeFqc5pzrr9Gl9Z0oVjfZY0OdtpydGU=
 github.com/faustbrian/go-scim/organization v0.0.0-20261125045503-4dffc1be962c/go.mod h1:EPvdGlNzPsqsk/QTYfowu4Gy9jzXylsElZGqj9XlaSE=
-github.com/faustbrian/go-scim/postgres v0.0.0-20261130082849-fc61a5abfced h1:6w57i5md1xZ5deGFffDhIYnmYdvLtZc0ZDeDjHQ5gjo=
-github.com/faustbrian/go-scim/postgres v0.0.0-20261130082849-fc61a5abfced/go.mod h1:lIcaq98IRahXYyMZZ6Fz8TBPzvphKd3yRtigAfdPerM=
+github.com/faustbrian/go-scim/postgres v0.0.0-20261130112322-95115527c4d6 h1:t9YP9m9liSxn3L4HrflYpMW6JBvZrlzDxWNNFyRhGUE=
+github.com/faustbrian/go-scim/postgres v0.0.0-20261130112322-95115527c4d6/go.mod h1:f1tV4uTgmtrsP4doPDyPokOYiEpBkvpCfYcdz+dIU4s=
 github.com/faustbrian/go-secret-envelope/v2 v2.0.1 h1:1GHj2WZhKZihdhlbsU12o7T5kaA9z7IOy/1RQGu3RhA=
 github.com/faustbrian/go-secret-envelope/v2 v2.0.1/go.mod h1:X8VgGx/HsaHif3pNbS6A35sYg3SzF1+8A1YIZMd6Lnw=
 github.com/faustbrian/go-service v1.1.2 h1:8gKlxhILZzn1gQg5edVzRomlqLLaa07e2nC9dZ2rxIM=

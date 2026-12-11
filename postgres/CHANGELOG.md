@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Verify separately authorized disposal of a retired managed User PATCH
+  preparation while preserving its terminal projection and original receipt.
+
 - Verify separately authorized disposal of a retired managed Bulk mutation's
   original preparation while preserving its terminal result and local state.
 

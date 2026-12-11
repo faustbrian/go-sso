@@ -29,6 +29,7 @@ func TestNativeDirectorySyncSCIMDeletionAcknowledgementDeliversActualRetirementP
 	}
 	installDirectoryDeletionOrganizationSchema(t, x)
 	terminalBulkParent := prepareDirectoryDeletionTerminalBulkMutation(t, x)
+	prepareDirectoryDeletionStandalonePatch(t, x)
 	deletion := pendingDirectoryDeletion(t, x)
 	evidenceKey, err := identity.NewLifecycleAcknowledgementEvidenceKey(7, [32]byte{0x51, 0x82, 0xb3})
 	if err != nil {

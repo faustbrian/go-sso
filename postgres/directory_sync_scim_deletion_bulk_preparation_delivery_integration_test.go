@@ -201,6 +201,7 @@ func exerciseDirectoryDeletionBulkPreparationDelivery(t *testing.T, x managedDir
 		}
 		assertDirectoryDeletionBulkPreparationDeliveryEffects(t, x, deletion, disposed)
 	}
+	exerciseDirectoryDeletionStandalonePreparationDelivery(t, x, owner, deletion, clearRevision)
 }
 
 type directoryDeletionBulkPreparationState struct {
