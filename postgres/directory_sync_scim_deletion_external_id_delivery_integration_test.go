@@ -109,6 +109,7 @@ func exerciseDirectoryDeletionExternalIDDelivery(t *testing.T, x managedDirector
 		directoryDeletionVerifierDeliveryState(t, x, deletion) != stableNative {
 		t.Fatal("observing the live sibling changed retained external-ID progression")
 	}
+	exerciseDirectoryDeletionBulkPreparationDelivery(t, x, owner, deletion, clearRevision)
 }
 
 type directoryDeletionExternalIDState struct {

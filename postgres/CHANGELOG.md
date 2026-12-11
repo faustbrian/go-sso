@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Verify separately authorized disposal of a retired managed Bulk mutation's
+  original preparation while preserving its terminal result and local state.
+
 - Verify bounded native external-ID disposal using real target and sibling
   provisioning in the managed SCIM deletion journey. Preserve unmapped
   local directory state and retain exact original page recovery.

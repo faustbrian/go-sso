@@ -27,6 +27,8 @@ func TestNativeDirectorySyncSCIMDeletionAcknowledgementDeliversActualRetirementP
 	if _, err := f.pool.Raw().Exec(f.ctx, steps[0].UpSQL()); err != nil {
 		t.Fatal("install the actual managed SCIM SSO checkpoint migration", err)
 	}
+	installDirectoryDeletionOrganizationSchema(t, x)
+	terminalBulkParent := prepareDirectoryDeletionTerminalBulkMutation(t, x)
 	deletion := pendingDirectoryDeletion(t, x)
 	evidenceKey, err := identity.NewLifecycleAcknowledgementEvidenceKey(7, [32]byte{0x51, 0x82, 0xb3})
 	if err != nil {
@@ -150,7 +152,6 @@ func TestNativeDirectorySyncSCIMDeletionAcknowledgementDeliversActualRetirementP
 	if directoryDeletionDeliverySnapshot(t, x) != stable {
 		t.Fatal("observing the unaffected sibling changed retained delivery state")
 	}
-	installDirectoryDeletionOrganizationSchema(t, x)
 	organizationKey, err := identity.NewLifecycleAcknowledgementEvidenceKey(17, [32]byte{0x93, 0x24, 0x61})
 	if err != nil {
 		t.Fatal(err)
@@ -162,9 +163,9 @@ func TestNativeDirectorySyncSCIMDeletionAcknowledgementDeliversActualRetirementP
 	}
 	progress, err := organizationReceiver.RunConnectionDeletionBulkProgress(f.ctx, x.admin,
 		scimpostgres.ConnectionDeletionBulkProgressScope{Inventory: deletion},
-		directoryGenerationKey(t, "directory-deletion-organization-empty-bulk"))
-	if err != nil || progress.CommandID == "" || progress.Revision != 1 || !progress.Exhausted || progress.After != "" || progress.BlockedOn != "" {
-		t.Fatal("exhaust the original pending connection's empty Bulk workload through its native owner", err)
+		directoryGenerationKey(t, "directory-deletion-organization-terminal-bulk"))
+	if err != nil || progress.CommandID == "" || progress.Revision != 1 || !progress.Exhausted || progress.After != terminalBulkParent || progress.BlockedOn != "" {
+		t.Fatal("exhaust the original pending connection's genuine terminal Bulk workload through its native owner", err)
 	}
 	organizationPreserved := directoryDeletionDeliveryPreserved(t, x, "")
 	organizationRequestKey := directoryGenerationKey(t, "directory-deletion-organization-acknowledgement")
