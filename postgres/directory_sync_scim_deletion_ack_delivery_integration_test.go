@@ -17,7 +17,7 @@ import (
 )
 
 func TestNativeDirectorySyncSCIMDeletionAcknowledgementDeliversActualRetirementProof(t *testing.T) {
-	x := newManagedDirectoryDeletionFixture(t)
+	x := newManagedDirectoryDeletionFixtureWithProfile(t, managedDirectoryDeletionProfile{externalIDs: true})
 	f := x.provider.f
 	installDirectoryDeletionAcknowledgementSchema(t, x)
 	steps, err := (scimpostgres.ConnectionDeletionSSOAcknowledgementMigrationSource{Version: 701}).Load(f.ctx)

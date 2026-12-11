@@ -240,6 +240,15 @@ func managedDirectoryDeletionEffects(t *testing.T, f *orgFixture) managedDirecto
 
 func newManagedDirectoryDeletionFixture(t *testing.T) managedDirectoryDeletionFixture {
 	t.Helper()
+	return newManagedDirectoryDeletionFixtureWithProfile(t, managedDirectoryDeletionProfile{})
+}
+
+type managedDirectoryDeletionProfile struct {
+	externalIDs bool
+}
+
+func newManagedDirectoryDeletionFixtureWithProfile(t *testing.T, profile managedDirectoryDeletionProfile) managedDirectoryDeletionFixture {
+	t.Helper()
 	const tenant = identity.TenantID("AAAAAAAAAAAAAAAAAAAAAQ")
 	const actor = identity.UserID("AAAAAAAAAAAAAAAAAAAAAg")
 	const org = organization.ID("AAAAAAAAAAAAAAAAAAAAAw")
@@ -378,9 +387,21 @@ func newManagedDirectoryDeletionFixture(t *testing.T) managedDirectoryDeletionFi
 	sibling := create(scim.ProviderID(registered.Provider.ID), "managed-directory-sibling")
 	connection := created.Connection.Scope()
 	scope := scim.Scope{TenantID: tenant, OrganizationID: org, ProviderID: string(connection.ProviderID), ConnectionID: string(connection.ProviderConnectionID)}
+	userExternalIDField, groupExternalIDField := "", ""
+	if profile.externalIDs {
+		userExternalIDField = `,"externalId":"managed-directory-external-user"`
+		groupExternalIDField = `,"externalId":"managed-directory-external-group"`
+		user, err := managed.ExecuteManagedProvisioning(f.ctx, tenant, scim.Request{Operation: scim.UserCreate, Credential: sibling.Bearer,
+			IdempotencyKey: "managed-directory-sibling-user", ContentType: "application/scim+json",
+			Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"ManagedDirectorySiblingMember","active":true,"externalId":"managed-directory-sibling-user"}`)})
+		if err != nil {
+			t.Fatal("provision a genuine live sibling User with an external ID to preserve", err)
+		}
+		directoryFixtureSCIMID(t, user, 201)
+	}
 	user, err := managed.ExecuteManagedProvisioning(f.ctx, tenant, scim.Request{Operation: scim.UserCreate, Credential: created.Bearer,
 		IdempotencyKey: "managed-directory-user", ContentType: "application/scim+json",
-		Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"ManagedDirectoryMember","active":true}`)})
+		Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"ManagedDirectoryMember","active":true` + userExternalIDField + `}`)})
 	if err != nil {
 		t.Fatal("provision actual managed User", err)
 	}
@@ -392,7 +413,7 @@ func newManagedDirectoryDeletionFixture(t *testing.T) managedDirectoryDeletionFi
 	}
 	group, err := managed.ExecuteManagedAdmittedGroupCreate(f.ctx, tenant, scim.Request{Operation: scim.GroupCreate, Credential: created.Bearer,
 		IdempotencyKey: "managed-directory-group", ContentType: "application/scim+json",
-		Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"displayName":"Managed directory group","members":[{"value":"` + resource + `","type":"User"}]}`)},
+		Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"displayName":"Managed directory group","members":[{"value":"` + resource + `","type":"User"}]` + groupExternalIDField + `}`)},
 		scim.DefaultGroupMembers, func(context.Context, scim.ProtocolClient) *scim.Error { return nil })
 	if err != nil {
 		t.Fatal("provision actual managed Group edge", err)

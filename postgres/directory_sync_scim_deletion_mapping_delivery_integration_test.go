@@ -101,6 +101,7 @@ func exerciseDirectoryDeletionMappingDelivery(t *testing.T, x managedDirectoryDe
 		directoryDeletionVerifierDeliveryState(t, x, deletion) != stableNative {
 		t.Fatal("reading disposed mappings or the live sibling changed retained native mapping disposition")
 	}
+	exerciseDirectoryDeletionExternalIDDelivery(t, x, mappingOwner, deletion, clearRevision)
 }
 
 type directoryDeletionMappingState struct {

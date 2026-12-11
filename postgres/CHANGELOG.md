@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify bounded native external-ID disposal using real target and sibling
+  provisioning in the managed SCIM deletion journey. Preserve unmapped
+  local directory state and retain exact original page recovery.
+
 - Verify independently authorized managed SCIM mapping disposal through the
   same native deletion journey without changing the local directory or
   closing the pending connection.
