@@ -204,6 +204,7 @@ func exerciseDirectoryDeletionVerifierDelivery(t *testing.T, x managedDirectoryD
 	if directoryDeletionVerifierDeliveryState(t, x, deletion) != afterDisposal {
 		t.Fatal("observing the live sibling changed retained verifier-disposition state")
 	}
+	exerciseDirectoryDeletionMappingDelivery(t, x, verifierOwner, deletion, cleared.Revision)
 }
 
 func directoryDeletionVerifierPolicyScope(d authorization.DecisionContext, scope scimpostgres.ConnectionDeletionBulkScope, actor string) bool {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify independently authorized managed SCIM mapping disposal through the
+  same native deletion journey without changing the local directory or
+  closing the pending connection.
+
 - Verify stored managed SCIM verifier disposal after actual SSO, organization,
   Bulk and retained-audit checkpoints and a current clear hold decision.
   Preserve the pending connection, local organization and unaffected siblings.
