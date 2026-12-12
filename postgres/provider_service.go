@@ -85,6 +85,7 @@ type ProviderService struct {
 	deletionSCIMOrganizationAck *ProviderDeletionSCIMAcknowledgementConfig
 	deletionSSOOIDCAck          *ProviderDeletionSSOAcknowledgementConfig
 	oauthRegistration           bool
+	browserReadMetadata         bool
 	samlOrigin                  string
 	samlValidator               sso.SAMLRegistrationValidator
 	samlSigningValidator        sso.SAMLSigningCredentialValidator
@@ -249,7 +250,7 @@ func (s *ProviderService) admit(ctx context.Context, organizationID, action stri
 
 func (s *ProviderService) providerMetadataSelect() string {
 	const columns = `SELECT provider_id,COALESCE(metadata_mapping_version,mapping_version)::text,metadata_version::text,enabled`
-	if s.oauthRegistration || s.samlOrigin != "" {
+	if s.oauthRegistration || s.samlOrigin != "" || s.browserReadMetadata {
 		return columns + ",protocol"
 	}
 	return columns
@@ -257,7 +258,7 @@ func (s *ProviderService) providerMetadataSelect() string {
 
 func (s *ProviderService) providerMetadataQuery(exact bool) string {
 	query := s.providerMetadataSelect() + ` FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2`
-	if s.enforcementMetadata {
+	if s.enforcementMetadata || s.browserReadMetadata {
 		query = s.providerMetadataSelect() + `,e.version::text,e.mode FROM sso_providers.providers p
 LEFT JOIN sso_providers.enforcement_policies e ON e.tenant_id=p.tenant_id AND e.organization_id=p.organization_id
 WHERE p.tenant_id=$1 AND p.organization_id=$2`
@@ -273,10 +274,10 @@ func (s *ProviderService) scanProviderMetadata(row interface{ Scan(...any) error
 	var mappingVersion, providerVersion string
 	var policyVersion, policyMode *string
 	fields := []any{&p.ID, &mappingVersion, &providerVersion, &p.Enabled}
-	if s.oauthRegistration || s.samlOrigin != "" {
+	if s.oauthRegistration || s.samlOrigin != "" || s.browserReadMetadata {
 		fields = append(fields, &p.Protocol)
 	}
-	if s.enforcementMetadata {
+	if s.enforcementMetadata || s.browserReadMetadata {
 		fields = append(fields, &policyVersion, &policyMode)
 	}
 	err := row.Scan(fields...)
@@ -294,7 +295,7 @@ func (s *ProviderService) scanProviderMetadata(row interface{ Scan(...any) error
 	if p.Version, err = strconv.ParseUint(providerVersion, 10, 64); err != nil || p.Version == 0 {
 		return sso.Provider{}, sso.ErrUnavailable
 	}
-	if s.enforcementMetadata {
+	if s.enforcementMetadata || s.browserReadMetadata {
 		if policyVersion == nil || policyMode == nil {
 			return sso.Provider{}, sso.ErrUnavailable
 		}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Read safe SSO provider metadata through an explicitly selected original
+  browser session. Return the actual persisted enforcement revision and
+  reject missing policy without creating or changing any state.
+
 - Update disabled static OIDC and OAuth2 settings through the native browser
   service. Require the current session, CSRF and organization authority, and
   recover the original command and result for an exact keyed retry.
