@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Validate static OAuth2 registration configuration before command admission.
+  Direct registration still requires the original command, organization, and
+  retry key.
+
 - Define an endpoint-only static OAuth2 update configuration. It cannot change
   provider identity, proof policy, domain custody, or credentials.
 

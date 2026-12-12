@@ -68,6 +68,37 @@ func TestEnterpriseOAuthRegistrationIntentBindsExplicitIdentityProof(t *testing.
 	}
 }
 
+func TestEnterpriseOAuthRegistrationConfigurationValidatesBeforeCommandAdmission(t *testing.T) {
+	r := oauthRegistration(t)
+	r.CommandID, r.OrganizationID, r.IdempotencyKey = "", "", identity.IdempotencyKey{}
+	if err := r.ValidateConfiguration(); err != nil {
+		t.Fatal("complete static configuration required fabricated command custody", err)
+	}
+	if err := r.Validate(); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("configuration validation manufactured direct command authority", err)
+	}
+	for name, change := range map[string]func(*sso.ProviderRegisterOauthRequest){
+		"endpoint": func(r *sso.ProviderRegisterOauthRequest) { r.IdentityEndpoint = url.URL{} },
+		"proof":    func(r *sso.ProviderRegisterOauthRequest) { r.IdentityProofPolicy = sso.IdentityProofPolicy{} },
+		"mapping":  func(r *sso.ProviderRegisterOauthRequest) { r.Mapping = sso.AttributeMapping{} },
+		"domains":  func(r *sso.ProviderRegisterOauthRequest) { r.Domains = nil },
+		"proof mapping": func(r *sso.ProviderRegisterOauthRequest) {
+			r.Mapping, _ = sso.NewAttributeMapping(sso.AttributeMappingSpec{Version: 1, SubjectClaim: "sub", EmailClaim: "email"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := r
+			change(&candidate)
+			if err := candidate.ValidateConfiguration(); !errors.Is(err, sso.ErrInvalidInput) {
+				t.Fatal("commandless validation accepted incomplete OAuth2 configuration", err)
+			}
+		})
+	}
+	if err := (sso.ProviderRegisterOauthRequest{}).ValidateConfiguration(); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("zero configuration passed commandless validation", err)
+	}
+}
+
 func TestEnterpriseOAuthRegistrationDeniesUnsafeOrAmbiguousIntent(t *testing.T) {
 	cases := map[string]func(*sso.ProviderRegisterOauthRequest){
 		"no identity endpoint":       func(r *sso.ProviderRegisterOauthRequest) { r.IdentityEndpoint = url.URL{} },

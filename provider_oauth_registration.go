@@ -114,8 +114,18 @@ func (r ProviderRegisterOauthRequest) Validate() error {
 	if _, err := identity.ParseCommandID(string(r.CommandID)); err != nil {
 		return ErrInvalidInput
 	}
-	if !providerClaimName(r.OrganizationID) || r.IdempotencyKey == (identity.IdempotencyKey{}) ||
-		len(r.Domains) == 0 || len(r.Domains) > 128 {
+	if !providerClaimName(r.OrganizationID) || r.IdempotencyKey == (identity.IdempotencyKey{}) {
+		return ErrInvalidInput
+	}
+	return r.ValidateConfiguration()
+}
+
+// ValidateConfiguration validates the complete static endpoint, identity-proof,
+// mapping and pending-domain profile before a native command exists. It ignores
+// CommandID, OrganizationID and IdempotencyKey and grants no command custody or
+// authority. Direct command callers must still use Validate. No I/O occurs.
+func (r ProviderRegisterOauthRequest) ValidateConfiguration() error {
+	if len(r.Domains) == 0 || len(r.Domains) > 128 {
 		return ErrInvalidInput
 	}
 	policy, proofErr := r.IdentityProofPolicy.Spec()
