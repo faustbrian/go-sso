@@ -35,6 +35,17 @@ provider discovery, UserInfo, local account or session policy, or provider
 token refresh/revocation. Native PostgreSQL and Reference can opt in to this
 sign-in adapter. It does not perform provider logout itself.
 
+## Registration metadata discovery
+
+Construct `NewRegistrationMetadataFetcher` with an issuer and discovery URL
+approved by the deployment. Supply the same pair to
+`ResolveOIDCRegistrationMetadata` only after the native registration owner
+authorizes the command and admits discovery. It retrieves a bounded HTTPS
+document without credentials, redirects or proxies, requires the exact issuer,
+and returns validated static locations. It neither registers or enables a
+provider nor owns retry or storage. Existing static configurations need no
+discovery.
+
 ## RP-initiated logout wire support
 
 `NewRPLogoutProfile` selects an explicit HTTPS provider logout endpoint,

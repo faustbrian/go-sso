@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Resolve registration metadata for one explicitly approved issuer and
+  discovery URL using the bounded, direct Golib HTTP client.
+
 - Add the static RP-initiated logout wire profile for a configured client ID
   and preregistered callback. Render the original one-use state and classify
   its bounded return without storing state or revoking sessions.
