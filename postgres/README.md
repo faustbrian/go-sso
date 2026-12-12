@@ -240,6 +240,12 @@ the same provider-envelope and current service authority can call
 when the batch settles or cancellation finishes its committed prefix. After
 settlement, inspect status or use an explicit `ApplyGeneration` retry with
 the original input; `ResumeGeneration` does not expose a settled replay.
+
+When only the provider is known, the same retained executor can call
+`ResumePendingGeneration(ctx, providerID)`. It selects the one open retained
+original for the configured tenant, organization and connection, then applies
+the same current-authority and reconciliation checks. It lists no providers
+or generation IDs and accepts no replacement input.
 Keep the additive migration on code rollback.
 
 Call `ObserveBatchDrift` on that worker to inspect 1–128 mapped children at

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Resume the retained original for a known provider and configured directory
+  connection without a saved generation ID. Keep current source authorization
+  and the existing cancellation rules.
+
 - Construct a retained-input mixed directory executor directly from trusted
   startup scope and the existing envelope owner, without a human session.
   Existing service-account authorization and provider custody rules still apply.
