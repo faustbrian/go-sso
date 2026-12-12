@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Resume an interrupted mixed directory batch from its generation ID using
+  sealed pending input and the original child receipts. Cancellation adds no
+  suffix effects, and settlement erases the sealed input.
+
 - Let an already-started SP-linked SAML login complete after its exact
   provider drain. A revoke or changed authority still denies completion,
   and neither disposition permits a new start.

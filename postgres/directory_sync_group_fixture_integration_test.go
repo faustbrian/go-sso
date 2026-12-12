@@ -31,15 +31,16 @@ const (
 )
 
 type directoryGroupApplyFixture struct {
-	provider        providerEnableFixture
-	providerVersion uint64
-	sync            *ssopg.DirectorySyncService
-	groups          *scimpostgres.GroupsService
-	native          *scimpostgres.Service
-	scope           scim.Scope
-	bearer          authentication.BearerCredential
-	groupID, userID string
-	groupETag       scim.Version
+	generationHistory migrationList
+	provider          providerEnableFixture
+	providerVersion   uint64
+	sync              *ssopg.DirectorySyncService
+	groups            *scimpostgres.GroupsService
+	native            *scimpostgres.Service
+	scope             scim.Scope
+	bearer            authentication.BearerCredential
+	groupID, userID   string
+	groupETag         scim.Version
 }
 
 func newDirectoryGroupApplyFixture(t *testing.T, additional ...migrations.Source) directoryGroupApplyFixture {
@@ -60,7 +61,7 @@ func newDirectoryGroupApplyFixture(t *testing.T, additional ...migrations.Source
 		organizationpg.TeamMigrationSource{Version: 684}, organizationpg.TeamLifecycleMigrationSource{Version: 685},
 		organizationpg.DirectoryTeamGrantMigrationSource{Version: 686},
 	}
-	installNativeDirectoryGeneration(t, f, append(prerequisites, additional...)...)
+	generationHistory := installNativeDirectoryGeneration(t, f, append(prerequisites, additional...)...)
 	enabled, err := x.service.ProviderEnable(f.ctx, x.request)
 	if err != nil || !enabled.Provider.Enabled {
 		t.Fatal("enable source provider", err)
@@ -88,7 +89,7 @@ func newDirectoryGroupApplyFixture(t *testing.T, additional ...migrations.Source
 	if err != nil {
 		t.Fatal("select actual native generation", err)
 	}
-	return directoryGroupApplyFixture{provider: x, providerVersion: enabled.Provider.Version, sync: sync, groups: groups, native: native, scope: scope,
+	return directoryGroupApplyFixture{generationHistory: generationHistory, provider: x, providerVersion: enabled.Provider.Version, sync: sync, groups: groups, native: native, scope: scope,
 		bearer: bearer, groupID: groupID, userID: userID, groupETag: group.ETag}
 }
 

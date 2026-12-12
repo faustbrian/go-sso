@@ -23,6 +23,7 @@ type directorySyncChild struct {
 	batch                sso.DirectoryDeltaBatch
 	commitment           [32]byte
 	admission            directoryEdgeAdmission
+	pendingOriginal      []byte
 	edge                 scimpostgres.DirectoryGroupEdge
 	teamScope            organizationpg.DirectoryTeamGrantScope
 	update               organizationpg.DirectoryTeamGrantUpdate

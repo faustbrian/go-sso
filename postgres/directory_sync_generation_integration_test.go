@@ -229,7 +229,7 @@ func TestNativeDirectoryGenerationSerializesOneActiveSource(t *testing.T) {
 	}
 }
 
-func installNativeDirectoryGeneration(t *testing.T, f *orgFixture, prior ...migrations.Source) {
+func installNativeDirectoryGeneration(t *testing.T, f *orgFixture, prior ...migrations.Source) migrationList {
 	t.Helper()
 	additions, err := (ssopg.DirectorySyncGenerationMigrationSource{Version: 699}).Load(f.ctx)
 	if err != nil || len(additions) != 1 {
@@ -266,5 +266,5 @@ func installNativeDirectoryGeneration(t *testing.T, f *orgFixture, prior ...migr
 	if _, err := runner.Up(f.ctx); err != nil {
 		t.Fatal("install directory generations over existing provider", err)
 	}
-
+	return history
 }

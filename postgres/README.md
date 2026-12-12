@@ -231,6 +231,17 @@ role without recorded successor evidence leaves reconciliation pending.
 Cancellation can settle receipts but starts no new child. This adds no HTTP routes,
 automatic provisioning, a scheduler, or a second replay store.
 
+For restart without caller-retained input, install
+`DirectorySyncMixedCustodyMigrationSource` after the generation migration in
+the same history, then opt in with `WithRetainedMixedChildren`. Start the batch
+with `ApplyGeneration`; while it is pending, a freshly composed worker with
+the same provider-envelope and current service authority can call
+`ResumeGeneration(ctx, generationID)`. The original encrypted input is erased
+when the batch settles or cancellation finishes its committed prefix. After
+settlement, inspect status or use an explicit `ApplyGeneration` retry with
+the original input; `ResumeGeneration` does not expose a settled replay.
+Keep the additive migration on code rollback.
+
 Call `ObserveBatchDrift` on that worker to inspect 1–128 mapped children at
 the current running checkpoint. Authorize
 `identity.sso.directory-sync-inspect-mixed-drift` separately from Apply. It

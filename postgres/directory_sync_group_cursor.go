@@ -80,7 +80,12 @@ func (p *directorySyncChild) holdGeneration(ctx context.Context, work kernel.Wor
 		return identity.ForbiddenError{}
 	}
 	rows.Close()
-	n, err := work.Exec(ctx, directoryHoldGroupBatchSQL, p.generationArgs()...)
+	hold, args := directoryHoldGroupBatchSQL, p.generationArgs()
+	if len(p.pendingOriginal) != 0 {
+		hold = directoryHoldRetainedMixedBatchSQL
+		args = append(args, p.pendingOriginal)
+	}
+	n, err := work.Exec(ctx, hold, args...)
 	if err != nil {
 		return err
 	}

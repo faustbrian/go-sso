@@ -36,6 +36,7 @@ type DirectoryMixedSyncService struct {
 	core    *DirectoryGroupSyncService
 	mapping scimorganization.DirectoryMixedMapper
 	limits  directoryUserCapacity
+	custody *directoryMixedCustody
 }
 
 // DirectoryMixedApplyRequest binds the original typed delta order to an opaque
@@ -114,6 +115,13 @@ func (s *DirectoryMixedSyncService) ApplyGeneration(ctx context.Context, r Direc
 	})
 	if err != nil {
 		return out, err
+	}
+	if s.custody != nil && base.generation.State == DirectorySyncRunning && base.generation.Checkpoint == batch.PredecessorCheckpoint {
+		base.pendingOriginal, err = s.custody.seal(ctx, base, r)
+		if err != nil {
+			return out, err
+		}
+		defer clear(base.pendingOriginal)
 	}
 	receipts, stopped, err := s.execute(ctx, base, mapped.Children)
 	return finishDirectoryMixed(ctx, base, receipts, stopped, err)
