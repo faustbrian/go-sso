@@ -106,12 +106,25 @@ func (p *ProviderContributor) lifecycle() kernel.LifecyclePlan {
 // The separately bound organization is mandatory. Matching keys recover only
 // their original command and response; stale/new inputs never become retries.
 func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpdateRequest) (sso.ProviderUpdateResult, error) {
+	return s.providerUpdate(ctx, r, false)
+}
+
+func (s *ProviderService) providerUpdate(ctx context.Context, r sso.ProviderUpdateRequest, browser bool) (sso.ProviderUpdateResult, error) {
 	var out sso.ProviderUpdateResult
-	_, commandErr := identity.ParseCommandID(string(r.CommandID))
+	if s == nil || ctx == nil || !providerID(s.updateOrganization) || !providerID(r.ProviderID) || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 {
+		return out, sso.ErrInvalidInput
+	}
+	if browser {
+		if s.directoryBrowser == nil || r.CommandID != "" || r.IdempotencyKey == (identity.IdempotencyKey{}) {
+			return out, sso.ErrInvalidInput
+		}
+	} else if _, err := identity.ParseCommandID(string(r.CommandID)); err != nil {
+		return out, sso.ErrInvalidInput
+	}
 	metadata, metadataErr := r.Configuration.StaticOIDC()
 	oauth2, oauth2Err := r.Configuration.StaticOAuth2()
 	mapping, mappingErr := r.Mapping.Spec()
-	if s == nil || ctx == nil || !providerID(s.updateOrganization) || !providerID(r.ProviderID) || commandErr != nil || metadataErr != nil && oauth2Err != nil || mappingErr != nil || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 {
+	if metadataErr != nil && oauth2Err != nil || mappingErr != nil {
 		return out, sso.ErrInvalidInput
 	}
 	if oauth2Err == nil && !s.oauthRegistration {
@@ -137,15 +150,7 @@ func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpda
 		return out, sso.ErrInvalidInput
 	}
 	defer clear(configuration)
-	digest := sha256.Sum256(configuration)
-	intent, err := identity.NewRequestIntent([]identity.FeatureField{
-		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.updateOrganization}},
-		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
-		{Name: "command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.CommandID)}},
-		{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(r.ExpectedVersion, 10)}},
-		{Name: "configuration", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: digest[:]}},
-		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.config.PolicyID}},
-	})
+	intent, err := s.providerUpdateIntent(r, configuration, browser)
 	if err != nil {
 		return out, sso.ErrInvalidInput
 	}
@@ -184,11 +189,31 @@ func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpda
 	}
 	if out.Completion.Outcome == identity.CommitOutcomeCommitted {
 		if _, admissionErr := s.admitUpdate(ctx); admissionErr != nil {
+			if browser {
+				return sso.ProviderUpdateResult{}, admissionErr
+			}
 			return out, admissionErr
 		}
 		out.Provider = sso.Provider{ID: original.RecordID, OrganizationID: s.updateOrganization, Protocol: request.providerProtocol(), Version: r.ExpectedVersion + 1, MappingVersion: mapping.Version, VerifiedDomains: []string{}}
 	}
 	return out, providerError(ctx, err)
+}
+
+func (s *ProviderService) providerUpdateIntent(r sso.ProviderUpdateRequest, configuration []byte, browser bool) (identity.RequestIntent, error) {
+	digest := sha256.Sum256(configuration)
+	fields := []identity.FeatureField{
+		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.updateOrganization}},
+		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
+	}
+	if !browser {
+		fields = append(fields, identity.FeatureField{Name: "command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.CommandID)}})
+	}
+	fields = append(fields,
+		identity.FeatureField{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(r.ExpectedVersion, 10)}},
+		identity.FeatureField{Name: "configuration", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: digest[:]}},
+		identity.FeatureField{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.config.PolicyID}},
+	)
+	return identity.NewRequestIntent(fields)
 }
 
 func (p *ProviderContributor) prepareUpdate(ctx context.Context) error {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Update disabled static OIDC and OAuth2 settings through the native browser
+  service. Require the current session, CSRF and organization authority, and
+  recover the original command and result for an exact keyed retry.
+
 - Update the non-secret settings of a disabled static OAuth2 provider under
   current organization authority. Preserve credential custody and return the
   original safe outcome on an exact retry or recovery.

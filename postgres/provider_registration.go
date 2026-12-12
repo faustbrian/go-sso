@@ -360,6 +360,7 @@ func (p *ProviderContributor) PrepareRequestKey(ctx context.Context, b kernel.Re
 	if !ok || !reflect.DeepEqual(expected, actual) {
 		return nil, sso.ErrInvalidInput
 	}
+	p.bindProviderUpdateBrowserCommand(b)
 	if err := p.prepare(ctx, b); err != nil {
 		p.failure = err
 		return nil, err
@@ -502,6 +503,7 @@ func (p *ProviderContributor) RestoreRequestKey(ctx context.Context, b kernel.Re
 	if err != nil {
 		return identity.CommandBinding{}, err
 	}
+	p.bindProviderUpdateBrowserCommand(b)
 	correlation := p.request.CommandID
 	if p.enable != nil {
 		correlation = b.Admission.CommandID
