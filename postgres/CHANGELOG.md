@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Opt in to original-browser provider disable for OIDC and OAuth2.
+  Preserve current CSRF/organization authority, canonical repeat recovery,
+  native drain/revoke disposition, and retained credentials and domain proof.
+
 - Read safe SSO provider metadata through an explicitly selected original
   browser session. Return the actual persisted enforcement revision and
   reject missing policy without creating or changing any state.
