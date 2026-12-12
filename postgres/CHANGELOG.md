@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Register an explicitly selected static SAML provider through the original
+  authorized browser. Exact recovery returns the same disabled provider and
+  pending domain requirements without issuing signer-backed metadata.
+
 - Register an explicitly selected static OAuth2 provider through native
   original-browser authorization. Exact keyed recovery keeps the original
   disabled provider and pending domain requirements.

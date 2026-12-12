@@ -335,6 +335,8 @@ func (p *ProviderContributor) requestContext(b kernel.RequestKeyPreparationBindi
 		profile = "original-cookie-static-oidc-registration-v1"
 		if p.request.providerProtocol() == providerProtocolOAuth2 {
 			profile = "original-cookie-static-oauth2-registration-v1"
+		} else if p.request.providerProtocol() == providerProtocolSAML {
+			profile = "original-cookie-static-saml-registration-v1"
 		}
 	}
 	if p.discoveredRegistration != nil {
