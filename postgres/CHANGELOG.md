@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Register an explicitly selected static OAuth2 provider through native
+  original-browser authorization. Exact keyed recovery keeps the original
+  disabled provider and pending domain requirements.
+
 - Select browser registration from deployment-approved OIDC discovery.
   Bind the original metadata snapshot to the existing native request key
   and recover it without refetching on exact retained-key retries.

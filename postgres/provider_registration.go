@@ -228,7 +228,7 @@ func (s *ProviderService) executeProviderRegistration(ctx context.Context, p *Pr
 			mapping, _ := p.request.Mapping.Spec()
 			// The authenticated original intent and native committed binding own
 			// this historical v1 projection, not today's mutable provider state.
-			out.Provider = sso.Provider{ID: original.RecordID, OrganizationID: p.request.OrganizationID, Protocol: providerProtocolOIDC, Version: 1, MappingVersion: mapping.Version, VerifiedDomains: []string{}}
+			out.Provider = sso.Provider{ID: original.RecordID, OrganizationID: p.request.OrganizationID, Protocol: p.request.providerProtocol(), Version: 1, MappingVersion: mapping.Version, VerifiedDomains: []string{}}
 			out.VerificationRequirementCount = uint32(len(p.request.Domains))
 		}
 		return out, providerError(ctx, err)
@@ -333,6 +333,9 @@ func (p *ProviderContributor) requestContext(b kernel.RequestKeyPreparationBindi
 	owner, profile := "sso/provider-registration", "static-disabled-v1"
 	if p.browserRegistration != nil {
 		profile = "original-cookie-static-oidc-registration-v1"
+		if p.request.providerProtocol() == providerProtocolOAuth2 {
+			profile = "original-cookie-static-oauth2-registration-v1"
+		}
 	}
 	if p.discoveredRegistration != nil {
 		profile = "original-cookie-discovered-oidc-registration-v1"
