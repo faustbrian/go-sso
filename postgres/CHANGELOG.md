@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Enable a selected static OIDC provider from fresh original browser
+  authority. Preserve the first primary readiness observations in the
+  existing keyed mapping and never renew them during retries.
+
 - Select ordinary keyed enforcement activation and deactivation under current
   native organization and recovery-readiness authority. Recover only the
   original successor bound to the prepared request.

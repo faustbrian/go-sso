@@ -51,6 +51,7 @@ type ProviderContributor struct {
 	service       *ProviderService
 	update        *sso.ProviderUpdateRequest
 	enable        *providerEnable
+	browserEnable *ProviderEnableBrowserRequest
 	disable       *providerDisable
 	deletion      *providerDeletion
 	request       providerCommandInput
@@ -312,6 +313,9 @@ func (p *ProviderContributor) requestContext(b kernel.RequestKeyPreparationBindi
 	}
 	if p.enable != nil {
 		owner, profile = "sso/provider-enable", "static-oidc-enable-v1"
+		if p.browserEnable != nil {
+			profile = "original-cookie-static-oidc-enable-v1"
+		}
 		if p.request.providerProtocol() == providerProtocolOAuth2 {
 			profile = "static-oauth2-enable-v1"
 		}
@@ -374,6 +378,8 @@ func (p *ProviderContributor) PrepareRequestKey(ctx context.Context, b kernel.Re
 		plain, err = json.Marshal(storedProviderDeletionBinding{Binding: providerStoredBinding(p.binding), ExpectedVersion: p.beforeVersion()})
 	} else if p.disable != nil {
 		plain, err = json.Marshal(p.disable.storedBinding(providerStoredBinding(p.binding)))
+	} else if p.browserEnable != nil {
+		plain, err = json.Marshal(storedProviderEnableBrowserBinding{Binding: providerStoredBinding(p.binding), Credential: p.enable.credential, Proof: p.enable.proof})
 	} else {
 		plain, err = json.Marshal(providerStoredBinding(p.binding))
 	}
@@ -410,6 +416,9 @@ func (p *ProviderContributor) prepare(ctx context.Context, b kernel.RequestKeyPr
 		}
 	} else if p.enable != nil {
 		provider = identity.SubjectID(p.enable.request.ProviderID)
+		if err := p.observeProviderEnableBrowserReadiness(ctx); err != nil {
+			return err
+		}
 		if err := p.prepareEnable(ctx); err != nil {
 			return err
 		}
@@ -530,6 +539,9 @@ func (p *ProviderContributor) RestoreRequestKey(ctx context.Context, b kernel.Re
 }
 
 func (p *ProviderContributor) decodeStoredProviderBinding(plain []byte) (identity.CommandBinding, error) {
+	if p.browserEnable != nil {
+		return p.restoreProviderEnableBrowserBinding(plain)
+	}
 	var binding providerStoredBinding
 	var canonical []byte
 	if p.deletion != nil {

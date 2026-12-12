@@ -235,18 +235,28 @@ func (s *ProviderService) ProviderEnable(ctx context.Context, r sso.ProviderEnab
 	}
 	p := &ProviderContributor{service: s, request: providerCommandInput{OrganizationID: s.updateOrganization, protocol: protocol}, admission: a, intent: intent, enable: &selected}
 	defer func() { clear(p.configuration); clear(selected.predecessor.configuration) }()
-	if err = s.composeProvider(p); err != nil {
+	return s.executeProviderEnable(ctx, p, r.IdempotencyKey)
+}
+
+func (s *ProviderService) executeProviderEnable(ctx context.Context, p *ProviderContributor, key identity.IdempotencyKey) (sso.ProviderEnableResult, error) {
+	var out sso.ProviderEnableResult
+	if err := s.composeProvider(p); err != nil {
 		return out, err
 	}
-	bound, _ := a.session.Session.Bindings()
+	bound, _ := p.admission.session.Session.Bindings()
 	op := p.operation()
 	registration := kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: op}
 	scope := kernel.RequestKeyScope{TenantID: s.authentication.TenantID, ActorID: identity.ActorID(bound.UserID), ActorKind: authorization.SubjectUser, Method: "POST", RouteID: op.OperationID}
 	caller := s.kernelDecision(bound.UserID, "identity.request-admission", op.OperationID)
 	caller.Request.Action = authorization.Action(op.OperationID)
-	keyBinding, retained, err := p.coordinator.ResolvePreparedRequestKey(ctx, scope, r.IdempotencyKey, intent, caller, registration, p)
+	keyBinding, retained, err := p.coordinator.ResolvePreparedRequestKey(ctx, scope, key, p.intent, caller, registration, p)
 	defer clear(retained)
 	if err != nil {
+		if p.browserEnable != nil {
+			if _, disclosureErr := s.admitEnable(ctx); disclosureErr != nil {
+				return sso.ProviderEnableResult{}, providerEnableBrowserDisclosureError(ctx, disclosureErr)
+			}
+		}
 		if p.failure != nil {
 			return out, p.failure
 		}
@@ -267,16 +277,24 @@ func (s *ProviderService) ProviderEnable(ctx context.Context, r sso.ProviderEnab
 			out.Completion, err = p.coordinator.ExecutePreparedFeature(ctx, p.command, plan)
 		}
 	}
+	if p.browserEnable != nil {
+		if _, disclosureErr := s.admitEnable(ctx); disclosureErr != nil {
+			return sso.ProviderEnableResult{}, providerEnableBrowserDisclosureError(ctx, disclosureErr)
+		}
+	}
 	if out.Completion.Outcome != identity.CommitOutcomeCommitted {
 		return out, providerError(ctx, err)
 	}
-	if _, err = s.admitEnable(ctx); err != nil {
-		// Disclosure denial does not undo the coordinator's acknowledged commit.
-		return out, err
+	if p.browserEnable == nil {
+		if _, err = s.admitEnable(ctx); err != nil {
+			// Direct bearer callers retain the acknowledged commit outcome.
+			return out, err
+		}
 	}
+	r := p.enable.request
 	if out.Completion.Binding != original || out.Completion.Feature == nil || out.Completion.Feature.Operation != op || out.Completion.Feature.BeforeVersion != r.ExpectedVersion || out.Completion.Feature.AfterVersion != r.ExpectedVersion+1 {
 		return sso.ProviderEnableResult{}, sso.ErrUnavailable
 	}
-	out.Provider, err = s.readEnableReceipt(ctx, original, protocol, proof.Domain, out.Completion.Feature.AfterVersion)
+	out.Provider, err = s.readEnableReceipt(ctx, original, p.request.providerProtocol(), p.enable.proof.Domain, out.Completion.Feature.AfterVersion)
 	return out, err
 }
