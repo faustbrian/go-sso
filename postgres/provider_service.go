@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -389,24 +388,9 @@ func (s *ProviderService) ProviderList(ctx context.Context, r sso.ProviderListRe
 }
 
 func validateProviderRequest(r sso.ProviderRegisterOidcRequest) error {
-	metadata, err := r.StaticMetadata.Spec()
 	_, commandErr := identity.ParseCommandID(string(r.CommandID))
-	if err != nil || !providerID(r.OrganizationID) || commandErr != nil || r.Issuer != metadata.Issuer || r.DiscoveryURL.String() != "" || len(r.Domains) < 1 || len(r.Domains) > 128 {
+	if commandErr != nil || r.DiscoveryURL.String() != "" {
 		return sso.ErrInvalidInput
 	}
-	if _, err = r.Mapping.Spec(); err != nil {
-		return sso.ErrInvalidInput
-	}
-	seen := make(map[string]bool, len(r.Domains))
-	for _, domain := range r.Domains {
-		canonical, err := organization.CanonicalDomain(domain)
-		if err != nil || canonical != domain || seen[domain] {
-			return sso.ErrInvalidInput
-		}
-		seen[domain] = true
-	}
-	if strings.TrimSpace(r.Issuer) != r.Issuer {
-		return sso.ErrInvalidInput
-	}
-	return nil
+	return validateProviderRegistrationShape(r.OrganizationID, r.Issuer, r.StaticMetadata, r.Domains, r.Mapping)
 }

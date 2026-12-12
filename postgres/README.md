@@ -1596,6 +1596,13 @@ changed keyed input conflicts. An acknowledged mapping with no command journal
 remains `Unknown`, never permission to execute afresh. Unknown returns no provider
 metadata. Current organization disclosure authority is required for recovery.
 
+`NewProviderRegistrationBrowserService` selects the original password cookie
+and CSRF for this static profile. It uses a dedicated current organization
+registration authorization owner. The request supplies the operation key and
+static metadata, not an organization or command override. The coordinator
+allocates the original command, and replay observes that command without
+rerunning registration or extending an active pending lease.
+
 `ProviderGet` and `ProviderList` expose detached nonsecret metadata only; they
 never open the encrypted configuration. Lists use the scoped primary index,
 opaque ID cursor and limits of 1 through 100. Current authority is checked before

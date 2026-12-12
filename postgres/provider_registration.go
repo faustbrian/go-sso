@@ -48,25 +48,26 @@ func providerOperation() identity.FeatureOperation {
 // the existing coordinator and never begins, commits or retains a transaction.
 // It implements the open native interfaces, not a competing command journal.
 type ProviderContributor struct {
-	service       *ProviderService
-	update        *sso.ProviderUpdateRequest
-	enable        *providerEnable
-	browserEnable *ProviderEnableBrowserRequest
-	disable       *providerDisable
-	deletion      *providerDeletion
-	request       providerCommandInput
-	admission     providerAdmission
-	intent        identity.RequestIntent
-	binding       identity.CommandBinding
-	command       identity.Command
-	counter       kernel.CommandCounterPlan
-	registry      *kernel.ContributorRegistry
-	coordinator   *kernel.Coordinator
-	commitment    [32]byte
-	configuration []byte
-	outputHash    [32]byte
-	generation    uint64
-	failure       error
+	service             *ProviderService
+	update              *sso.ProviderUpdateRequest
+	enable              *providerEnable
+	browserEnable       *ProviderEnableBrowserRequest
+	browserRegistration *ProviderRegistrationBrowserService
+	disable             *providerDisable
+	deletion            *providerDeletion
+	request             providerCommandInput
+	admission           providerAdmission
+	intent              identity.RequestIntent
+	binding             identity.CommandBinding
+	command             identity.Command
+	counter             kernel.CommandCounterPlan
+	registry            *kernel.ContributorRegistry
+	coordinator         *kernel.Coordinator
+	commitment          [32]byte
+	configuration       []byte
+	outputHash          [32]byte
+	generation          uint64
+	failure             error
 }
 
 var _ kernel.FeaturePreparationContributor = (*ProviderContributor)(nil)
@@ -171,28 +172,32 @@ func (s *ProviderService) registerDisabledProvider(ctx context.Context, r provid
 	if err != nil || len(configuration) > providerConfigurationMaximumBytes {
 		return out, sso.ErrInvalidInput
 	}
-	intentHash := sha256.Sum256(configuration)
-	intent, err := identity.NewRequestIntent([]identity.FeatureField{
-		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.OrganizationID}},
-		{Name: "command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.CommandID)}},
-		{Name: "configuration", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: intentHash[:]}},
-		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.config.PolicyID}},
-	})
+	intent, err := s.providerRegistrationIntent(r, configuration, false)
 	if err != nil {
 		return out, sso.ErrInvalidInput
 	}
 	p := &ProviderContributor{service: s, request: r, admission: a, intent: intent, configuration: configuration}
-	if err = s.composeProvider(p); err != nil {
+	return s.executeProviderRegistration(ctx, p, key)
+}
+
+func (s *ProviderService) executeProviderRegistration(ctx context.Context, p *ProviderContributor, key identity.IdempotencyKey) (providerRegistrationResult, error) {
+	var out providerRegistrationResult
+	if err := s.composeProvider(p); err != nil {
 		return out, err
 	}
-	bound, _ := a.session.Session.Bindings()
+	bound, _ := p.admission.session.Session.Bindings()
 	op := p.operation()
 	scope := kernel.RequestKeyScope{TenantID: s.authentication.TenantID, ActorID: identity.ActorID(bound.UserID), ActorKind: authorization.SubjectUser, Method: "POST", RouteID: op.OperationID}
 	caller := s.kernelDecisionFor(bound.UserID, "identity.request-admission", op.OperationID, op.OperationID)
 	registration := kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: op}
-	keyBinding, wire, err := p.coordinator.ResolvePreparedRequestKey(ctx, scope, key, intent, caller, registration, p)
+	keyBinding, wire, err := p.coordinator.ResolvePreparedRequestKey(ctx, scope, key, p.intent, caller, registration, p)
 	defer clear(wire)
 	if err != nil {
+		if p.browserRegistration != nil {
+			if disclosureErr := p.browserRegistration.requireCurrentDisclosure(ctx); disclosureErr != nil {
+				return providerRegistrationResult{}, disclosureErr
+			}
+		}
 		if p.failure != nil {
 			return out, providerError(ctx, p.failure)
 		}
@@ -211,6 +216,23 @@ func (s *ProviderService) registerDisabledProvider(ctx context.Context, r provid
 			out.Completion, err = p.coordinator.ExecutePreparedFeature(ctx, p.command, plan)
 		}
 	}
+	if p.browserRegistration != nil {
+		if disclosureErr := p.browserRegistration.requireCurrentDisclosure(ctx); disclosureErr != nil {
+			return providerRegistrationResult{}, disclosureErr
+		}
+		if out.Completion.Outcome == identity.CommitOutcomeCommitted {
+			if out.Completion.Binding != original || out.Completion.Feature == nil || out.Completion.Feature.Operation != op || out.Completion.Feature.BeforeVersion != 0 || out.Completion.Feature.AfterVersion != 1 {
+				return providerRegistrationResult{}, sso.ErrUnavailable
+			}
+			mapping, _ := p.request.Mapping.Spec()
+			// The authenticated original intent and native committed binding own
+			// this historical v1 projection, not today's mutable provider state.
+			out.Provider = sso.Provider{ID: original.RecordID, OrganizationID: p.request.OrganizationID, Protocol: providerProtocolOIDC, Version: 1, MappingVersion: mapping.Version, VerifiedDomains: []string{}}
+			out.VerificationRequirementCount = uint32(len(p.request.Domains))
+		}
+		return out, providerError(ctx, err)
+	}
+	r := p.request
 	if out.Completion.Outcome == identity.CommitOutcomeCommitted {
 		var mappingText string
 		var pending int32
@@ -308,6 +330,9 @@ func (p *ProviderContributor) requestContext(b kernel.RequestKeyPreparationBindi
 	}
 	digest := sha256.Sum256(frame)
 	owner, profile := "sso/provider-registration", "static-disabled-v1"
+	if p.browserRegistration != nil {
+		profile = "original-cookie-static-oidc-registration-v1"
+	}
 	if p.update != nil {
 		owner, profile = "sso/provider-update", "static-disabled-update-v1"
 	}
@@ -365,6 +390,7 @@ func (p *ProviderContributor) PrepareRequestKey(ctx context.Context, b kernel.Re
 		return nil, sso.ErrInvalidInput
 	}
 	p.bindProviderUpdateBrowserCommand(b)
+	p.bindProviderRegistrationBrowserCommand(b)
 	if err := p.prepare(ctx, b); err != nil {
 		p.failure = err
 		return nil, err
@@ -513,6 +539,7 @@ func (p *ProviderContributor) RestoreRequestKey(ctx context.Context, b kernel.Re
 		return identity.CommandBinding{}, err
 	}
 	p.bindProviderUpdateBrowserCommand(b)
+	p.bindProviderRegistrationBrowserCommand(b)
 	correlation := p.request.CommandID
 	if p.enable != nil {
 		correlation = b.Admission.CommandID
@@ -640,7 +667,7 @@ func (p *ProviderContributor) admitProvider(ctx context.Context, w kernel.Work, 
 	}
 	a := p.admission
 	config := p.service.config
-	return requireProviderAdminSessionWithFence(ctx, w, p, c, config, a, p.binding, p.enable != nil || p.disable != nil, deletionWriteLock)
+	return requireProviderAdminSessionWithFence(ctx, w, p, c, config, a, p.binding, p.enable != nil || p.disable != nil || p.browserRegistration != nil, deletionWriteLock)
 }
 
 func requireProviderAdminSession(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, c identity.Command, config ProviderServiceConfig, a providerAdmission, binding identity.CommandBinding, fresh bool) error {

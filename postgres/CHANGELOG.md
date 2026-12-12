@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add static OIDC registration from an original password browser session.
+  Bind the operation key to one disabled provider under fresh organization
+  authority; keep the existing direct bearer path unchanged.
+
 - Add static OAuth2 browser provider enablement with current original
   session and explicit disable authorization. Preserve OIDC key custody.
 
