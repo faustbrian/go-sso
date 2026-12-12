@@ -91,23 +91,44 @@ func (p POSTResponseProfile) bindAssertion(assertion *xdm.Node, binding postResp
 }
 
 func (p POSTResponseProfile) bindConditions(n *xdm.Node, now time.Time) (time.Time, bool) {
-	// Exact selected audience, with one explicit restriction (Core §2.5.1.4).
 	begin, beforeOK := parseSAMLTime(samlAttr(n, "NotBefore"))
 	expires, afterOK := parseSAMLTime(samlAttr(n, "NotOnOrAfter"))
 	if n.NumAttrs() != 2 || !beforeOK || !afterOK || !begin.Before(expires) ||
 		now.Add(p.skew).Before(begin) || !now.Before(expires.Add(p.skew)) {
 		return time.Time{}, false
 	}
-	children, ok := samlElementChildren(n, 1)
-	if !ok || len(children) != 1 || !samlElement(children[0], samlAssertionNS, "AudienceRestriction") || children[0].NumAttrs() != 0 {
+	restrictions, ok := samlElementChildren(n, maximumSAMLXMLNodes)
+	if !ok || len(restrictions) == 0 {
 		return time.Time{}, false
 	}
-	audiences, ok := samlElementChildren(children[0], 1)
-	if !ok || len(audiences) != 1 || !samlElement(audiences[0], samlAssertionNS, "Audience") || audiences[0].NumAttrs() != 0 {
-		return time.Time{}, false
+	// Core §2.5.1.4 permits any audience within each restriction, but every
+	// restriction must independently permit the exact configured SP entity ID.
+	for _, restriction := range restrictions {
+		if !samlElement(restriction, samlAssertionNS, "AudienceRestriction") || restriction.NumAttrs() != 0 {
+			return time.Time{}, false
+		}
+		audiences, ok := samlElementChildren(restriction, maximumSAMLXMLNodes)
+		if !ok || len(audiences) == 0 {
+			return time.Time{}, false
+		}
+		matchesSP := false
+		for _, audience := range audiences {
+			if !samlElement(audience, samlAssertionNS, "Audience") || audience.NumAttrs() != 0 {
+				return time.Time{}, false
+			}
+			value, ok := samlSimpleText(audience, maximumEndpointBytes)
+			if !ok {
+				return time.Time{}, false
+			}
+			if value == p.sp {
+				matchesSP = true
+			}
+		}
+		if !matchesSP {
+			return time.Time{}, false
+		}
 	}
-	value, ok := samlSimpleText(audiences[0], maximumEndpointBytes)
-	return expires, ok && value == p.sp
+	return expires, true
 }
 
 type samlNameID struct{ value, format, nameQualifier, spNameQualifier string }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Accept multiple signed audience values and audience restrictions in both
+  login profiles when every restriction permits the exact configured SP
+  entity ID. Preserve the existing signature, XML, binding and expiry checks.
+
 - Expose the authenticated Assertion IssueInstant and support opt-in, exact
   boolean role observations. The protocol adapter does not assign roles or
   infer trust from those observations.

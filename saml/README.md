@@ -85,6 +85,14 @@ and the original request and validity cutoffs are required. Unsolicited
 responses, encrypted assertions and single logout are not accepted by this
 SP-initiated profile.
 
+Both login profiles accept multiple signed `Audience` values within an
+`AudienceRestriction` when one equals the configured SP entity ID exactly.
+Every restriction must independently contain that exact ID, as specified by
+[SAML Core §2.5.1.4](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=24).
+Empty restrictions or audience values remain invalid. This compatibility does
+not change the signature profile, XML bounds, route or time checks, or replay
+ownership.
+
 `Evidence` explicitly returns the selected subject, exact Response/Assertion
 ID pair, and earliest verified cutoff. The native coordinator must reserve
 both IDs and consume the original browser correlation before issuing a
