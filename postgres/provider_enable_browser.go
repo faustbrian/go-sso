@@ -88,7 +88,8 @@ func (r ProviderEnableBrowserRequest) validate() error {
 
 // ProviderEnableBrowserService exposes one configured native static provider
 // enablement profile. The original constructor selects OIDC; the separate
-// OAuth2 constructor selects only OAuth2, never mixed-profile request routing.
+// OAuth2 and SAML constructors select only their named protocol, never
+// mixed-profile request routing.
 // Each invocation, including recovery, reauthenticates original cookie/CSRF
 // custody and current fresh organization authority. Readiness is selected on
 // this pool's primary only for the existing native missing-key preparation.
@@ -184,6 +185,12 @@ func (s *ProviderEnableBrowserService) ProviderEnable(ctx context.Context, r Pro
 		}
 		protocol = providerProtocolOAuth2
 	}
+	if s.protocol == providerProtocolSAML {
+		if provider.samlOrigin == "" || provider.samlValidator == nil || provider.samlSigningValidator == nil || provider.disableAuthorization == nil {
+			return sso.ProviderEnableResult{}, sso.ErrForbidden
+		}
+		protocol = providerProtocolSAML
+	}
 	ctx, cancel := context.WithTimeout(ctx, provider.config.MaximumDuration)
 	defer cancel()
 	a, err := provider.admitEnable(ctx)
@@ -223,6 +230,9 @@ func (s *ProviderService) providerEnableBrowserIntentForProtocol(r ProviderEnabl
 	if protocol == providerProtocolOAuth2 {
 		transportProfile = "original-cookie-static-oauth2-enable-v1"
 	}
+	if protocol == providerProtocolSAML {
+		transportProfile = "original-cookie-static-saml-enable-v1"
+	}
 	profile := s.config.Profile
 	// Admission profiles deliberately reject implicit serialization. Bind only
 	// the explicit trusted profile identity; session epochs remain fresh fences,
@@ -236,7 +246,7 @@ func (s *ProviderService) providerEnableBrowserIntentForProtocol(r ProviderEnabl
 		return identity.RequestIntent{}, sso.ErrInvalidInput
 	}
 	digest := sha256.Sum256(frame)
-	intent, err := identity.NewRequestIntent([]identity.FeatureField{
+	fields := []identity.FeatureField{
 		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.updateOrganization}},
 		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
 		{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(r.ExpectedVersion, 10)}},
@@ -245,7 +255,11 @@ func (s *ProviderService) providerEnableBrowserIntentForProtocol(r ProviderEnabl
 		{Name: "admission-profile", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: digest[:]}},
 		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.config.PolicyID}},
 		{Name: "policy-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(s.config.PolicyVersion, 10)}},
-	})
+	}
+	if protocol == providerProtocolSAML {
+		fields = append(fields, identity.FeatureField{Name: "saml-origin", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.samlOrigin}})
+	}
+	intent, err := identity.NewRequestIntent(fields)
 	if err != nil {
 		return identity.RequestIntent{}, sso.ErrInvalidInput
 	}
@@ -270,20 +284,33 @@ func (p *ProviderContributor) observeProviderEnableBrowserReadiness(ctx context.
 	if err != nil {
 		return err
 	}
-	credential, err := providerEnableBrowserCredentialCheckpoint(protocol, sso.CredentialCheckpointBinding{
-		TenantID: s.authentication.TenantID, OrganizationID: organization.ID(s.updateOrganization), ProviderID: r.ProviderID,
-		ProviderVersion: r.ExpectedVersion, Generation: current.credentialGeneration, ObservedAt: p.admission.verified, ExpiresAt: p.admission.until.UTC().Truncate(time.Microsecond),
-	})
+	credential, err := p.newProviderEnableBrowserCheckpoint(current)
 	if err != nil {
+		return sso.ErrForbidden
+	}
+	binding, _ := credential.Bindings()
+	if protocol == providerProtocolSAML && !s.config.Clock.Now().Before(binding.ExpiresAt) {
 		return sso.ErrForbidden
 	}
 	request := sso.ProviderEnableRequest{ProviderID: r.ProviderID, ExpectedVersion: r.ExpectedVersion, DomainProofCheckpoint: sso.DomainProofCheckpoint{Key: organization.DomainProofKey(proof), ProofVersion: proof.ProofVersion}, CredentialCheckpoint: credential, IdempotencyKey: r.Key}
 	if request.Validate() != nil {
 		return sso.ErrForbidden
 	}
-	binding, _ := credential.Bindings()
 	p.enable.request, p.enable.credential, p.enable.proof = request, binding, proof
 	return nil
+}
+
+func (p *ProviderContributor) newProviderEnableBrowserCheckpoint(current providerEnablePredecessor) (sso.CredentialCheckpoint, error) {
+	s, r := p.service, *p.browserEnable
+	protocol := p.request.providerProtocol()
+	cutoff := p.admission.until
+	if protocol == providerProtocolSAML && current.signerExpiresAt.Before(cutoff) {
+		cutoff = current.signerExpiresAt
+	}
+	return providerEnableBrowserCredentialCheckpoint(protocol, sso.CredentialCheckpointBinding{
+		TenantID: s.authentication.TenantID, OrganizationID: organization.ID(s.updateOrganization), ProviderID: r.ProviderID,
+		ProviderVersion: r.ExpectedVersion, Generation: current.credentialGeneration, ObservedAt: p.admission.verified, ExpiresAt: cutoff.UTC().Truncate(time.Microsecond),
+	})
 }
 
 type storedProviderEnableBrowserBinding struct {
@@ -295,6 +322,9 @@ type storedProviderEnableBrowserBinding struct {
 func providerEnableBrowserCredentialCheckpoint(protocol string, binding sso.CredentialCheckpointBinding) (sso.CredentialCheckpoint, error) {
 	if protocol == providerProtocolOAuth2 {
 		return sso.NewOAuth2CredentialCheckpoint(binding)
+	}
+	if protocol == providerProtocolSAML {
+		return sso.NewSAMLCredentialCheckpoint(binding)
 	}
 	return sso.NewCredentialCheckpoint(binding)
 }

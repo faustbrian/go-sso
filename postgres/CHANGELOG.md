@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Enable an explicitly selected static SAML provider through the original
+  authorized browser. Preserve exact signer and verified-domain checkpoints,
+  including the original certificate cutoff, across keyed recovery.
+
 - Register an explicitly selected static SAML provider through the original
   authorized browser. Exact recovery returns the same disabled provider and
   pending domain requirements without issuing signer-backed metadata.
