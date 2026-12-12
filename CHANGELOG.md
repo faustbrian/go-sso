@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Validate explicit static SAML registration configuration before command
+  admission, without changing direct registration or native DER validation.
+
 - Validate static OAuth2 registration configuration before command admission.
   Direct registration still requires the original command, organization, and
   retry key.

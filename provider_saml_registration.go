@@ -212,8 +212,19 @@ func (r ProviderRegisterSamlRequest) Validate() error {
 	if _, err := identity.ParseCommandID(string(r.CommandID)); err != nil {
 		return ErrInvalidInput
 	}
-	if !providerClaimName(r.OrganizationID) || r.IdempotencyKey == (identity.IdempotencyKey{}) ||
-		r.Configuration.spec.EntityID == "" || len(r.Domains) == 0 || len(r.Domains) > 128 {
+	if !providerClaimName(r.OrganizationID) || r.IdempotencyKey == (identity.IdempotencyKey{}) {
+		return ErrInvalidInput
+	}
+	return r.ValidateConfiguration()
+}
+
+// ValidateConfiguration checks the complete structural SAML configuration,
+// mapping and pending domains before a native command exists. It ignores
+// CommandID, OrganizationID and IdempotencyKey and supplies no command custody
+// or authority. Direct command callers must still use Validate. DER/key/profile
+// validation remains the selected native SAML owner's responsibility; no I/O occurs.
+func (r ProviderRegisterSamlRequest) ValidateConfiguration() error {
+	if r.Configuration.spec.EntityID == "" || len(r.Domains) == 0 || len(r.Domains) > 128 {
 		return ErrInvalidInput
 	}
 	if _, err := r.Mapping.Spec(); err != nil {

@@ -68,6 +68,35 @@ func TestSAMLRegistrationIntentPreservesExplicitConfiguration(t *testing.T) {
 	}
 }
 
+func TestSAMLRegistrationConfigurationValidatesBeforeCommandAdmission(t *testing.T) {
+	r := samlRegistration(t)
+	r.CommandID, r.OrganizationID, r.IdempotencyKey = "", "", identity.IdempotencyKey{}
+	if err := r.ValidateConfiguration(); err != nil {
+		t.Fatal("complete SAML configuration required fabricated command custody", err)
+	}
+	if err := r.Validate(); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("shape validation supplied direct command authority", err)
+	}
+	for name, change := range map[string]func(*sso.ProviderRegisterSamlRequest){
+		"configuration":     func(r *sso.ProviderRegisterSamlRequest) { r.Configuration = sso.SAMLConfiguration{} },
+		"mapping":           func(r *sso.ProviderRegisterSamlRequest) { r.Mapping = sso.AttributeMapping{} },
+		"domains":           func(r *sso.ProviderRegisterSamlRequest) { r.Domains = nil },
+		"canonical domains": func(r *sso.ProviderRegisterSamlRequest) { r.Domains = []string{"Example.COM"} },
+		"distinct domains":  func(r *sso.ProviderRegisterSamlRequest) { r.Domains = []string{"example.com", "example.com"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := r
+			change(&candidate)
+			if err := candidate.ValidateConfiguration(); !errors.Is(err, sso.ErrInvalidInput) {
+				t.Fatal("commandless validation accepted an incomplete SAML profile", err)
+			}
+		})
+	}
+	if err := (sso.ProviderRegisterSamlRequest{}).ValidateConfiguration(); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("zero SAML profile passed commandless validation", err)
+	}
+}
+
 func TestSAMLConfigurationOwnsDetachedCertificateCopies(t *testing.T) {
 	spec := samlRegistrationSpec()
 	config, err := sso.NewSAMLConfiguration(spec)
