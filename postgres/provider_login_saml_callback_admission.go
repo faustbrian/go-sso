@@ -81,27 +81,22 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 	if err != nil {
 		return samlCallbackAdmission{}, err
 	}
-	lookup, err := sso.NewDomainRouteRequest(s.config.TenantID, configured.Domain, configured.ProviderID)
-	if err != nil {
-		return samlCallbackAdmission{}, sso.ErrForbidden
-	}
-	route, err := s.router.RouteSAML(ctx, lookup)
+	material, err := s.readProviderSAMLCallbackMaterial(ctx, found, original, authority, configured)
 	if err != nil {
 		return samlCallbackAdmission{}, err
 	}
-	profile, err := s.router.readProviderSAMLLoginProfile(ctx, route, configured)
-	if err != nil {
-		return samlCallbackAdmission{}, err
+	if !material.enabled && roleSync != nil {
+		if _, writesRoles := roleSync.mappings[r.ProviderID]; writesRoles {
+			return samlCallbackAdmission{}, sso.ErrForbidden
+		}
 	}
-	current, err := route.Bindings()
-	selectedProfile := providerLoginProfile{protocol: providerProtocolSAML, saml: &profile,
-		issuer: profile.configuration.EntityID, authorizationEndpoint: profile.configuration.RedirectEndpoint}
-	if err != nil || !original.matchesSelectedRoute(current, selectedProfile) || profile.acsURL != acs || original.ProtocolRedirectURI != acs {
+	profile := material.profile
+	if profile.acsURL != acs || original.ProtocolRedirectURI != acs {
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
-	// A current route checks eligibility only. It cannot renew the original
-	// lookup, proof, browser or callback window.
-	authority.deadline = earlierLoginTime(authority.deadline, current.ValidUntil)
+	// Original SP callback material is not a new route. Its signer cutoff may
+	// shorten, but never renew, the original lookup, proof or browser window.
+	authority.deadline = earlierLoginTime(authority.deadline, material.validUntil)
 	now = s.router.config.Clock.Now().UTC()
 	if !validProviderLoginCallbackMaterialInput(found, original, authority, now) {
 		return samlCallbackAdmission{}, sso.ErrForbidden

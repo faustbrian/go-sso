@@ -38,14 +38,16 @@ const providerOAuth2LoginCallbackDispositionFenceSQL = `WITH eligible_provider A
 )
 SELECT enabled FROM eligible_provider WHERE clock_timestamp() < $7::timestamptz`
 
-// SAML never drains a disabled installation or borrows another protocol's
-// current provider, even when its other version bindings happen to match.
+// Original linked-member SAML callbacks may finish through their exact native
+// disable-drain successor. The later receipt read must authenticate that SAML
+// command, and role-writing callbacks still require an enabled installation.
 const providerSAMLLoginCallbackDispositionFenceSQL = `WITH eligible_provider AS MATERIALIZED (
  SELECT p.enabled FROM sso_providers.providers p
  JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id)
  WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND p.protocol='saml'
  AND c.generation=$5::numeric AND COALESCE(p.metadata_mapping_version,p.mapping_version)=$6::numeric
- AND p.enabled AND p.metadata_version=$4::numeric AND p.enablement_credential_generation=$5::numeric
+ AND ((p.enabled AND p.metadata_version=$4::numeric AND p.enablement_credential_generation=$5::numeric)
+  OR (NOT p.enabled AND p.metadata_version=$4::numeric+1))
  FOR SHARE OF p
 )
 SELECT enabled FROM eligible_provider WHERE clock_timestamp() < $7::timestamptz`
@@ -82,7 +84,7 @@ func requireProviderLoginCallbackDispositionAt(ctx context.Context, work kernel.
 	if found.Row.Protocol == providerProtocolOAuth2 {
 		fence, allowDrain = providerOAuth2LoginCallbackDispositionFenceSQL, false
 	} else if found.Row.Protocol == providerProtocolSAML {
-		fence, allowDrain = providerSAMLLoginCallbackDispositionFenceSQL, false
+		fence = providerSAMLLoginCallbackDispositionFenceSQL
 	}
 	rows, err := work.Query(ctx, fence, args...)
 	if err != nil {
@@ -193,7 +195,7 @@ func validProviderLoginCallbackDisableBinding(row providerLoginRowIdentity, comm
 		return false
 	}
 	binding := identity.CommandBinding(stored)
-	disable := ProviderContributor{disable: &providerDisable{}}
+	disable := ProviderContributor{disable: &providerDisable{}, request: providerCommandInput{protocol: row.Protocol}}
 	return binding.ValidateFor(disable.operation()) == nil && string(binding.CommandID) == command &&
 		binding.TenantID == row.TenantID && binding.RecordID == row.ProviderID &&
 		binding.ActorKind == authorization.SubjectUser && binding.UserID != "" && binding.ActorID == identity.ActorID(binding.UserID)

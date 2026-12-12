@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let an already-started SP-linked SAML login complete after its exact
+  provider drain. A revoke or changed authority still denies completion,
+  and neither disposition permits a new start.
+
 - Disable a static SAML provider through the original authorized browser.
   Preserve the exact canonical drain/revoke disposition and historical result
   on repeat without requiring a usable signer or changing its custody.

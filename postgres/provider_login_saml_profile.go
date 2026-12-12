@@ -83,10 +83,21 @@ func (r *ProviderRouter) readProviderSAMLLoginProfile(ctx context.Context, route
 		version, strconv.FormatUint(configured.CredentialGeneration, 10), strconv.FormatUint(configured.MappingVersion, 10)).Scan(&issuerDigest, &wire); err != nil {
 		return providerSAMLLoginProfile{}, providerError(ctx, err)
 	}
+	profile, err := r.openProviderSAMLLoginProfile(ctx, string(proof.TenantID), configured, version, issuerDigest, wire)
+	if err != nil {
+		return providerSAMLLoginProfile{}, err
+	}
+	if !r.config.Clock.Now().Before(binding.ValidUntil) {
+		return providerSAMLLoginProfile{}, sso.ErrForbidden
+	}
+	return profile, nil
+}
+
+func (r *ProviderRouter) openProviderSAMLLoginProfile(ctx context.Context, tenant string, configured StaticSAMLLoginProfile, version string, issuerDigest, wire []byte) (providerSAMLLoginProfile, error) {
 	if len(issuerDigest) != sha256.Size || len(wire) == 0 || len(wire) > providerConfigurationEnvelopeMaximumBytes {
 		return providerSAMLLoginProfile{}, sso.ErrUnavailable
 	}
-	aad, err := envelope.NewContext(map[string]string{"owner": "sso/provider", "tenant": string(proof.TenantID),
+	aad, err := envelope.NewContext(map[string]string{"owner": "sso/provider", "tenant": tenant,
 		"organization": string(configured.OrganizationID), "provider": string(configured.ProviderID),
 		"protocol": providerProtocolSAML, "purpose": "static-configuration", "version": version})
 	if err != nil {
@@ -107,9 +118,6 @@ func (r *ProviderRouter) readProviderSAMLLoginProfile(ctx context.Context, route
 	}
 	if err := ctx.Err(); err != nil {
 		return providerSAMLLoginProfile{}, err
-	}
-	if !r.config.Clock.Now().Before(binding.ValidUntil) {
-		return providerSAMLLoginProfile{}, sso.ErrForbidden
 	}
 	return profile, nil
 }

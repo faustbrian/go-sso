@@ -348,7 +348,7 @@ func (p *providerLoginCallbackPhase) checkProviderCurrent(ctx context.Context, w
 	if err := p.service.router.organizations.RequireCredentialAuthority(ctx, work, p, owner); err != nil {
 		return err
 	}
-	if p.oauth2 != nil || p.execution.jit != nil {
+	if p.oauth2 != nil || p.execution.jit != nil || (p.saml != nil && p.saml.admitted.roles != nil) {
 		return requireProviderLoginCallbackDispositionAt(ctx, work, p.found, p.execution.validUntil, false)
 	}
 	return requireProviderLoginCallbackDisposition(ctx, work, p.found, p.execution.validUntil)

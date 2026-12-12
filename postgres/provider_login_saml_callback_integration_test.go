@@ -60,6 +60,7 @@ type nativeSAMLCallbackFixture struct {
 	csrf       session.CSRFKey
 	calls      int
 	reject     bool
+	onVerified func()
 	callback   string
 	binary     []byte
 	expires    time.Time
@@ -155,6 +156,9 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 		}
 		if f.reject {
 			return ssopg.SAMLVerifiedResponse{}, sso.ErrForbidden
+		}
+		if f.onVerified != nil {
+			f.onVerified()
 		}
 		return ssopg.SAMLVerifiedResponse{ResponseID: nativeSAMLCallbackResponseID, AssertionID: nativeSAMLCallbackAssertionID,
 			ProviderSubject: nativeSAMLCallbackSubject, SubjectFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
