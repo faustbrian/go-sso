@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Disable a static SAML provider through the original authorized browser.
+  Preserve the exact canonical drain/revoke disposition and historical result
+  on repeat without requiring a usable signer or changing its custody.
+
 - Enable an explicitly selected static SAML provider through the original
   authorized browser. Preserve exact signer and verified-domain checkpoints,
   including the original certificate cutoff, across keyed recovery.

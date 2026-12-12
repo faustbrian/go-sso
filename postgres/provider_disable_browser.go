@@ -37,10 +37,10 @@ func (ProviderDisableBrowserConfig) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 
-// ProviderDisableBrowserService exposes only native static OIDC/OAuth2
+// ProviderDisableBrowserService exposes only native static OIDC/OAuth2/SAML
 // disablement. Every invocation, including recovery, reauthenticates original
 // cookie/CSRF custody and current fresh organization authority. It performs no
-// provider network I/O and exposes no SAML, delete, enable, policy or credential
+// provider network I/O and exposes no delete, enable, policy or credential
 // lifecycle operations. The service is safe for concurrent calls.
 type ProviderDisableBrowserService struct{ provider *ProviderService }
 
