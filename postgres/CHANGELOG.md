@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Accept a signed SAML Assertion in the selected native role-sync login when
+  every audience restriction includes the configured service provider.
+
 - Verify bounded discovery and optional disposal of the original terminal
   precondition PATCH input during SSO-managed SCIM deletion. Keep its original
   outcome, the winning update, local state and pending cascade intact.

@@ -156,7 +156,9 @@ func TestNativeSAMLRoleCallbackCommitsGrantSessionAndReplayOnce(t *testing.T) {
 		}
 	}
 	assertPermission(authorization.Deny)
-	x.callback.request.SAMLResponse = x.signedResponse(t, `<a:Attribute Name="`+nativeSAMLRoleClaim+`"><a:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:boolean">true</a:AttributeValue></a:Attribute>`)
+	spAudience := x.callback.start.inputs[0].SPEntityID
+	x.callback.request.SAMLResponse = x.signedResponse(t, `<a:Attribute Name="`+nativeSAMLRoleClaim+`"><a:AttributeValue xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:boolean">true</a:AttributeValue></a:Attribute>`,
+		[]string{"urn:example:analytics-sp", spAudience}, []string{spAudience, "urn:example:reporting-sp"})
 	before := nativeSAMLCallbackSuccessCounts(t, x.callback)
 	got, err := x.callback.completion.SigninCallback(f.ctx, x.callback.request)
 	if err != nil || got.Completion.Outcome != identity.CommitOutcomeCommitted || got.Issuance.CommitOutcome != identity.CommitOutcomeCommitted ||
@@ -405,7 +407,7 @@ WHERE start_command_id=$1`, started.TransactionID).Scan(&x.callback.callback, &x
 // The independent signing fixture follows SAML Core §§2.4.1.2, 2.5.1.2,
 // 3.2.2 and Profiles §4.1.4.3. Both signatures cover the exact attributes;
 // the SP's released verifier, not this helper, decides their meaning.
-func (x nativeSAMLRoleJourneyFixture) signedResponse(t *testing.T, attributes string) string {
+func (x nativeSAMLRoleJourneyFixture) signedResponse(t *testing.T, attributes string, audienceRestrictions ...[]string) string {
 	t.Helper()
 	attempt := len(x.callback.start.inputs)
 	original := x.callback.start.inputs[attempt-1]
@@ -430,7 +432,18 @@ func (x nativeSAMLRoleJourneyFixture) signedResponse(t *testing.T, attributes st
 		`<a:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">` +
 		fmt.Sprintf(`<a:SubjectConfirmationData InResponseTo="%s" NotOnOrAfter="%s" Recipient="%s"></a:SubjectConfirmationData>`, escape(original.RequestID), expires, escape(original.AssertionConsumerURL)) +
 		`</a:SubjectConfirmation></a:Subject>`
-	conditions := fmt.Sprintf(`<a:Conditions NotBefore="%s" NotOnOrAfter="%s"><a:AudienceRestriction><a:Audience>%s</a:Audience></a:AudienceRestriction></a:Conditions>`, issued, expires, escape(original.SPEntityID))
+	if len(audienceRestrictions) == 0 {
+		audienceRestrictions = [][]string{{original.SPEntityID}}
+	}
+	conditions := fmt.Sprintf(`<a:Conditions NotBefore="%s" NotOnOrAfter="%s">`, issued, expires)
+	for _, audiences := range audienceRestrictions {
+		conditions += `<a:AudienceRestriction>`
+		for _, audience := range audiences {
+			conditions += `<a:Audience>` + escape(audience) + `</a:Audience>`
+		}
+		conditions += `</a:AudienceRestriction>`
+	}
+	conditions += `</a:Conditions>`
 	authentication := fmt.Sprintf(`<a:AuthnStatement AuthnInstant="%s" SessionIndex="%s">`, issued, assertionID) +
 		`<a:AuthnContext><a:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</a:AuthnContextClassRef></a:AuthnContext></a:AuthnStatement>`
 	statement := ""
