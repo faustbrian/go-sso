@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify bounded discovery and optional disposal of the original terminal
+  precondition PATCH input during SSO-managed SCIM deletion. Keep its original
+  outcome, the winning update, local state and pending cascade intact.
+
 - Verify separately authorized disposal of a retired managed User PATCH
   preparation while preserving its terminal projection and original receipt.
 
