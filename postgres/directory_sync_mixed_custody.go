@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	identity "github.com/faustbrian/go-identity"
+	organization "github.com/faustbrian/go-organization"
+	database "github.com/faustbrian/go-postgres"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
 	"github.com/jackc/pgx/v5"
@@ -19,21 +21,42 @@ const directoryMixedOriginalWireMaximum = directoryMixedOriginalMaximum + creden
 
 type directoryMixedCustody struct{ payload providerLoginPayloadConfig }
 
-// WithRetainedMixedChildren selects the existing mixed executor with sealed,
-// pending-only original input custody. Install DirectorySyncMixedCustodyMigrationSource
-// first. It borrows the provider's existing envelope owner and key reference;
-// standalone and WithMixedChildren callers retain their explicit-input behavior.
-// No worker is started. Confidential input is erased atomically when the held
-// batch settles or cancellation closes its committed prefix.
-func (s *DirectorySyncService) WithRetainedMixedChildren(c DirectorySyncMixedConfig) (*DirectoryMixedSyncService, error) {
-	worker, err := s.WithMixedChildren(c)
+// NewRetainedDirectoryMixedSyncService selects the standalone mixed executor
+// with sealed, pending-only original input custody. Install
+// DirectorySyncMixedCustodyMigrationSource before use. The caller retains the
+// pool, source, concurrent-safe policy owners and envelope owner for the service
+// and recovery lifetime. The key reference follows the provider custody rules.
+// Missing or invalid custody returns ErrInvalidInput; construction performs no
+// I/O, authorization calls or key lookup and starts no workers. Apply and Resume
+// still require fresh service-account authorization under the configured scope.
+func NewRetainedDirectoryMixedSyncService(pool *database.Pool, scope DirectoryGroupSyncConfig, c DirectorySyncMixedConfig, crypto *envelope.Service, keyReference string) (*DirectoryMixedSyncService, error) {
+	if crypto == nil || !providerID(keyReference) {
+		return nil, sso.ErrInvalidInput
+	}
+	worker, err := NewDirectoryMixedSyncService(pool, scope, c)
 	if err != nil {
 		return nil, err
 	}
-	worker.custody = &directoryMixedCustody{payload: providerLoginPayloadConfig{
-		Envelope: s.provider.config.Envelope, KeyReference: s.provider.config.KeyReference,
-	}}
+	worker.custody = &directoryMixedCustody{payload: providerLoginPayloadConfig{Envelope: crypto, KeyReference: keyReference}}
 	return worker, nil
+}
+
+// WithRetainedMixedChildren selects the existing mixed executor with sealed,
+// pending-only original input custody. Install DirectorySyncMixedCustodyMigrationSource
+// first. It borrows the provider's existing envelope owner and key reference;
+// NewDirectoryMixedSyncService and WithMixedChildren retain explicit-input behavior.
+// No worker is started. Confidential input is erased atomically when the held
+// batch settles or cancellation closes its committed prefix.
+func (s *DirectorySyncService) WithRetainedMixedChildren(c DirectorySyncMixedConfig) (*DirectoryMixedSyncService, error) {
+	if s == nil || s.provider == nil {
+		return nil, sso.ErrInvalidInput
+	}
+	p := s.provider
+	return NewRetainedDirectoryMixedSyncService(p.pool, DirectoryGroupSyncConfig{
+		TenantID: p.authentication.TenantID, OrganizationID: organization.ID(p.updateOrganization), ConnectionID: s.connection,
+		Clock: p.config.Clock, MaximumDuration: p.config.MaximumDuration, PolicyID: p.config.PolicyID, PolicyVersion: p.config.PolicyVersion,
+		Coordinator: p.config.Coordinator,
+	}, c, p.config.Envelope, p.config.KeyReference)
 }
 
 // ResumeGeneration recovers only the original pending mixed batch using the

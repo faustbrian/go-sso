@@ -7,17 +7,56 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
 	migrations "github.com/faustbrian/go-migrations/v3"
 	migrationpg "github.com/faustbrian/go-migrations/v3/postgres"
+	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
+
+func TestNativeRetainedDirectoryMixedSyncServiceConfiguration(t *testing.T) {
+	j := newDirectoryMixedJourney(t)
+	f := j.fixture.provider.f
+	crypto := j.fixture.provider.config.Envelope
+	keyReference := j.fixture.provider.config.KeyReference
+	for _, test := range []struct {
+		name         string
+		crypto       *envelope.Service
+		keyReference string
+		valid        bool
+	}{
+		{name: "configured", crypto: crypto, keyReference: keyReference, valid: true},
+		{name: "maximum-printable-key", crypto: crypto, keyReference: strings.Repeat("!", 128), valid: true},
+		{name: "missing-envelope", keyReference: keyReference},
+		{name: "missing-key", crypto: crypto},
+		{name: "space-in-key", crypto: crypto, keyReference: "retained key"},
+		{name: "non-ascii-key", crypto: crypto, keyReference: "retained-\u00e4"},
+		{name: "overlong-key", crypto: crypto, keyReference: strings.Repeat("k", 129)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			worker, err := ssopg.NewRetainedDirectoryMixedSyncService(f.pool, j.scope, j.config, test.crypto, test.keyReference)
+			if test.valid {
+				if err != nil || worker == nil {
+					t.Fatal("configured standalone retained executor was rejected", err)
+				}
+			} else if !errors.Is(err, sso.ErrInvalidInput) || worker != nil {
+				t.Fatal("invalid custody configuration did not fail closed", err)
+			}
+		})
+	}
+	invalidConfig := j.config
+	invalidConfig.ApplyAuthorization = nil
+	if worker, err := ssopg.NewRetainedDirectoryMixedSyncService(f.pool, j.scope, invalidConfig, crypto, keyReference); !errors.Is(err, sso.ErrInvalidInput) || worker != nil {
+		t.Fatal("retained executor bypassed mixed service configuration", err)
+	}
+}
 
 func TestNativeDirectorySyncMixedResumesRetainedOriginal(t *testing.T) {
 	for _, cancel := range []bool{false, true} {
@@ -53,7 +92,7 @@ func TestNativeDirectorySyncMixedResumesRetainedOriginal(t *testing.T) {
 			if err := f.pool.Raw().QueryRow(f.ctx, `SELECT pending_original FROM sso_providers.directory_sync_generations WHERE generation_id=$1`, string(j.generation.ID)).Scan(&original); err != nil || len(original) == 0 || bytes.Contains(original, []byte(j.users[0])) {
 				t.Fatal("pending original was not retained confidentially", err)
 			}
-			fresh, err := x.sync.WithRetainedMixedChildren(j.config)
+			fresh, err := ssopg.NewRetainedDirectoryMixedSyncService(f.pool, j.scope, j.config, x.provider.config.Envelope, x.provider.config.KeyReference)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +100,7 @@ func TestNativeDirectorySyncMixedResumesRetainedOriginal(t *testing.T) {
 			deniedConfig.ApplyAuthorization = directoryGroupPolicy(func(context.Context, authorization.DecisionContext, uint64) (ssopg.ProviderUpdateAuthorizationEvidence, error) {
 				return ssopg.ProviderUpdateAuthorizationEvidence{}, sso.ErrForbidden
 			})
-			denied, err := x.sync.WithRetainedMixedChildren(deniedConfig)
+			denied, err := ssopg.NewRetainedDirectoryMixedSyncService(f.pool, j.scope, deniedConfig, x.provider.config.Envelope, x.provider.config.KeyReference)
 			if err != nil {
 				t.Fatal(err)
 			}

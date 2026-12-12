@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Construct a retained-input mixed directory executor directly from trusted
+  startup scope and the existing envelope owner, without a human session.
+  Existing service-account authorization and provider custody rules still apply.
+
 - Resume an interrupted mixed directory batch from its generation ID using
   sealed pending input and the original child receipts. Cancellation adds no
   suffix effects, and settlement erases the sealed input.
