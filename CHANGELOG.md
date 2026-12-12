@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Define an endpoint-only static OAuth2 update configuration. It cannot change
+  provider identity, proof policy, domain custody, or credentials.
+
 - Add the exact-version request and redacted cascade result for provider
   deletion. These Go types do not enable the deletion command or install a
   route. The result distinguishes local denial from completed cleanup.

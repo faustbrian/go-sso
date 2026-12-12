@@ -2,16 +2,54 @@ package sso
 
 import (
 	"fmt"
+	"net/url"
 
 	identity "github.com/faustbrian/go-identity"
 )
 
 // TypedProviderConfiguration is a closed, non-secret configuration profile.
-// The selected profile contains only explicit static OIDC metadata. It cannot
+// The selected profile contains only explicit static OIDC or OAuth2 metadata. It cannot
 // carry credentials, discovery requests, enablement or routing policy. The zero
 // value is invalid; constructing it grants no provider or organization authority.
 type TypedProviderConfiguration struct {
 	metadata OIDCStaticMetadata
+	oauth2   StaticOAuth2ProviderConfiguration
+}
+
+// StaticOAuth2ProviderConfiguration selects only non-secret endpoints. The
+// issuer, identity-proof policy, subject and pending domains remain owned by
+// the registered provider. Endpoints follow the closed static registration
+// profile; the optional revocation endpoint may be zero. No network I/O occurs.
+type StaticOAuth2ProviderConfiguration struct {
+	AuthorizationEndpoint url.URL
+	TokenEndpoint         url.URL
+	IdentityEndpoint      url.URL
+	RevocationEndpoint    url.URL
+}
+
+// NewStaticOAuth2ProviderConfiguration validates explicit static endpoints
+// without authenticating a provider, changing credentials or selecting a route.
+func NewStaticOAuth2ProviderConfiguration(configuration StaticOAuth2ProviderConfiguration) (TypedProviderConfiguration, error) {
+	for _, endpoint := range [...]url.URL{configuration.AuthorizationEndpoint, configuration.TokenEndpoint, configuration.IdentityEndpoint} {
+		if !validOAuthRegistrationEndpoint(endpoint) {
+			return TypedProviderConfiguration{}, ErrInvalidInput
+		}
+	}
+	if oauthRegistrationSameEndpoint(configuration.IdentityEndpoint, configuration.TokenEndpoint) ||
+		oauthRegistrationSameEndpoint(configuration.IdentityEndpoint, configuration.AuthorizationEndpoint) ||
+		configuration.RevocationEndpoint != (url.URL{}) && !validOAuthRegistrationEndpoint(configuration.RevocationEndpoint) {
+		return TypedProviderConfiguration{}, ErrInvalidInput
+	}
+	return TypedProviderConfiguration{oauth2: configuration}, nil
+}
+
+// StaticOAuth2 explicitly projects the selected endpoints for trusted
+// composition or encrypted persistence. Zero and OIDC profiles are rejected.
+func (c TypedProviderConfiguration) StaticOAuth2() (StaticOAuth2ProviderConfiguration, error) {
+	if _, err := NewStaticOAuth2ProviderConfiguration(c.oauth2); err != nil {
+		return StaticOAuth2ProviderConfiguration{}, err
+	}
+	return c.oauth2, nil
 }
 
 // NewStaticOIDCProviderConfiguration selects validated static metadata without
@@ -42,7 +80,7 @@ func (TypedProviderConfiguration) MarshalText() ([]byte, error) {
 	return nil, ErrSensitiveSerialization
 }
 
-// ProviderUpdateRequest replaces selected non-secret static-OIDC endpoints and
+// ProviderUpdateRequest replaces selected non-secret static OIDC/OAuth2 endpoints and
 // a complete mapping on a disabled provider. ExpectedVersion must match current
 // state. Mapping.Version must be its immediate successor and SubjectClaim stays
 // unchanged. The organization selector is bound separately to the service before
