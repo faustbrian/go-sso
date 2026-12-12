@@ -100,8 +100,12 @@ func NewEnforcementDeactivationService(pool *database.Pool, config EnforcementDe
 // Stale revisions do not change policy. After an unknown outcome, recover the
 // original CommandID; do not repeat the mutation under a new identity.
 func (s *EnforcementDeactivationService) Deactivate(ctx context.Context, request EnforcementDeactivationRequest) (EnforcementDeactivationResult, error) {
+	return s.deactivate(ctx, request, string(request.CommandID))
+}
+
+func (s *EnforcementDeactivationService) deactivate(ctx context.Context, request EnforcementDeactivationRequest, correlation string) (EnforcementDeactivationResult, error) {
 	var out EnforcementDeactivationResult
-	if ctx == nil || s == nil || s.admin == nil || !validEnforcementDeactivationPredecessor(request.ExpectedVersion) {
+	if ctx == nil || s == nil || s.admin == nil || !validEnforcementDeactivationPredecessor(request.ExpectedVersion) || !providerID(correlation) {
 		return out, sso.ErrInvalidInput
 	}
 	if _, err := identity.ParseCommandID(string(request.CommandID)); err != nil {
@@ -126,7 +130,7 @@ func (s *EnforcementDeactivationService) Deactivate(ctx context.Context, request
 	binding := identity.CommandBinding{CommandID: request.CommandID, TenantID: tenant, UserID: actor.user,
 		ActorID: identity.ActorID(actor.user), ActorKind: authorization.SubjectUser, RecordID: string(organization),
 		OperationID: enforcementAdminUpdate.OperationID, SchemaID: enforcementAdminUpdate.SchemaID, SchemaVersion: enforcementAdminUpdate.SchemaVersion,
-		PolicyID: s.policyID, PolicyVersion: uint64(s.admin.policy), CorrelationID: string(request.CommandID)}
+		PolicyID: s.policyID, PolicyVersion: uint64(s.admin.policy), CorrelationID: correlation}
 	command, err := newEnforcementDeactivationCommand(binding, actor, request.ExpectedVersion)
 	if err != nil {
 		return out, providerError(ctx, err)
@@ -139,6 +143,7 @@ func (s *EnforcementDeactivationService) Deactivate(ctx context.Context, request
 	}
 	receipt, err := commitEnforcementMutation(ctx, coordinator, registry, binding, command,
 		kernel.FeatureRegistration{Contributor: phase.Descriptor(), Operation: enforcementAdminUpdate}, phase.lifecycle, admission.state.evaluated)
+	out.Receipt = receipt
 	if err != nil {
 		return out, err
 	}

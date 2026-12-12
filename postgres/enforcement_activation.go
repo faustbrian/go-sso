@@ -109,8 +109,12 @@ func NewEnforcementActivationService(pool *database.Pool, config EnforcementActi
 // one successor revision and associated audit and lifecycle outcome. On an
 // ambiguous commit recover the original CommandID, never mint a substitute.
 func (s *EnforcementActivationService) Activate(ctx context.Context, request EnforcementActivationRequest) (EnforcementActivationResult, error) {
+	return s.activate(ctx, request, string(request.CommandID))
+}
+
+func (s *EnforcementActivationService) activate(ctx context.Context, request EnforcementActivationRequest, correlation string) (EnforcementActivationResult, error) {
 	var out EnforcementActivationResult
-	if ctx == nil || s == nil || s.admin == nil || !validEnforcementActivationPredecessor(request.ExpectedVersion) || request.Provider == "" {
+	if ctx == nil || s == nil || s.admin == nil || !validEnforcementActivationPredecessor(request.ExpectedVersion) || request.Provider == "" || !providerID(correlation) {
 		return out, sso.ErrInvalidInput
 	}
 	if _, err := identity.ParseCommandID(string(request.CommandID)); err != nil {
@@ -146,7 +150,7 @@ func (s *EnforcementActivationService) Activate(ctx context.Context, request Enf
 	b := identity.CommandBinding{CommandID: request.CommandID, TenantID: tenant, UserID: owner.user,
 		ActorID: identity.ActorID(owner.user), ActorKind: authorization.SubjectUser, RecordID: string(org),
 		OperationID: enforcementAdminUpdate.OperationID, SchemaID: enforcementAdminUpdate.SchemaID, SchemaVersion: enforcementAdminUpdate.SchemaVersion,
-		PolicyID: s.policyID, PolicyVersion: uint64(s.admin.policy), CorrelationID: string(request.CommandID)}
+		PolicyID: s.policyID, PolicyVersion: uint64(s.admin.policy), CorrelationID: correlation}
 	fields := append(owner.fields(b.RecordID),
 		identity.FeatureField{Name: "sso.enforcement.mode", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "required"}},
 		identity.FeatureField{Name: "sso.enforcement.provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(selected.ProviderID)}},
@@ -163,6 +167,7 @@ func (s *EnforcementActivationService) Activate(ctx context.Context, request Enf
 		provider: request.Provider, route: route, recovery: recovery, recoverable: owner,
 		lifecycle: kernel.LifecyclePlan{EventType: enforcementActivationEvent, BeforeVersion: request.ExpectedVersion, AfterVersion: request.ExpectedVersion + 1}}
 	receipt, err := s.commitActivation(ctx, b, phase)
+	out.Receipt = receipt
 	if err != nil {
 		return out, err
 	}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select ordinary keyed enforcement activation and deactivation under current
+  native organization and recovery-readiness authority. Recover only the
+  original successor bound to the prepared request.
+
 - Opt in to original-browser provider disable for OIDC and OAuth2.
   Preserve current CSRF/organization authority, canonical repeat recovery,
   native drain/revoke disposition, and retained credentials and domain proof.
