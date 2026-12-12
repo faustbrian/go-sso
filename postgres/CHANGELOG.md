@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add static OAuth2 browser provider enablement with current original
+  session and explicit disable authorization. Preserve OIDC key custody.
+
 - Enable a selected static OIDC provider from fresh original browser
   authority. Preserve the first primary readiness observations in the
   existing keyed mapping and never renew them during retries.

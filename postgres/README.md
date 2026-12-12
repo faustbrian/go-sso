@@ -902,6 +902,14 @@ Keep the exact original key and request for recovery; a committed historical
 result is neither refreshed proof nor permission to start login. Get/List
 expose the persisted `Enabled` flag as administrative configuration only.
 
+`NewProviderEnableOAuth2BrowserService` selects the equivalent static
+OAuth2 operation for an original password cookie and CSRF proof. Install
+the existing protocol registry migration and supply both dedicated enable
+and disable authorization owners. The browser does not supply readiness
+checkpoints or select the protocol. Native preparation retains the original
+OAuth2 credential and organization proof for exact keyed recovery. The OIDC
+browser constructor and existing keys are unchanged.
+
 ### Native static OIDC provider disablement
 
 Install `LoginTransactionMigrationSource` and identity PostgreSQL request-key

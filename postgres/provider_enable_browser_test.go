@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -160,15 +161,67 @@ func TestProviderEnableBrowserRestoresExactOriginalCheckpointMetadata(t *testing
 	}
 }
 
+func TestProviderEnableBrowserRestoresTrustedOAuth2Checkpoint(t *testing.T) {
+	p, saved := providerEnableBrowserUnitSelection(t)
+	p.request.protocol = providerProtocolOAuth2
+	wire, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.decodeStoredProviderBinding(wire); err != nil {
+		t.Fatal("original OAuth2 checkpoint projection was not restored", err)
+	}
+	if p.enable.request.CredentialCheckpoint.Protocol() != providerProtocolOAuth2 || p.enable.credential != saved.Credential || p.enable.proof != saved.Proof {
+		t.Fatal("trusted OAuth2 restoration reclassified the original checkpoint as OIDC")
+	}
+}
+
+func TestProviderEnableBrowserOIDCIntentKeepsOriginalBytesAndSeparatesOAuth2(t *testing.T) {
+	p, _ := providerEnableBrowserUnitSelection(t)
+	r := *p.browserEnable
+	profile := sha256.Sum256([]byte(`{"GlobalAuthorityID":"","PolicyNamespace":"","Audience":"","AuthenticationMethod":"","CredentialKind":0,"CredentialOwner":""}`))
+	want, err := identity.NewRequestIntent([]identity.FeatureField{
+		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "organization"}},
+		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "provider"}},
+		{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "2"}},
+		{Name: "domain", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "example.com"}},
+		{Name: "transport-profile", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "original-cookie-static-oidc-enable-v1"}},
+		{Name: "admission-profile", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: profile[:]}},
+		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "policy"}},
+		{Name: "policy-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFields, _ := want.Fields()
+	for _, intent := range []func() (identity.RequestIntent, error){
+		func() (identity.RequestIntent, error) { return p.service.providerEnableBrowserIntent(r) },
+		func() (identity.RequestIntent, error) {
+			return p.service.providerEnableBrowserIntentForProtocol(r, providerProtocolOIDC)
+		},
+	} {
+		got, err := intent()
+		fields, _ := got.Fields()
+		if err != nil || !reflect.DeepEqual(fields, wantFields) {
+			t.Fatal("original OIDC semantic fingerprint bytes changed", err)
+		}
+	}
+	oauth, err := p.service.providerEnableBrowserIntentForProtocol(r, providerProtocolOAuth2)
+	fields, _ := oauth.Fields()
+	if err != nil || reflect.DeepEqual(fields, wantFields) {
+		t.Fatal("OAuth2 selection reused the original OIDC intent", err)
+	}
+}
+
 func TestProviderEnableBrowserCustodyCannotBeSerialized(t *testing.T) {
-	for _, value := range []any{ProviderEnableBrowserConfig{}, &ProviderEnableBrowserService{}} {
+	for _, value := range []any{ProviderEnableBrowserConfig{}, ProviderEnableOAuth2BrowserConfig{}, &ProviderEnableBrowserService{}} {
 		if _, err := json.Marshal(value); !errors.Is(err, sso.ErrSensitiveSerialization) {
 			t.Fatal("browser enablement custody acquired a JSON representation", err)
 		}
 		if _, err := value.(interface{ MarshalText() ([]byte, error) }).MarshalText(); !errors.Is(err, sso.ErrSensitiveSerialization) {
 			t.Fatal("browser enablement custody acquired a text representation", err)
 		}
-		if got := fmt.Sprintf("%+v", value); got != "sso.postgres.ProviderEnableBrowserConfig(redacted)" && got != "sso.postgres.ProviderEnableBrowserService(redacted)" {
+		if got := fmt.Sprintf("%+v", value); got != "sso.postgres.ProviderEnableBrowserConfig(redacted)" && got != "sso.postgres.ProviderEnableOAuth2BrowserConfig(redacted)" && got != "sso.postgres.ProviderEnableBrowserService(redacted)" {
 			t.Fatal("browser enablement custody has an unredacted diagnostic representation")
 		}
 	}

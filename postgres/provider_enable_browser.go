@@ -34,6 +34,28 @@ type ProviderEnableBrowserConfig struct {
 	Authority               ProviderEnableAuthorization
 }
 
+// ProviderEnableOAuth2BrowserConfig selects the separate static OAuth2 browser
+// enablement profile. Browser retains the original cookie, CSRF and fresh
+// enablement policy. DisableAuthority selects the existing native disable owner
+// required by OAuth2 activation; it is not invoked as enablement consent.
+// Apply the existing protocol registry and login-transaction migrations first,
+// and select protocol-aware registry consumers for this primary. Selection is
+// trusted composition only, never a request field. Dependencies remain borrowed.
+type ProviderEnableOAuth2BrowserConfig struct {
+	Browser          ProviderEnableBrowserConfig
+	DisableAuthority ProviderDisableAuthorization
+}
+
+func (ProviderEnableOAuth2BrowserConfig) Format(w fmt.State, _ rune) {
+	_, _ = w.Write([]byte("sso.postgres.ProviderEnableOAuth2BrowserConfig(redacted)"))
+}
+func (ProviderEnableOAuth2BrowserConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderEnableOAuth2BrowserConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 func (ProviderEnableBrowserConfig) Format(w fmt.State, _ rune) {
 	_, _ = w.Write([]byte("sso.postgres.ProviderEnableBrowserConfig(redacted)"))
 }
@@ -44,7 +66,7 @@ func (ProviderEnableBrowserConfig) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 
-// ProviderEnableBrowserRequest selects one disabled static OIDC version and
+// ProviderEnableBrowserRequest selects one disabled static provider version and
 // exact canonical verified domain. It carries no authority, checkpoints, secret
 // material or command ID. Preserve all fields and Key across retries: only the
 // first missing-key preparation observes readiness, and subsequent invocations
@@ -64,12 +86,17 @@ func (r ProviderEnableBrowserRequest) validate() error {
 	return nil
 }
 
-// ProviderEnableBrowserService exposes only native static OIDC enablement.
+// ProviderEnableBrowserService exposes one configured native static provider
+// enablement profile. The original constructor selects OIDC; the separate
+// OAuth2 constructor selects only OAuth2, never mixed-profile request routing.
 // Each invocation, including recovery, reauthenticates original cookie/CSRF
 // custody and current fresh organization authority. Readiness is selected on
 // this pool's primary only for the existing native missing-key preparation.
 // The service is safe for concurrent calls and performs no provider network I/O.
-type ProviderEnableBrowserService struct{ provider *ProviderService }
+type ProviderEnableBrowserService struct {
+	provider *ProviderService
+	protocol string
+}
 
 func (ProviderEnableBrowserService) Format(w fmt.State, _ rune) {
 	_, _ = w.Write([]byte("sso.postgres.ProviderEnableBrowserService(redacted)"))
@@ -118,7 +145,29 @@ func NewProviderEnableBrowserService(pool *database.Pool, c ProviderServiceConfi
 	return &ProviderEnableBrowserService{provider: provider}, nil
 }
 
-// ProviderEnable executes or recovers one exact original keyed OIDC intent.
+// NewProviderEnableOAuth2BrowserService selects only static OAuth2 enablement
+// with the existing protocol registry and native disable authorization owner.
+// It retains every original cookie, CSRF and fresh enablement check from the
+// OIDC constructor, performs no I/O, and does not expose disablement, credential
+// rotation, registration or login operations. The old OIDC profile is unchanged.
+func NewProviderEnableOAuth2BrowserService(pool *database.Pool, c ProviderServiceConfig, b ProviderEnableOAuth2BrowserConfig) (*ProviderEnableBrowserService, error) {
+	service, err := NewProviderEnableBrowserService(pool, c, b.Browser)
+	if err != nil {
+		return nil, err
+	}
+	provider, err := service.provider.WithOAuthRegistration()
+	if err != nil {
+		return nil, err
+	}
+	provider, err = provider.WithProviderDisableAuthorization(b.DisableAuthority)
+	if err != nil {
+		return nil, err
+	}
+	return &ProviderEnableBrowserService{provider: provider, protocol: providerProtocolOAuth2}, nil
+}
+
+// ProviderEnable executes or recovers one exact original keyed intent under
+// the single constructor-selected protocol.
 // Current cookie, CSRF, freshness and org:sso-write authority remain mandatory
 // before any disclosure. Historical success is not current login authority.
 // An unknown or uncommitted attempt is handled only by the existing coordinator;
@@ -128,18 +177,25 @@ func (s *ProviderEnableBrowserService) ProviderEnable(ctx context.Context, r Pro
 		return sso.ProviderEnableResult{}, sso.ErrInvalidInput
 	}
 	provider := s.provider
+	protocol := providerProtocolOIDC
+	if s.protocol == providerProtocolOAuth2 {
+		if !provider.oauthRegistration || provider.disableAuthorization == nil {
+			return sso.ProviderEnableResult{}, sso.ErrForbidden
+		}
+		protocol = providerProtocolOAuth2
+	}
 	ctx, cancel := context.WithTimeout(ctx, provider.config.MaximumDuration)
 	defer cancel()
 	a, err := provider.admitEnable(ctx)
 	if err != nil {
 		return sso.ProviderEnableResult{}, err
 	}
-	intent, err := provider.providerEnableBrowserIntent(r)
+	intent, err := provider.providerEnableBrowserIntentForProtocol(r, protocol)
 	if err != nil {
 		return sso.ProviderEnableResult{}, err
 	}
 	selected := providerEnable{request: sso.ProviderEnableRequest{ProviderID: r.ProviderID, ExpectedVersion: r.ExpectedVersion, IdempotencyKey: r.Key}}
-	p := &ProviderContributor{service: provider, request: providerCommandInput{OrganizationID: provider.updateOrganization, protocol: providerProtocolOIDC}, admission: a, intent: intent, enable: &selected, browserEnable: &r}
+	p := &ProviderContributor{service: provider, request: providerCommandInput{OrganizationID: provider.updateOrganization, protocol: protocol}, admission: a, intent: intent, enable: &selected, browserEnable: &r}
 	defer func() { clear(p.configuration); clear(selected.predecessor.configuration) }()
 	return provider.executeProviderEnable(ctx, p, r.Key)
 }
@@ -159,6 +215,14 @@ func providerEnableBrowserDisclosureError(ctx context.Context, err error) error 
 }
 
 func (s *ProviderService) providerEnableBrowserIntent(r ProviderEnableBrowserRequest) (identity.RequestIntent, error) {
+	return s.providerEnableBrowserIntentForProtocol(r, providerProtocolOIDC)
+}
+
+func (s *ProviderService) providerEnableBrowserIntentForProtocol(r ProviderEnableBrowserRequest, protocol string) (identity.RequestIntent, error) {
+	transportProfile := "original-cookie-static-oidc-enable-v1"
+	if protocol == providerProtocolOAuth2 {
+		transportProfile = "original-cookie-static-oauth2-enable-v1"
+	}
 	profile := s.config.Profile
 	// Admission profiles deliberately reject implicit serialization. Bind only
 	// the explicit trusted profile identity; session epochs remain fresh fences,
@@ -177,7 +241,7 @@ func (s *ProviderService) providerEnableBrowserIntent(r ProviderEnableBrowserReq
 		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
 		{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(r.ExpectedVersion, 10)}},
 		{Name: "domain", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.Domain}},
-		{Name: "transport-profile", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "original-cookie-static-oidc-enable-v1"}},
+		{Name: "transport-profile", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: transportProfile}},
 		{Name: "admission-profile", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: digest[:]}},
 		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.config.PolicyID}},
 		{Name: "policy-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(s.config.PolicyVersion, 10)}},
@@ -200,12 +264,13 @@ func (p *ProviderContributor) observeProviderEnableBrowserReadiness(ctx context.
 	if proof.TenantID != s.authentication.TenantID || string(proof.OrganizationID) != s.updateOrganization || proof.Domain != r.Domain {
 		return sso.ErrForbidden
 	}
-	current, err := s.observeEnablePredecessor(ctx, r.ProviderID, providerProtocolOIDC, r.ExpectedVersion, p.admission.verified)
+	protocol := p.request.providerProtocol()
+	current, err := s.observeEnablePredecessor(ctx, r.ProviderID, protocol, r.ExpectedVersion, p.admission.verified)
 	defer clear(current.configuration)
 	if err != nil {
 		return err
 	}
-	credential, err := sso.NewCredentialCheckpoint(sso.CredentialCheckpointBinding{
+	credential, err := providerEnableBrowserCredentialCheckpoint(protocol, sso.CredentialCheckpointBinding{
 		TenantID: s.authentication.TenantID, OrganizationID: organization.ID(s.updateOrganization), ProviderID: r.ProviderID,
 		ProviderVersion: r.ExpectedVersion, Generation: current.credentialGeneration, ObservedAt: p.admission.verified, ExpiresAt: p.admission.until.UTC().Truncate(time.Microsecond),
 	})
@@ -227,6 +292,13 @@ type storedProviderEnableBrowserBinding struct {
 	Proof      organization.DomainProof
 }
 
+func providerEnableBrowserCredentialCheckpoint(protocol string, binding sso.CredentialCheckpointBinding) (sso.CredentialCheckpoint, error) {
+	if protocol == providerProtocolOAuth2 {
+		return sso.NewOAuth2CredentialCheckpoint(binding)
+	}
+	return sso.NewCredentialCheckpoint(binding)
+}
+
 func (p *ProviderContributor) restoreProviderEnableBrowserBinding(plain []byte) (identity.CommandBinding, error) {
 	var saved storedProviderEnableBrowserBinding
 	if json.Unmarshal(plain, &saved) != nil {
@@ -238,7 +310,7 @@ func (p *ProviderContributor) restoreProviderEnableBrowserBinding(plain []byte) 
 		return identity.CommandBinding{}, sso.ErrUnavailable
 	}
 	r, s := *p.browserEnable, p.service
-	credential, err := sso.NewCredentialCheckpoint(saved.Credential)
+	credential, err := providerEnableBrowserCredentialCheckpoint(p.request.providerProtocol(), saved.Credential)
 	if err != nil {
 		return identity.CommandBinding{}, sso.ErrUnavailable
 	}
