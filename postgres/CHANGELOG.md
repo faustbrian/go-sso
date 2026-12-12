@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Update the non-secret settings of a disabled static OAuth2 provider under
+  current organization authority. Preserve credential custody and return the
+  original safe outcome on an exact retry or recovery.
+
 - Accept a signed SAML Assertion in the selected native role-sync login when
   every audience restriction includes the configured service provider.
 

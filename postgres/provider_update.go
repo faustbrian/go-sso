@@ -54,6 +54,9 @@ func (p *ProviderContributor) operation() identity.FeatureOperation {
 		}
 	}
 	if p.update != nil {
+		if p.request.providerProtocol() == providerProtocolOAuth2 {
+			return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider.update", SchemaID: "sso-disabled-static-oauth2-update-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+		}
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider.update", SchemaID: "sso-disabled-static-oidc-update-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
 	}
 	switch p.request.protocol {
@@ -98,7 +101,7 @@ func (p *ProviderContributor) lifecycle() kernel.LifecyclePlan {
 	return kernel.LifecyclePlan{EventType: event, BeforeVersion: p.beforeVersion(), AfterVersion: p.afterVersion()}
 }
 
-// ProviderUpdate atomically replaces only disabled static-OIDC metadata and
+// ProviderUpdate atomically replaces only disabled static OIDC/OAuth2 metadata and
 // compatible mapping through the existing native coordinator/key owners.
 // The separately bound organization is mandatory. Matching keys recover only
 // their original command and response; stale/new inputs never become retries.
@@ -106,9 +109,13 @@ func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpda
 	var out sso.ProviderUpdateResult
 	_, commandErr := identity.ParseCommandID(string(r.CommandID))
 	metadata, metadataErr := r.Configuration.StaticOIDC()
+	oauth2, oauth2Err := r.Configuration.StaticOAuth2()
 	mapping, mappingErr := r.Mapping.Spec()
-	if s == nil || ctx == nil || !providerID(s.updateOrganization) || !providerID(r.ProviderID) || commandErr != nil || metadataErr != nil || mappingErr != nil || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 {
+	if s == nil || ctx == nil || !providerID(s.updateOrganization) || !providerID(r.ProviderID) || commandErr != nil || metadataErr != nil && oauth2Err != nil || mappingErr != nil || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 {
 		return out, sso.ErrInvalidInput
+	}
+	if oauth2Err == nil && !s.oauthRegistration {
+		return out, sso.ErrForbidden
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.config.MaximumDuration)
 	defer cancel()
@@ -116,8 +123,16 @@ func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpda
 	if err != nil {
 		return out, err
 	}
-	spec, _ := metadata.Spec()
-	configuration, err := json.Marshal(providerConfiguration{Metadata: spec, Mapping: mapping})
+	request := providerCommandInput{CommandID: r.CommandID, OrganizationID: s.updateOrganization, Mapping: r.Mapping}
+	var configuration []byte
+	if oauth2Err == nil {
+		request.protocol = providerProtocolOAuth2
+		configuration, err = json.Marshal(providerOAuthConfiguration{AuthorizationEndpoint: oauth2.AuthorizationEndpoint.String(), TokenEndpoint: oauth2.TokenEndpoint.String(), IdentityEndpoint: oauth2.IdentityEndpoint.String(), RevocationEndpoint: oauth2.RevocationEndpoint.String(), Mapping: mapping})
+	} else {
+		spec, _ := metadata.Spec()
+		request.Issuer = spec.Issuer
+		configuration, err = json.Marshal(providerConfiguration{Metadata: spec, Mapping: mapping})
+	}
 	if err != nil || len(configuration) > providerConfigurationMaximumBytes {
 		return out, sso.ErrInvalidInput
 	}
@@ -134,7 +149,7 @@ func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpda
 	if err != nil {
 		return out, sso.ErrInvalidInput
 	}
-	p := &ProviderContributor{service: s, update: &r, request: providerCommandInput{CommandID: r.CommandID, OrganizationID: s.updateOrganization, Issuer: spec.Issuer, Mapping: r.Mapping}, admission: a, intent: intent, configuration: configuration}
+	p := &ProviderContributor{service: s, update: &r, request: request, admission: a, intent: intent, configuration: configuration}
 	if err = s.composeProvider(p); err != nil {
 		return out, err
 	}
@@ -171,7 +186,7 @@ func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpda
 		if _, admissionErr := s.admitUpdate(ctx); admissionErr != nil {
 			return out, admissionErr
 		}
-		out.Provider = sso.Provider{ID: original.RecordID, OrganizationID: s.updateOrganization, Protocol: "oidc", Version: r.ExpectedVersion + 1, MappingVersion: mapping.Version, VerifiedDomains: []string{}}
+		out.Provider = sso.Provider{ID: original.RecordID, OrganizationID: s.updateOrganization, Protocol: request.providerProtocol(), Version: r.ExpectedVersion + 1, MappingVersion: mapping.Version, VerifiedDomains: []string{}}
 	}
 	return out, providerError(ctx, err)
 }
@@ -182,7 +197,11 @@ func (p *ProviderContributor) prepareUpdate(ctx context.Context) error {
 	var versionText, mappingText string
 	var pending int32
 	var enabled bool
-	err := p.service.pool.Raw().QueryRow(ctx, `SELECT metadata_version::text,COALESCE(metadata_mapping_version,mapping_version)::text,COALESCE(metadata_configuration_envelope,configuration_envelope),pending_domains,enabled FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, string(p.service.authentication.TenantID), p.request.OrganizationID, r.ProviderID).Scan(&versionText, &mappingText, &ciphertext, &pending, &enabled)
+	query := `SELECT metadata_version::text,COALESCE(metadata_mapping_version,mapping_version)::text,COALESCE(metadata_configuration_envelope,configuration_envelope),pending_domains,enabled FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`
+	if p.request.providerProtocol() == providerProtocolOAuth2 {
+		query += ` AND protocol='oauth2'`
+	}
+	err := p.service.pool.Raw().QueryRow(ctx, query, string(p.service.authentication.TenantID), p.request.OrganizationID, r.ProviderID).Scan(&versionText, &mappingText, &ciphertext, &pending, &enabled)
 	if err != nil {
 		return providerError(ctx, err)
 	}
@@ -196,13 +215,23 @@ func (p *ProviderContributor) prepareUpdate(ctx context.Context) error {
 	if enabled {
 		return sso.ErrInvalidInput
 	}
-	aad, err := envelope.NewContext(map[string]string{"owner": "sso/provider", "tenant": string(p.service.authentication.TenantID), "organization": p.request.OrganizationID, "provider": r.ProviderID, "protocol": "oidc", "purpose": "static-configuration", "version": versionText})
+	aad, err := envelope.NewContext(map[string]string{"owner": "sso/provider", "tenant": string(p.service.authentication.TenantID), "organization": p.request.OrganizationID, "provider": r.ProviderID, "protocol": p.request.providerProtocol(), "purpose": "static-configuration", "version": versionText})
 	if err != nil {
 		return sso.ErrUnavailable
 	}
 	plain, err := p.openUpdateConfiguration(ctx, aad, ciphertext)
 	defer clear(plain)
 	if err != nil {
+		return err
+	}
+	if p.request.providerProtocol() == providerProtocolOAuth2 {
+		mappingVersion, err := strconv.ParseUint(mappingText, 10, 64)
+		if err != nil || mappingVersion == 0 || pending < 1 || pending > 128 {
+			return sso.ErrUnavailable
+		}
+		endpoints, _ := r.Configuration.StaticOAuth2()
+		mapping, _ := r.Mapping.Spec()
+		p.configuration, err = updatedOAuthProviderConfiguration(plain, endpoints, mapping, mappingVersion, int(pending))
 		return err
 	}
 	var old providerConfiguration
@@ -271,7 +300,11 @@ func (p *ProviderContributor) writeProvider(ctx context.Context, w kernel.Work, 
 			n, err = w.Exec(ctx, `INSERT INTO sso_providers.providers(tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains) VALUES($1,$2,$3,$4,$5,$6::numeric,$7) ON CONFLICT DO NOTHING`, string(b.TenantID), p.request.OrganizationID, b.RecordID, issuer[:], p.configuration, strconv.FormatUint(mapping.Version, 10), int32(len(p.request.Domains)))
 		}
 	} else {
-		n, err = w.Exec(ctx, `UPDATE sso_providers.providers SET metadata_version=$4::numeric,metadata_configuration_envelope=$5,metadata_mapping_version=$6::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND metadata_version=$7::numeric AND NOT enabled`, string(b.TenantID), p.request.OrganizationID, b.RecordID, strconv.FormatUint(p.afterVersion(), 10), p.configuration, strconv.FormatUint(mapping.Version, 10), strconv.FormatUint(p.beforeVersion(), 10))
+		query := `UPDATE sso_providers.providers SET metadata_version=$4::numeric,metadata_configuration_envelope=$5,metadata_mapping_version=$6::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND metadata_version=$7::numeric AND NOT enabled`
+		if p.request.providerProtocol() == providerProtocolOAuth2 {
+			query += ` AND protocol='oauth2'`
+		}
+		n, err = w.Exec(ctx, query, string(b.TenantID), p.request.OrganizationID, b.RecordID, strconv.FormatUint(p.afterVersion(), 10), p.configuration, strconv.FormatUint(mapping.Version, 10), strconv.FormatUint(p.beforeVersion(), 10))
 	}
 	if err != nil {
 		return err
