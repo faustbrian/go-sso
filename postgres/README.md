@@ -1603,6 +1603,18 @@ static metadata, not an organization or command override. The coordinator
 allocates the original command, and replay observes that command without
 rerunning registration or extending an active pending lease.
 
+`NewProviderRegistrationDiscoveredBrowserService` explicitly selects the
+discovered profile with a deployment-approved metadata resolver, such as
+the OIDC module's `NewRegistrationMetadataFetcher`. Bind the exact issuer
+and discovery URL to trusted deployment configuration. The request keeps
+the original key, issuer, URL, domains and mapping. The first accepted
+preparation captures the resolved configuration in the existing encrypted
+request-key mapping. Once that mapping is retained, an exact retry uses it
+without another fetch. Concurrent requests for a not-yet-prepared key may
+each make a bounded fetch before one mapping wins. Registration still
+creates only a disabled provider; it grants no verified-domain or login
+authority. Static registrations keep their existing profile and bytes.
+
 `ProviderGet` and `ProviderList` expose detached nonsecret metadata only; they
 never open the encrypted configuration. Lists use the scoped primary index,
 opaque ID cursor and limits of 1 through 100. Current authority is checked before

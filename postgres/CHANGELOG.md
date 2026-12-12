@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select browser registration from deployment-approved OIDC discovery.
+  Bind the original metadata snapshot to the existing native request key
+  and recover it without refetching on exact retained-key retries.
+
 - Add static OIDC registration from an original password browser session.
   Bind the operation key to one disabled provider under fresh organization
   authority; keep the existing direct bearer path unchanged.

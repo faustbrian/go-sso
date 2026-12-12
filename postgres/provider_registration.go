@@ -31,9 +31,9 @@ const (
 	providerConfigurationMaximumBytes         = 48 << 10
 	providerConfigurationEnvelopeMaximumBytes = 64 << 10
 	providerLegacyPreparationMaximumBytes     = 64 << 10
-	// Update preparation JSON base64-encodes a bounded configuration envelope.
-	// Its 96KiB limit leaves room for that expansion plus the scalar frame,
-	// while the original registration preparation profile remains unchanged.
+	// Update and discovered preparation JSON base64-encode a bounded
+	// configuration envelope. The limit leaves room for that expansion
+	// and its scalar frame without changing the original static profile.
 	providerUpdatePreparationMaximumBytes = 96 << 10
 	providerEnvelopeOverheadMaximumBytes  = 4096
 )
@@ -48,26 +48,27 @@ func providerOperation() identity.FeatureOperation {
 // the existing coordinator and never begins, commits or retains a transaction.
 // It implements the open native interfaces, not a competing command journal.
 type ProviderContributor struct {
-	service             *ProviderService
-	update              *sso.ProviderUpdateRequest
-	enable              *providerEnable
-	browserEnable       *ProviderEnableBrowserRequest
-	browserRegistration *ProviderRegistrationBrowserService
-	disable             *providerDisable
-	deletion            *providerDeletion
-	request             providerCommandInput
-	admission           providerAdmission
-	intent              identity.RequestIntent
-	binding             identity.CommandBinding
-	command             identity.Command
-	counter             kernel.CommandCounterPlan
-	registry            *kernel.ContributorRegistry
-	coordinator         *kernel.Coordinator
-	commitment          [32]byte
-	configuration       []byte
-	outputHash          [32]byte
-	generation          uint64
-	failure             error
+	service                *ProviderService
+	update                 *sso.ProviderUpdateRequest
+	enable                 *providerEnable
+	browserEnable          *ProviderEnableBrowserRequest
+	browserRegistration    *ProviderRegistrationBrowserService
+	discoveredRegistration *providerRegistrationDiscovered
+	disable                *providerDisable
+	deletion               *providerDeletion
+	request                providerCommandInput
+	admission              providerAdmission
+	intent                 identity.RequestIntent
+	binding                identity.CommandBinding
+	command                identity.Command
+	counter                kernel.CommandCounterPlan
+	registry               *kernel.ContributorRegistry
+	coordinator            *kernel.Coordinator
+	commitment             [32]byte
+	configuration          []byte
+	outputHash             [32]byte
+	generation             uint64
+	failure                error
 }
 
 var _ kernel.FeaturePreparationContributor = (*ProviderContributor)(nil)
@@ -333,6 +334,9 @@ func (p *ProviderContributor) requestContext(b kernel.RequestKeyPreparationBindi
 	if p.browserRegistration != nil {
 		profile = "original-cookie-static-oidc-registration-v1"
 	}
+	if p.discoveredRegistration != nil {
+		profile = "original-cookie-discovered-oidc-registration-v1"
+	}
 	if p.update != nil {
 		owner, profile = "sso/provider-update", "static-disabled-update-v1"
 	}
@@ -389,6 +393,15 @@ func (p *ProviderContributor) PrepareRequestKey(ctx context.Context, b kernel.Re
 	if !ok || !reflect.DeepEqual(expected, actual) {
 		return nil, sso.ErrInvalidInput
 	}
+	if p.discoveredRegistration != nil {
+		if _, err := p.requestContext(b); err != nil {
+			return nil, err
+		}
+		if err := p.prepareDiscoveredRegistration(ctx); err != nil {
+			p.failure = err
+			return nil, err
+		}
+	}
 	p.bindProviderUpdateBrowserCommand(b)
 	p.bindProviderRegistrationBrowserCommand(b)
 	if err := p.prepare(ctx, b); err != nil {
@@ -406,6 +419,8 @@ func (p *ProviderContributor) PrepareRequestKey(ctx context.Context, b kernel.Re
 		plain, err = json.Marshal(p.disable.storedBinding(providerStoredBinding(p.binding)))
 	} else if p.browserEnable != nil {
 		plain, err = json.Marshal(storedProviderEnableBrowserBinding{Binding: providerStoredBinding(p.binding), Credential: p.enable.credential, Proof: p.enable.proof})
+	} else if p.discoveredRegistration != nil {
+		plain, err = json.Marshal(storedProviderDiscoveredRegistrationBinding{Binding: providerStoredBinding(p.binding), Configuration: p.configuration})
 	} else {
 		plain, err = json.Marshal(providerStoredBinding(p.binding))
 	}
@@ -529,7 +544,13 @@ func (p *ProviderContributor) RestoreRequestKey(ctx context.Context, b kernel.Re
 	if err != nil {
 		return identity.CommandBinding{}, err
 	}
-	plain, err := p.open(ctx, aad, wire, 4096)
+	maximum := 4096
+	if p.discoveredRegistration != nil {
+		// The existing update-preparation bound also contains the bounded
+		// original configuration and scalar registration binding together.
+		maximum = providerUpdatePreparationMaximumBytes
+	}
+	plain, err := p.open(ctx, aad, wire, maximum)
 	defer clear(plain)
 	if err != nil {
 		return identity.CommandBinding{}, err
@@ -566,6 +587,9 @@ func (p *ProviderContributor) RestoreRequestKey(ctx context.Context, b kernel.Re
 }
 
 func (p *ProviderContributor) decodeStoredProviderBinding(plain []byte) (identity.CommandBinding, error) {
+	if p.discoveredRegistration != nil {
+		return p.restoreDiscoveredRegistrationBinding(plain)
+	}
 	if p.browserEnable != nil {
 		return p.restoreProviderEnableBrowserBinding(plain)
 	}
@@ -793,8 +817,8 @@ func (p *ProviderContributor) GenerateFeaturePreparation(ctx context.Context, c 
 	if err != nil {
 		return nil, err
 	}
-	versioned := p.update != nil || p.enable != nil || p.disable != nil || p.deletion != nil
-	if versioned && len(configuration) > providerConfigurationEnvelopeMaximumBytes {
+	bounded := p.update != nil || p.enable != nil || p.disable != nil || p.deletion != nil || p.discoveredRegistration != nil
+	if bounded && len(configuration) > providerConfigurationEnvelopeMaximumBytes {
 		return nil, sso.ErrUnavailable
 	}
 	output := providerPreparationOutput{Generation: generation, Commitment: p.commitment, Configuration: configuration}
@@ -809,7 +833,7 @@ func (p *ProviderContributor) GenerateFeaturePreparation(ctx context.Context, c 
 	if err != nil {
 		return nil, sso.ErrUnavailable
 	}
-	if versioned && len(plain) > p.preparationMaximumBytes() {
+	if bounded && len(plain) > p.preparationMaximumBytes() {
 		return nil, sso.ErrUnavailable
 	}
 	aad, err = p.outputContext(generation)
@@ -820,7 +844,7 @@ func (p *ProviderContributor) GenerateFeaturePreparation(ctx context.Context, c 
 	if err != nil {
 		return nil, err
 	}
-	if versioned && len(wire) > p.preparationMaximumBytes()+providerEnvelopeOverheadMaximumBytes {
+	if bounded && len(wire) > p.preparationMaximumBytes()+providerEnvelopeOverheadMaximumBytes {
 		clear(wire)
 		return nil, sso.ErrUnavailable
 	}
@@ -833,7 +857,7 @@ func (p *ProviderContributor) preparationMaximumBytes() int {
 		// metadata frame and must fit within the native preparation limit.
 		return 112 << 10
 	}
-	if p.update != nil || p.disable != nil || p.deletion != nil {
+	if p.update != nil || p.disable != nil || p.deletion != nil || p.discoveredRegistration != nil {
 		return providerUpdatePreparationMaximumBytes
 	}
 	return providerLegacyPreparationMaximumBytes
