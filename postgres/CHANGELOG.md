@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Preview bounded positive direct-User Group drift from complete native Group
+  and User inventories under distinct enumeration permission. Require exact
+  immutable mapping and persisted local links, preserve independent grants,
+  return explicit unproven/mapping conflicts and disclose no budget prefix.
+  Nested, deleted and absent references do not become removal authority.
+
 - Inspect one complete bounded retained User inventory at an exact running
   directory generation and checkpoint, with distinct source-account inspection
   permission. Preserve native/local identities and revisions, classify existing

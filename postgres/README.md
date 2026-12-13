@@ -144,6 +144,34 @@ no report on an error. Both passes use the same source authorization and
 deadline. If Apply later runs, it still obtains and checks its own authority;
 the preview is not a command receipt and cannot authorize an Apply.
 
+`ObserveInventoryDrift` on the Group service discovers positive direct User
+references without caller-supplied Group/member IDs or deltas. It requires the
+distinct `identity.sso.directory-sync-inspect-group-inventory-drift` decision
+through `ApplyAuthorization` at the exact running Apply or dry-run generation,
+mapping version and current checkpoint. Target-known inspection does not permit
+enumeration. Supply separate positive Group and User `scim.SnapshotBudget`s
+within their configured SCIM limits, plus `MaximumEdges` in 1..128. That candidate
+bound counts every direct User reference before mapping or local reads.
+
+Both complete retained inventories use the same original scoped source and
+deadline. Only the User owner's actual persisted local link can enter the
+immutable `SelectDirectoryGroupTarget` observation. An exact match selects a
+team and the existing native edge/local drift reads; the result preserves
+native Group/User revisions and independent local grants. Missing or unproven
+Users are explicit `UnprovenUser` conflicts. Valid but unmapped source IDs,
+scope/version or changed local links are `MappingMismatch` conflicts. Neither
+case reads an organization attribution or fabricates a local identity.
+
+Two exact edge/local passes and repeated complete source inventories precede
+the existing final provider, generation and actor-epoch checks. Any source or
+candidate budget excess returns `Complete=false` with no Memberships, and
+changed observations return no report. Formatting is redacted and JSON fails
+closed. Nested Group references are never expanded; deleted Groups and absent
+references are omitted, not removal evidence. `Complete` covers only this
+positive preview, not reverse/omission, role or whole-directory reconciliation.
+No repair, grant, withdrawal, acceptance, cursor, journal, route or scheduler is
+created, and these observations do not claim a cross-owner transaction.
+
 ### Optional directory User membership
 
 Use `NewDirectoryUserSyncService` for a direct source worker, or

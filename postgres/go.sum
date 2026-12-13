@@ -211,10 +211,10 @@ github.com/faustbrian/go-rate-limit/v2 v2.1.0 h1:M8xo8gbk9aX3Cl9WC+CY1DBiBAelpRl
 github.com/faustbrian/go-rate-limit/v2 v2.1.0/go.mod h1:RqjJW3CAgGnotSWzmYuWdBcU1xeupY5F/IhjDXgthyg=
 github.com/faustbrian/go-scim v0.0.0-20261130061111-5761e01ed273 h1:O7mAl4GWgh9M83BaempFeeNa9L/rJCnqNYqEDRUnd+o=
 github.com/faustbrian/go-scim v0.0.0-20261130061111-5761e01ed273/go.mod h1:ChL4Q7knl3U3xSBVnjNYSi2DMj3wx+2oeVRuonO+J40=
-github.com/faustbrian/go-scim/organization v0.0.0-20261130021429-970ad07e586b h1:Nq3y2WLVScjGBoHdCTRrUNmpbn7MtaOyxTfZBBIwf+Y=
-github.com/faustbrian/go-scim/organization v0.0.0-20261130021429-970ad07e586b/go.mod h1:EPvdGlNzPsqsk/QTYfowu4Gy9jzXylsElZGqj9XlaSE=
-github.com/faustbrian/go-scim/postgres v0.0.0-20261213010835-da650b5f1414 h1:z2aZOSWeRs3Q0usGKjnsrFebClSH9NGf2BLMlEumBjQ=
-github.com/faustbrian/go-scim/postgres v0.0.0-20261213010835-da650b5f1414/go.mod h1:BCpjQOuG8m7PWUEoCJCYQ66IxHhoFx87dhLBQ6Pi5ZA=
+github.com/faustbrian/go-scim/organization v0.0.0-20261213014213-10b656a85436 h1:O/FGlJPUOu/O00h5MeLpl2lIFJQZcsxr+vM9zV923rk=
+github.com/faustbrian/go-scim/organization v0.0.0-20261213014213-10b656a85436/go.mod h1:EPvdGlNzPsqsk/QTYfowu4Gy9jzXylsElZGqj9XlaSE=
+github.com/faustbrian/go-scim/postgres v0.0.0-20261213013027-04163cb101ee h1:mjSuRG/1aF2xXsXxHOUeR1kxx5ttIFeVDkkyhYoPYO8=
+github.com/faustbrian/go-scim/postgres v0.0.0-20261213013027-04163cb101ee/go.mod h1:BCpjQOuG8m7PWUEoCJCYQ66IxHhoFx87dhLBQ6Pi5ZA=
 github.com/faustbrian/go-secret-envelope/v2 v2.0.2 h1:oYeRj9oZGjl2fmsXb1gSXNBwAo3n7ys+hNLQUsdq8i4=
 github.com/faustbrian/go-secret-envelope/v2 v2.0.2/go.mod h1:X8VgGx/HsaHif3pNbS6A35sYg3SzF1+8A1YIZMd6Lnw=
 github.com/faustbrian/go-service v1.1.2 h1:8gKlxhILZzn1gQg5edVzRomlqLLaa07e2nC9dZ2rxIM=

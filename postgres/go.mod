@@ -31,8 +31,8 @@ require (
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/faustbrian/go-rate-limit/v2 v2.1.0
 	github.com/faustbrian/go-scim v0.0.0-20261130061111-5761e01ed273
-	github.com/faustbrian/go-scim/organization v0.0.0-20261130021429-970ad07e586b
-	github.com/faustbrian/go-scim/postgres v0.0.0-20261213010835-da650b5f1414
+	github.com/faustbrian/go-scim/organization v0.0.0-20261213014213-10b656a85436
+	github.com/faustbrian/go-scim/postgres v0.0.0-20261213013027-04163cb101ee
 	github.com/faustbrian/go-secret-envelope/v2 v2.0.2
 	github.com/faustbrian/go-sso v0.0.0-20261212191918-e5a0f9b0e5ef
 	github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734
