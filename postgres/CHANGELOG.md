@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preview bounded native Group pages using the existing SSO inspection
+  purpose, without applying changes or advancing the checkpoint. Reject the
+  page without a successor when retained User attribution exceeds its budget.
+
 - Preview larger native User inventories in bounded pages without
   advancing the selected directory checkpoint. Retain the original cursor
   authority and deadline. This does not select Apply or durable restart.

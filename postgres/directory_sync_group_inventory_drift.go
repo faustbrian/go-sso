@@ -211,12 +211,16 @@ func planDirectoryGroupInventoryDrift(batch sso.DirectoryDeltaBatch, mapper scim
 	if !source.groups.Complete || !source.users.Complete {
 		return directoryGroupInventoryPlan{}, false, nil
 	}
-	users := make(map[string]scimpostgres.DirectoryUserInventoryEntry, len(source.users.Users))
-	for _, user := range source.users.Users {
+	return planDirectoryGroupInventoryEntries(batch, mapper, source.groups.Groups, source.users.Users, maximum)
+}
+
+func planDirectoryGroupInventoryEntries(batch sso.DirectoryDeltaBatch, mapper scimorganization.DirectoryMapper, groups []scimpostgres.DirectoryGroupInventoryEntry, observedUsers []scimpostgres.DirectoryUserInventoryEntry, maximum int) (directoryGroupInventoryPlan, bool, error) {
+	users := make(map[string]scimpostgres.DirectoryUserInventoryEntry, len(observedUsers))
+	for _, user := range observedUsers {
 		users[user.ResourceID] = user
 	}
 	plan := directoryGroupInventoryPlan{entries: make([]DirectoryGroupInventoryDriftEntry, 0)}
-	for _, group := range source.groups.Groups {
+	for _, group := range groups {
 		if group.Deleted {
 			continue
 		}
