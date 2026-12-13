@@ -191,6 +191,9 @@ func (p *directorySyncChild) execute(ctx context.Context, coordinator *kernel.Co
 		p.update = grant
 		evidence = []func() (identity.FeatureField, error){p.admission.source.Field, p.edge.Field, p.update.Field}
 	}
+	if p.memberSourceProvenanceSelected() {
+		evidence = append(evidence, p.update.MemberSourceField)
+	}
 	for _, field := range evidence {
 		value, err := field()
 		if err != nil {
@@ -256,6 +259,9 @@ func (p *directorySyncChild) ApplyFeature(ctx context.Context, work kernel.Work,
 	if err := work.RequireFeatureCommand(ctx, p, command); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
+	if err := p.requireMemberSourceProvenance(); err != nil {
+		return identity.FeatureReceipt{}, err
+	}
 	var lock organizationpg.DirectoryMembershipLock
 	switch {
 	case p.user != nil:
@@ -315,6 +321,9 @@ func (p *directorySyncChild) CheckFeatureCommit(ctx context.Context, work kernel
 	b, feature, _, err := work.FeatureScope(p)
 	if err != nil || command != p.command || b != p.binding || feature != p.registration() {
 		return identity.ForbiddenError{}
+	}
+	if err := p.requireMemberSourceProvenance(); err != nil {
+		return err
 	}
 	if err := p.requirePendingGeneration(ctx, work); err != nil {
 		return err

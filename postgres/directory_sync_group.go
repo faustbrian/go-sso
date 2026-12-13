@@ -67,13 +67,14 @@ type DirectorySyncGroupAuthorization interface {
 // DirectoryGroupSyncService applies mapped direct Group-to-User changes using
 // the original stable child command. It owns no asynchronous workers or routes.
 type DirectoryGroupSyncService struct {
-	pool          *database.Pool
-	scope         DirectoryGroupSyncConfig
-	directory     *kernel.Repository
-	organizations *organizationpg.Repository
-	config        DirectorySyncGroupEdgesConfig
-	authority     *authoritypg.AuthorityStore
-	applyAction   authorization.Action
+	pool                   *database.Pool
+	scope                  DirectoryGroupSyncConfig
+	directory              *kernel.Repository
+	organizations          *organizationpg.Repository
+	config                 DirectorySyncGroupEdgesConfig
+	authority              *authoritypg.AuthorityStore
+	applyAction            authorization.Action
+	memberSourceProvenance bool
 }
 
 // WithGroupEdges explicitly selects exact source-team contributions. It
@@ -490,7 +491,7 @@ func (p *directorySyncChild) observeTeamGrant(ctx context.Context, scope organiz
 	if err != nil {
 		return organizationpg.DirectoryTeamGrantUpdate{}, err
 	}
-	return organizationpg.NewDirectoryTeamGrantUpdate(organizationpg.DirectoryTeamGrantInput{
+	return p.prepareDirectoryTeamGrant(organizationpg.DirectoryTeamGrantInput{
 		Scope: scope, ActorID: p.admission.bindings.ActorID, User: identity.User{ID: scope.UserID, TenantID: scope.TenantID, Status: identity.StatusActive, Version: target.UserVersion},
 		OrganizationVersion: target.OrganizationVersion, CredentialVersion: target.CredentialVersion, MemberVersion: target.MemberVersion,
 		MemberAuthorizationVersion: target.MemberAuthorizationVersion, TeamVersion: target.TeamVersion, ExpectedVersion: target.Version, Active: active,

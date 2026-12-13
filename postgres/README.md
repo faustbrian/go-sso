@@ -273,6 +273,19 @@ primary inside the read's original deadline. Unavailable or ambiguous
 evidence denies these reads. Withdrawal affects only the selected directory
 contribution; local and independent sources remain managed by their owners.
 
+### Optional membership source provenance
+
+After installing the organization adapter's Directory Team Member Source
+migration, call `WithMemberSourceProvenance` on the Group or mixed executor.
+New ordinary membership children retain the exact authenticated SCIM member
+resource, the canonical local user, and the original source epochs alongside
+the organization grant in the same transaction. Mixed role and User children
+keep their existing contracts. This records the latest authenticated writer
+for the grant version; it does not assert exclusive ownership by that resource.
+Without selection, existing behavior is unchanged. Retrying an older command
+does not infer or add provenance, and missing selected history rolls back the
+protected write instead of leaving a grant without its selected provenance.
+
 ### Optional mixed directory execution
 
 Use `NewDirectoryMixedSyncService` or `WithMixedChildren` with the same

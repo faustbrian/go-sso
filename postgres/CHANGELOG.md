@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Opt ordinary Group and mixed membership children into retaining the exact
+  authenticated SCIM resource and source epochs in the organization grant's
+  original transaction. Existing grants and receipts are not relabeled.
+
 - Preview bounded retained role drift without previously knowing Group or User
   resource IDs. Require separately authorized inventory inspection and keep
   explicit native withdrawals separate from missing or unproven authority.
