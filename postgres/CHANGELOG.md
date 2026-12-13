@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Opt into retaining a sealed User-preview cursor across native processes.
+  Continue from the original generation, checkpoint, source and deadline
+  without applying or removing anything.
+
 - Preview bounded native Group pages using the existing SSO inspection
   purpose, without applying changes or advancing the checkpoint. Reject the
   page without a successor when retained User attribution exceeds its budget.

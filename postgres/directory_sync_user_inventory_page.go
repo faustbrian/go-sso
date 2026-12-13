@@ -126,15 +126,19 @@ func validDirectoryUserInventoryPageBudget(budget scim.SnapshotBudget) bool {
 }
 
 func (s *DirectoryGroupSyncService) observeDirectoryUserInventoryPage(ctx context.Context, custody directoryUserInventoryPageCustody, cursor scimpostgres.DirectoryUserInventoryPageCursor, budget scim.SnapshotBudget) (DirectoryUserInventoryDriftPage, error) {
-	var zero DirectoryUserInventoryDriftPage
-	ctx, cancel := context.WithDeadline(ctx, custody.resolved.admission.validUntil)
-	defer cancel()
 	readPage := func(ctx context.Context) (scimpostgres.DirectoryUserInventoryPage, error) {
 		if cursor == (scimpostgres.DirectoryUserInventoryPageCursor{}) {
 			return s.config.Source.ReadDirectoryUserInventoryPage(ctx, custody.resolved.admission.source, budget)
 		}
 		return s.config.Source.ContinueDirectoryUserInventoryPage(ctx, cursor, budget)
 	}
+	return s.observeDirectoryUserInventoryPageSelection(ctx, custody, readPage)
+}
+
+func (s *DirectoryGroupSyncService) observeDirectoryUserInventoryPageSelection(ctx context.Context, custody directoryUserInventoryPageCustody, readPage func(context.Context) (scimpostgres.DirectoryUserInventoryPage, error)) (DirectoryUserInventoryDriftPage, error) {
+	var zero DirectoryUserInventoryDriftPage
+	ctx, cancel := context.WithDeadline(ctx, custody.resolved.admission.validUntil)
+	defer cancel()
 	first, err := readPage(ctx)
 	if err != nil {
 		return zero, providerError(ctx, err)
@@ -168,12 +172,25 @@ func (s *DirectoryGroupSyncService) observeDirectoryUserInventoryPage(ctx contex
 		return zero, err
 	}
 	if current.Epoch != (scimpostgres.DirectorySourceEpoch{}) {
-		epoch, err := s.config.Source.ReadDirectorySourceEpoch(ctx, custody.resolved.admission.source)
-		if err != nil {
-			return zero, providerError(ctx, err)
-		}
-		if epoch != current.Epoch {
-			return zero, sso.ErrDirectoryReconciliation
+		if custody.resolved.admission.source != (scimpostgres.DirectorySourceObservation{}) {
+			epoch, err := s.config.Source.ReadDirectorySourceEpoch(ctx, custody.resolved.admission.source)
+			if err != nil {
+				return zero, providerError(ctx, err)
+			}
+			if epoch != current.Epoch {
+				return zero, sso.ErrDirectoryReconciliation
+			}
+		} else {
+			// SCIM alone restores its private source observation. There is no
+			// public scalar epoch reader for sealed continuation, so repeat
+			// only this bounded native selection for the post-planning fence.
+			fenced, err := readPage(ctx)
+			if err != nil {
+				return zero, providerError(ctx, err)
+			}
+			if fenced.Epoch != current.Epoch || fenced.Complete != current.Complete || fenced.Next != current.Next || !slices.Equal(fenced.Users, current.Users) {
+				return zero, sso.ErrDirectoryReconciliation
+			}
 		}
 	}
 	if err := s.recheckDirectoryDrift(ctx, custody.batch, custody.resolved, custody.provider); err != nil {
