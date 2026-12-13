@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Adopt a missing directory-role source for an already-enabled provider with
+  exact current versions and fresh organization authority, without changing
+  provider serving state. Audit and notification commit with the import.
+
 - Opt ordinary Group and mixed membership children into retaining the exact
   authenticated SCIM resource and source epochs in the organization grant's
   original transaction. Existing grants and receipts are not relabeled.

@@ -273,6 +273,23 @@ primary inside the read's original deadline. Unavailable or ambiguous
 evidence denies these reads. Withdrawal affects only the selected directory
 contribution; local and independent sources remain managed by their owners.
 
+### Adopt a missing source for an enabled provider
+
+After installing the organization role-source projection and deletion
+histories and the SSO provider role-source and provider deletion histories,
+bind `ProviderService` to the owning organization and select
+`NewProviderRoleSourceAdoptionService` with fresh `org:sso-write` authority.
+Call `Adopt` with the exact provider ID, current metadata and effective
+mapping versions, and an idempotency key. Only an enabled, current provider
+with an absent source can be adopted. The source receipt, required audit,
+and source-adopted notification commit together; the provider's metadata,
+credentials, enforcement and availability do not change.
+
+Retry the exact original key to recover its receipt after an unknown result.
+A new key conflicts with an existing source, and historical recovery does
+not restore a retired source or prove its current eligibility. This native
+operation neither backfills other providers nor mounts an HTTP route.
+
 ### Optional membership source provenance
 
 After installing the organization adapter's Directory Team Member Source
