@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Inspect one complete bounded retained User inventory at an exact running
+  directory generation and checkpoint, with distinct source-account inspection
+  permission. Preserve native/local identities and revisions, classify existing
+  drift without writes, and disclose no prefix on excess budget or changed
+  source, local attribution, provider, generation or authorization evidence.
+
 - Resume the retained original for a known provider and configured directory
   connection without a saved generation ID. Keep current source authorization
   and the existing cancellation rules.

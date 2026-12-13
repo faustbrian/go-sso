@@ -174,6 +174,31 @@ changed revision or contradictory action returns no report. The read preserves
 independent local and other-source membership. It never repairs drift, changes
 access, creates a receipt or advances the cursor.
 
+Call `ObserveInventoryDrift` on the User worker to inspect all retained Users
+without proposed deltas or known resource IDs. Supply the actual running Apply
+or dry-run generation, provider, mapping version, current checkpoint and a
+positive `scim.SnapshotBudget`. The source account must separately receive
+`identity.sso.directory-sync-inspect-user-inventory-drift` through the existing
+`ApplyAuthorization` owner; target-known User inspection does not authorize
+this connection-wide read. The target mapper and child-write permissions are
+not used for inventory inspection.
+
+The resource budget is capped at 128 and also at the source's configured limit;
+its byte budget counts retained Resource JSON before decoding, including
+tombstones. Two complete SCIM inventories bracket two exact organization
+attribution passes within the original source and policy deadlines. Resource
+IDs, persisted local user IDs, explicit state and all native resource revisions
+must remain identical. Unproven activity reports conflict without reading local
+attribution. A count or byte excess returns `Complete=false` with no Users only
+after fresh source and final provider, generation and authorization checks.
+
+The result preserves exact native identity and revision metadata beside the
+existing drift classification, including independent local and other-source
+origins. It is Go-only: default formatting is redacted and JSON serialization
+of the request, entry and result fails closed. It does not repair or accept
+reconciliation, infer deletion from absence, create a collection revision,
+finish a generation or add an HTTP route, scheduler or cursor authority.
+
 ### Optional directory team roles
 
 Use `WithGroupRoles` on native generation administration or
