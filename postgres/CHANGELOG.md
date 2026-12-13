@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preview larger native User inventories in bounded pages without
+  advancing the selected directory checkpoint. Retain the original cursor
+  authority and deadline. This does not select Apply or durable restart.
+
 - Preview retained membership-only Group grants without supplied member or
   Group IDs. Keep uncertain source evidence and removal authority separate.
 
