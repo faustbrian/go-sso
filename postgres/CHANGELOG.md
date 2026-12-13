@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Preview retained membership-only Group grants without supplied member or
+  Group IDs. Keep uncertain source evidence and removal authority separate.
+
 - Adopt a missing directory-role source for an already-enabled provider with
   exact current versions and fresh organization authority, without changing
   provider serving state. Audit and notification commit with the import.

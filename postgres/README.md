@@ -303,6 +303,15 @@ Without selection, existing behavior is unchanged. Retrying an older command
 does not infer or add provenance, and missing selected history rolls back the
 protected write instead of leaving a grant without its selected provenance.
 
+`ObserveRetainedMemberInventoryDrift` previews role-free retained parents at
+the exact running provider, mapping and checkpoint without caller-supplied
+Group or member IDs. Grant `identity.sso.directory-sync-inspect-retained-member-inventory-drift`
+separately from ordinary Apply and role-backed inspection. It compares retained
+last-writer provenance with the current exact SCIM edge. Unattributed legacy
+parents and changed mapping remain unproven, and an exceeded inventory budget
+returns no partial list. The preview does not change grants or authorize
+removal, and does not change the separate retained-role observation.
+
 ### Optional mixed directory execution
 
 Use `NewDirectoryMixedSyncService` or `WithMixedChildren` with the same
