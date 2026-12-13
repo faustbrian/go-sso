@@ -26,6 +26,15 @@ func TestDirectoryGroupInventoryDriftPageRejectsMissingServiceAndCursor(t *testi
 	}
 }
 
+func TestDirectoryGroupTargetedPreviewRequiresValidatedOwner(t *testing.T) {
+	for _, service := range []*DirectoryGroupSyncService{nil, {}} {
+		preview, err := service.WithTargetedGroupPreview()
+		if !errors.Is(err, sso.ErrInvalidInput) || preview != nil {
+			t.Fatal("targeted preview constructed without a validated Group owner", err)
+		}
+	}
+}
+
 func TestDirectoryGroupInventoryDriftPageProtectsImplicitSerialization(t *testing.T) {
 	for _, test := range []struct {
 		value any

@@ -35,6 +35,7 @@ import (
 
 type directoryGroupInventoryCustodyProcessInput struct {
 	Database string
+	Targeted bool
 	Scope    scim.Scope
 	Expiry   time.Time
 	Groups   []string
@@ -156,9 +157,21 @@ func TestNativeDirectoryGroupInventoryPageCustodyRestartsRealPostgresReadOnly(t 
 		fmt.Printf("group-preview:%d:%x:%x\n", os.Getpid(), directoryGroupInventoryCustodyPageDigest(t, page), directoryGroupInventoryCustodyPageDigest(t, tail))
 		return
 	}
+	for _, targeted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("targeted=%t", targeted), func(t *testing.T) {
+			directoryGroupInventoryCustodyRestart(t, targeted, child)
+		})
+	}
+}
+
+func directoryGroupInventoryCustodyRestart(t *testing.T, targeted bool, child string) {
+	t.Helper()
 	x := directoryGroupInventoryPageFixture(t)
 	f := x.provider.f
 	directoryGroupInventoryActiveUser(t, x)
+	if targeted {
+		directoryGroupInventoryUnreferencedUser(t, x)
+	}
 	ids := []string{x.groupID}
 	for _, name := range []string{"CustodyGroupSecond", "CustodyGroupThird"} {
 		ids = append(ids, directoryFixtureSCIMID(t, directoryGroupInventoryPageCreate(t, x, name), 201))
@@ -166,6 +179,9 @@ func TestNativeDirectoryGroupInventoryPageCustodyRestartsRealPostgresReadOnly(t 
 	generation := x.start(t)
 	config := directoryGroupInventoryPageConfig(t, x, ids)
 	service := directoryGroupInventoryInspector(t, x, f.pool, config)
+	if targeted {
+		service = directoryGroupTargetedPreview(t, service)
+	}
 	owner := directoryGroupInventoryCustodyOwner(t, service, x.provider.config.Envelope)
 	request := directoryGroupInventoryRequest(generation)
 	request.GroupBudget.Resources = 1
@@ -196,7 +212,7 @@ func TestNativeDirectoryGroupInventoryPageCustodyRestartsRealPostgresReadOnly(t 
 	}
 	// Original source configuration uses UTC; pgx returns Local timestamptz.
 	// Preserve its JSON representation because the native profile commits it.
-	input, err := json.Marshal(directoryGroupInventoryCustodyProcessInput{Database: f.database, Scope: x.scope, Expiry: expiry.UTC(), Groups: ids, User: x.userID, Retained: retained,
+	input, err := json.Marshal(directoryGroupInventoryCustodyProcessInput{Database: f.database, Targeted: targeted, Scope: x.scope, Expiry: expiry.UTC(), Groups: ids, User: x.userID, Retained: retained,
 		Budget: directoryGroupInventoryCustodyProcessBudget{GroupResources: budget.GroupBudget.Resources, GroupBytes: budget.GroupBudget.Bytes, UserResources: budget.UserBudget.Resources, UserBytes: budget.UserBudget.Bytes, MaximumEdges: budget.MaximumEdges}})
 	if err != nil {
 		t.Fatal(err)
@@ -286,6 +302,9 @@ func directoryGroupInventoryCustodyProcessOwner(t *testing.T, input directoryGro
 	x := directoryGroupApplyFixture{scope: input.Scope, groups: groups, groupID: input.Groups[0], userID: input.User, provider: providerEnableFixture{config: ssopg.ProviderServiceConfig{Clock: clock.System{}, MaximumDuration: 4 * time.Second, PolicyID: "sso-providers", PolicyVersion: 1,
 		Coordinator: kernel.CoordinatorConfig{MaximumDuration: 3 * time.Second, LeaseDuration: time.Minute, CurrentFingerprintKeyVersion: 1, RetainedFingerprintKeys: map[uint32][32]byte{1: {0x96}}, QueryPolicy: &ssoQuery, AdmissionPolicy: &ssoQuery}}}}
 	service := directoryGroupInventoryInspector(t, x, pool, directoryGroupInventoryPageConfig(t, x, input.Groups))
+	if input.Targeted {
+		service = directoryGroupTargetedPreview(t, service)
+	}
 	crypto, err := envelope.NewService(keys)
 	if err != nil {
 		t.Fatal(err)

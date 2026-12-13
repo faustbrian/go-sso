@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Derive an explicit `WithTargetedGroupPreview` owner for bounded native Group
+  pages that reads only their distinct direct User IDs at the original epoch.
+  Preserve per-edge limits, mapping and attribution checks, no-prefix overflow,
+  and original permission/deadline custody across real process restart. Legacy
+  whole-User lookup, sealed cursor bytes and Apply remain unchanged; sealed
+  cursors cannot cross the targeted and legacy preview profiles.
+
 - Continue a retained native Group inventory preview in a fresh process.
   Keep the original cursor deadline and use only read-only SCIM attribution.
 

@@ -62,6 +62,332 @@ func directoryGroupInventoryPageBudget(request ssopg.DirectoryGroupInventoryDrif
 	return ssopg.DirectoryGroupInventoryDriftPageBudget{GroupBudget: request.GroupBudget, UserBudget: request.UserBudget, MaximumEdges: request.MaximumEdges}
 }
 
+func directoryGroupTargetedPreview(t *testing.T, service *ssopg.DirectoryGroupSyncService) *ssopg.DirectoryGroupSyncService {
+	t.Helper()
+	preview, err := service.WithTargetedGroupPreview()
+	if err != nil || preview == service {
+		t.Fatal("targeted preview did not derive an independent validated owner", err)
+	}
+	return preview
+}
+
+func directoryGroupInventoryUnreferencedUser(t *testing.T, x directoryGroupApplyFixture) string {
+	t.Helper()
+	response, err := x.native.Execute(x.provider.f.ctx, scim.Request{Operation: scim.UserCreate, Credential: x.bearer, ContentType: "application/scim+json", Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"UnreferencedGroupPreviewUser"}`)})
+	if err != nil {
+		t.Fatal("create genuine unreferenced native User", err)
+	}
+	return directoryFixtureSCIMID(t, response, 201)
+}
+
+func TestNativeDirectoryGroupTargetedPreviewReadsOnlyPageUsersWithoutEffects(t *testing.T) {
+	x := directoryGroupInventoryPageFixture(t)
+	f := x.provider.f
+	directoryGroupInventoryActiveUser(t, x)
+	directoryGroupInventoryUnreferencedUser(t, x)
+	other := directoryFixtureSCIMID(t, directoryGroupInventoryPageCreate(t, x, "TargetedPreviewOtherGroup"), 201)
+	generation := x.start(t)
+	reads := 0
+	legacy := directoryGroupInventoryTracedInspector(t, x, directoryGroupInventoryPageConfig(t, x, []string{x.groupID, other}), directoryBatchDriftProjectionTrace{read: func(context.Context, pgx.TraceQueryStartData) { reads++ }})
+	targeted := directoryGroupTargetedPreview(t, legacy)
+	request := directoryGroupInventoryRequest(generation)
+	request.GroupBudget.Resources, request.UserBudget.Resources, request.MaximumEdges = 1, 1, 1
+	budget := directoryGroupInventoryPageBudget(request)
+	before := captureDirectoryDriftState(t, x, generation.ID)
+	if page, err := legacy.ObserveInventoryDriftPage(f.ctx, request); err != nil || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) || reads != 0 {
+		t.Fatal("legacy profile stopped requiring the whole User inventory", err, reads)
+	}
+	first, err := targeted.ObserveInventoryDriftPage(f.ctx, request)
+	if err != nil || len(first.Memberships) != 1 || first.Complete || first.Next == (ssopg.DirectoryGroupInventoryDriftPageCursor{}) || first.Epoch.Revision == 0 || reads != 2 {
+		t.Fatal("targeted page did not obtain exact bounded attribution", err, reads)
+	}
+	entry := first.Memberships[0]
+	if entry.Disposition != ssopg.DirectoryGroupInventoryMapped || entry.MemberResourceID != x.userID || entry.User.ResourceID != x.userID || entry.User.UserID != identity.UserID(x.userID) || entry.User.State != scimpostgres.DirectoryMembershipUserActive || entry.User.Revision == "" || entry.TeamID != directoryTestTeam || entry.Drift.Kind != scimorganization.DirectoryMembershipDriftMissingSourceGrant || !entry.Drift.LocalGrant {
+		t.Fatal("targeted selection replaced native identity, mapping, revision or independent grant")
+	}
+	for _, foreign := range []*ssopg.DirectoryGroupSyncService{legacy, directoryGroupTargetedPreview(t, targeted)} {
+		if page, err := foreign.ContinueInventoryDriftPage(f.ctx, first.Next, budget); !errors.Is(err, sso.ErrForbidden) || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) {
+			t.Fatal("derived or legacy owner reopened another owner's in-process cursor", err)
+		}
+	}
+	second, err := targeted.ContinueInventoryDriftPage(f.ctx, first.Next, budget)
+	if err != nil || len(second.Memberships) != 1 || second.Epoch != first.Epoch || second.Memberships[0].GroupID == entry.GroupID || second.Memberships[0].User != entry.User {
+		t.Fatal("targeted continuation changed original epoch, selection or persisted identity", err)
+	}
+	end, err := targeted.ContinueInventoryDriftPage(f.ctx, second.Next, budget)
+	if err != nil || !end.Complete || len(end.Memberships) != 0 || end.Epoch != first.Epoch || end.Next != (ssopg.DirectoryGroupInventoryDriftPageCursor{}) {
+		t.Fatal("targeted empty final page did not exhaust the real original epoch", err)
+	}
+	readsBeforeOverflow := reads
+	for _, edit := range []func(*ssopg.DirectoryGroupInventoryDriftRequest){
+		func(r *ssopg.DirectoryGroupInventoryDriftRequest) { r.GroupBudget.Bytes = 1 },
+		func(r *ssopg.DirectoryGroupInventoryDriftRequest) { r.UserBudget.Bytes = 1 },
+		func(r *ssopg.DirectoryGroupInventoryDriftRequest) { r.GroupBudget.Resources = 2 },
+	} {
+		over := request
+		edit(&over)
+		if page, err := targeted.ObserveInventoryDriftPage(f.ctx, over); err != nil || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) || reads != readsBeforeOverflow {
+			t.Fatal("targeted overflow read attribution or disclosed a prefix/successor; duplicate User IDs must still count as two edges", err, reads)
+		}
+	}
+	request.GroupBudget.Resources, request.MaximumEdges = 2, 2
+	if page, err := targeted.ObserveInventoryDriftPage(f.ctx, request); err != nil || len(page.Memberships) != 2 || page.Epoch != first.Epoch {
+		t.Fatal("distinct-ID lookup charged duplicate references against the one-User budget", err)
+	}
+	batch := x.batch(t, generation, sso.DirectoryMembershipAdd)
+	legacyResult, legacyErr := legacy.Apply(f.ctx, generation.ID, batch)
+	if legacyErr == nil || !reflect.DeepEqual(legacyResult, sso.DirectoryApplyResult{}) {
+		t.Fatal("inspection-only legacy owner admitted Apply", legacyErr)
+	}
+	if result, err := targeted.Apply(f.ctx, generation.ID, batch); !errors.Is(err, legacyErr) || !reflect.DeepEqual(result, legacyResult) {
+		t.Fatal("targeted preview changed legacy Apply denial or minted permission", err)
+	}
+	if captureDirectoryDriftState(t, x, generation.ID) != before {
+		t.Fatal("targeted preview changed grants, generation, commands, audit or events")
+	}
+}
+
+func TestNativeDirectoryGroupTargetedPreviewDistinguishesMissingUsersAndTombstones(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("missing=%t", missing), func(t *testing.T) {
+			x := directoryGroupInventoryPageFixture(t)
+			f := x.provider.f
+			directoryGroupInventoryActiveUser(t, x)
+			directoryGroupInventoryUnreferencedUser(t, x)
+			if missing {
+				if _, err := f.pool.Raw().Exec(f.ctx, `DELETE FROM scim.users WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND connection_id=$4 AND resource_id=$5`, string(x.scope.TenantID), string(x.scope.OrganizationID), x.scope.ProviderID, x.scope.ConnectionID, x.userID); err != nil {
+					t.Fatal("establish missing source projection without deleting local identity", err)
+				}
+			} else {
+				user, err := x.native.Execute(f.ctx, scim.Request{Operation: scim.UserGet, Credential: x.bearer, ResourceID: x.userID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := x.native.Execute(f.ctx, scim.Request{Operation: scim.UserDelete, Credential: x.bearer, ResourceID: x.userID, IfMatch: user.ETag}); err != nil {
+					t.Fatal("retain explicit native User tombstone", err)
+				}
+			}
+			generation := x.start(t)
+			reads := 0
+			legacy := directoryGroupInventoryTracedInspector(t, x, directoryGroupInventoryPageConfig(t, x, []string{x.groupID}), directoryBatchDriftProjectionTrace{read: func(context.Context, pgx.TraceQueryStartData) { reads++ }})
+			targeted := directoryGroupTargetedPreview(t, legacy)
+			request := directoryGroupInventoryRequest(generation)
+			request.GroupBudget.Resources, request.UserBudget.Resources, request.MaximumEdges = 2, 1, 1
+			before := captureDirectoryDriftState(t, x, generation.ID)
+			page, err := targeted.ObserveInventoryDriftPage(f.ctx, request)
+			if err != nil || !page.Complete || len(page.Memberships) != 1 || page.Memberships[0].Drift.Kind != scimorganization.DirectoryMembershipDriftConflict {
+				t.Fatal("missing/tombstoned User did not remain a read-only conflict", err)
+			}
+			entry := page.Memberships[0]
+			if missing {
+				if entry.Disposition != ssopg.DirectoryGroupInventoryUnprovenUser || entry.User != (scimpostgres.DirectoryUserInventoryEntry{}) || entry.TeamID != "" || reads != 0 {
+					t.Fatal("missing projection fabricated deletion or local attribution", reads)
+				}
+			} else if entry.Disposition != ssopg.DirectoryGroupInventoryMapped || entry.User.ResourceID != x.userID || entry.User.UserID != identity.UserID(x.userID) || entry.User.State != scimpostgres.DirectoryMembershipUserDeleted || entry.User.Revision == "" || reads != 2 {
+				t.Fatal("selective read lost the native tombstone's exact identity/state/revision", reads)
+			}
+			if captureDirectoryDriftState(t, x, generation.ID) != before {
+				t.Fatal("missing/tombstoned User preview changed native or local effects")
+			}
+		})
+	}
+}
+
+func TestNativeDirectoryGroupTargetedPreviewSelectionOverflowHasNoPrefix(t *testing.T) {
+	x := directoryGroupInventoryPageFixture(t)
+	f := x.provider.f
+	directoryGroupInventoryActiveUser(t, x)
+	other := directoryGroupInventoryUnreferencedUser(t, x)
+	if _, err := x.groups.Execute(f.ctx, scim.Request{Operation: scim.GroupPatch, Credential: x.bearer, ResourceID: x.groupID, IfMatch: x.groupETag, ContentType: "application/scim+json", Body: []byte(`{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"members","value":[{"type":"User","value":"` + other + `"}]}]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	generation := x.start(t)
+	reads := 0
+	legacy := directoryGroupInventoryTracedInspector(t, x, directoryGroupInventoryPageConfig(t, x, []string{x.groupID}), directoryBatchDriftProjectionTrace{read: func(context.Context, pgx.TraceQueryStartData) { reads++ }})
+	targeted := directoryGroupTargetedPreview(t, legacy)
+	request := directoryGroupInventoryRequest(generation)
+	request.GroupBudget.Resources, request.UserBudget.Resources, request.MaximumEdges = 2, 1, 2
+	before := captureDirectoryDriftState(t, x, generation.ID)
+	if page, err := targeted.ObserveInventoryDriftPage(f.ctx, request); err != nil || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) || reads != 0 {
+		t.Fatal("two selected Users disclosed a prefix within a one-User budget", err, reads)
+	}
+	request.UserBudget.Resources = 2
+	if page, err := targeted.ObserveInventoryDriftPage(f.ctx, request); err != nil || !page.Complete || len(page.Memberships) != 2 || reads != 2 {
+		t.Fatal("complete selected Users did not retain mapped and unproven dispositions", err, reads)
+	}
+	if captureDirectoryDriftState(t, x, generation.ID) != before {
+		t.Fatal("selected User overflow/retry changed native effects")
+	}
+}
+
+func TestNativeDirectoryGroupTargetedPreviewEmptySelectionStillRechecksSource(t *testing.T) {
+	for _, changeSource := range []bool{false, true} {
+		t.Run(fmt.Sprintf("source-change=%t", changeSource), func(t *testing.T) {
+			x := directoryGroupInventoryPageFixture(t)
+			f := x.provider.f
+			directoryGroupInventoryActiveUser(t, x)
+			directoryGroupInventoryUnreferencedUser(t, x)
+			child := directoryGroupInventoryPageCreate(t, x, "TargetedEmptyNestedChild")
+			childID := directoryFixtureSCIMID(t, child, 201)
+			if _, err := x.groups.Execute(f.ctx, scim.Request{Operation: scim.GroupReplace, Credential: x.bearer, ResourceID: x.groupID, IfMatch: x.groupETag, ContentType: "application/scim+json", Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"displayName":"OnlyNestedReference","members":[{"type":"Group","value":"` + childID + `"}]}`)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := x.groups.Execute(f.ctx, scim.Request{Operation: scim.GroupDelete, Credential: x.bearer, ResourceID: childID, IfMatch: child.ETag}); err != nil {
+				t.Fatal(err)
+			}
+			generation := x.start(t)
+			config := directoryGroupInventoryPageConfig(t, x, []string{x.groupID, childID})
+			authorize := config.ApplyAuthorization
+			calls := 0
+			config.ApplyAuthorization = directoryGroupPolicy(func(ctx context.Context, d authorization.DecisionContext, epoch uint64) (ssopg.ProviderUpdateAuthorizationEvidence, error) {
+				calls++
+				if changeSource && calls == 3 {
+					directoryGroupInventoryPageCreate(t, x, "TargetedEmptyChangedSource")
+				}
+				return authorize.ObserveDirectoryGroupAuthorization(ctx, d, epoch)
+			})
+			targeted := directoryGroupTargetedPreview(t, directoryGroupInventoryInspector(t, x, f.pool, config))
+			if calls != 0 {
+				t.Fatal("deriving targeted owner observed permission")
+			}
+			request := directoryGroupInventoryRequest(generation)
+			request.GroupBudget.Resources, request.UserBudget.Resources, request.MaximumEdges = 3, 1, 1
+			page, err := targeted.ObserveInventoryDriftPage(f.ctx, request)
+			if changeSource {
+				if err == nil || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) {
+					t.Fatal("empty direct-User selection bypassed current source epoch recheck", err)
+				}
+			} else if err != nil || !page.Complete || len(page.Memberships) != 0 || page.Epoch.Revision == 0 || page.Next != (ssopg.DirectoryGroupInventoryDriftPageCursor{}) {
+				t.Fatal("nested/deleted Groups were flattened or empty selection lost real epoch", err)
+			}
+		})
+	}
+}
+
+func TestNativeDirectoryGroupTargetedPreviewEnforcesConfiguredUserBudgetBeforeShortcuts(t *testing.T) {
+	for _, shape := range []string{"empty", "nested only", "zero page", "edge overflow"} {
+		t.Run(shape, func(t *testing.T) {
+			x := directoryGroupInventoryPageFixture(t)
+			f := x.provider.f
+			directoryGroupInventoryActiveUser(t, x)
+			ids := []string{x.groupID}
+			count := 2
+			if shape == "edge overflow" {
+				count = 4
+			}
+			for i := 1; i < count; i++ {
+				ids = append(ids, directoryFixtureSCIMID(t, directoryGroupInventoryPageCreate(t, x, fmt.Sprintf("ConfiguredUserBudgetGroup%d", i)), 201))
+			}
+			if shape == "empty" || shape == "nested only" {
+				for _, id := range ids {
+					group, err := x.groups.Execute(f.ctx, scim.Request{Operation: scim.GroupGet, Credential: x.bearer, ResourceID: id})
+					if err != nil {
+						t.Fatal(err)
+					}
+					members := ""
+					if shape == "nested only" && id != ids[len(ids)-1] {
+						members = `,"members":[{"type":"Group","value":"` + ids[len(ids)-1] + `"}]`
+					}
+					if _, err := x.groups.Execute(f.ctx, scim.Request{Operation: scim.GroupReplace, Credential: x.bearer, ResourceID: id, IfMatch: group.ETag, ContentType: "application/scim+json", Body: []byte(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"displayName":"ConfiguredUserBudgetEmpty"` + members + `}`)}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			generation := x.start(t)
+			config := directoryGroupInventoryPageConfig(t, x, ids)
+			authorize := config.ApplyAuthorization
+			denied := false
+			config.ApplyAuthorization = directoryGroupPolicy(func(ctx context.Context, d authorization.DecisionContext, epoch uint64) (ssopg.ProviderUpdateAuthorizationEvidence, error) {
+				if denied {
+					return ssopg.ProviderUpdateAuthorizationEvidence{}, sso.ErrForbidden
+				}
+				return authorize.ObserveDirectoryGroupAuthorization(ctx, d, epoch)
+			})
+			reads := 0
+			legacy := directoryGroupInventoryTracedInspector(t, x, config, directoryBatchDriftProjectionTrace{read: func(context.Context, pgx.TraceQueryStartData) { reads++ }})
+			targeted := directoryGroupTargetedPreview(t, legacy)
+			request := directoryGroupInventoryRequest(generation)
+			request.GroupBudget.Resources, request.UserBudget.Resources, request.MaximumEdges = 1, 1, 1
+			if shape == "edge overflow" {
+				request.GroupBudget.Resources, request.MaximumEdges = 2, 2
+			}
+			first, err := targeted.ObserveInventoryDriftPage(f.ctx, request)
+			if err != nil || first.Next == (ssopg.DirectoryGroupInventoryDriftPageCursor{}) {
+				t.Fatal("establish targeted original before configured-budget checks", err)
+			}
+			legacyFirst, err := legacy.ObserveInventoryDriftPage(f.ctx, request)
+			if err != nil || legacyFirst.Next == (ssopg.DirectoryGroupInventoryDriftPageCursor{}) {
+				t.Fatal("establish legacy original before configured-budget checks", err)
+			}
+			if shape == "zero page" {
+				request.GroupBudget.Bytes = 1
+			}
+			if shape == "edge overflow" {
+				request.MaximumEdges = 1
+			}
+			before := captureDirectoryDriftState(t, x, generation.ID)
+			readsBefore := reads
+			for _, field := range []string{"resources", "bytes"} {
+				over := request
+				if field == "resources" {
+					over.UserBudget.Resources = scim.DefaultLimits().SnapshotResources + 1
+				} else {
+					over.UserBudget.Bytes = scim.DefaultLimits().SnapshotBytes + 1
+				}
+				for _, continuation := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/continuation=%t", field, continuation), func(t *testing.T) {
+						var page ssopg.DirectoryGroupInventoryDriftPage
+						var err error
+						if continuation {
+							page, err = targeted.ContinueInventoryDriftPage(f.ctx, first.Next, directoryGroupInventoryPageBudget(over))
+						} else {
+							page, err = targeted.ObserveInventoryDriftPage(f.ctx, over)
+						}
+						if !errors.Is(err, sso.ErrInvalidInput) || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) {
+							t.Fatal("targeted shortcut accepted a User budget above the configured limit", err)
+						}
+					})
+				}
+			}
+			for _, continuation := range []bool{false, true} {
+				var page ssopg.DirectoryGroupInventoryDriftPage
+				if continuation {
+					page, err = targeted.ContinueInventoryDriftPage(f.ctx, first.Next, directoryGroupInventoryPageBudget(request))
+				} else {
+					page, err = targeted.ObserveInventoryDriftPage(f.ctx, request)
+				}
+				if err != nil {
+					t.Fatal("valid User budget changed the existing shortcut outcome", err)
+				}
+				if shape == "zero page" || shape == "edge overflow" {
+					if !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) {
+						t.Fatal("valid early overflow disclosed a report or successor")
+					}
+				} else if page.Epoch != first.Epoch || len(page.Memberships) != 0 {
+					t.Fatal("valid empty selection lost its exact source epoch")
+				}
+			}
+			denied = true
+			request.UserBudget.Resources = scim.DefaultLimits().SnapshotResources + 1
+			for _, service := range []*ssopg.DirectoryGroupSyncService{legacy, targeted} {
+				original := first
+				if service == legacy {
+					original = legacyFirst
+				}
+				if page, err := service.ObserveInventoryDriftPage(f.ctx, request); !errors.Is(err, sso.ErrForbidden) || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) {
+					t.Fatal("configured-budget validation displaced original inspection denial", err)
+				}
+				if page, err := service.ContinueInventoryDriftPage(f.ctx, original.Next, directoryGroupInventoryPageBudget(request)); !errors.Is(err, sso.ErrForbidden) || !reflect.DeepEqual(page, ssopg.DirectoryGroupInventoryDriftPage{}) {
+					t.Fatal("configured-budget validation displaced current continuation denial", err)
+				}
+			}
+			if reads != readsBefore || captureDirectoryDriftState(t, x, generation.ID) != before {
+				t.Fatal("configured-budget rejection or valid early path read attribution or changed effects", reads)
+			}
+		})
+	}
+}
+
 func TestNativeDirectoryGroupInventoryDriftPageTraversesMappedGroupsWithoutEffects(t *testing.T) {
 	for _, mode := range []ssopg.DirectorySyncMode{ssopg.DirectorySyncApply, ssopg.DirectorySyncDryRun} {
 		t.Run(string(mode), func(t *testing.T) {

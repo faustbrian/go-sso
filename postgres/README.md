@@ -172,6 +172,40 @@ positive preview, not reverse/omission, role or whole-directory reconciliation.
 No repair, grant, withdrawal, acceptance, cursor, journal, route or scheduler is
 created, and these observations do not claim a cross-owner transaction.
 
+For bounded native Group pages, call `ObserveInventoryDriftPage` and continue
+its opaque `Next` through the same service's `ContinueInventoryDriftPage`.
+The legacy service requires a complete User inventory within `UserBudget` on
+every page. To read only the Users directly referenced by each page, derive a
+separate owner explicitly:
+
+```go
+preview, err := groups.WithTargetedGroupPreview()
+if err != nil {
+    return err
+}
+page, err := preview.ObserveInventoryDriftPage(ctx, request)
+```
+
+The derived owner borrows the existing validated source, immutable mapping and
+policy owners. Construction performs no I/O or permission observation. Both
+profiles require the same independent inventory-inspection permission; neither
+changes `Apply` or `ObserveInventoryDrift`. The targeted profile counts every
+direct User edge against `MaximumEdges`, including repeated User IDs, before
+reading the distinct canonical IDs under the native page's exact original
+epoch and deadline. It does not read or flatten nested Groups. Missing Users
+remain unproven; retained tombstones preserve their explicit native state and
+do not grant removal authority. Overflow exposes no prefix or successor. An
+empty direct User selection still requires a real page epoch and all current
+source, generation, provider and permission rechecks.
+
+`NewDirectoryGroupInventoryDriftPageCustody` can seal either profile's cursor
+for server-internal continuation in a fresh process. Reconstruct the same
+profile, scope, source, mapping, policies and retained envelope keys. Targeted
+custody restores only SCIM's closed read-only lens, never mutation admission.
+Its authenticated purpose is distinct: legacy and targeted retained cursors
+cannot reopen under the other profile. Existing legacy custody bytes and cursor
+format remain unchanged; ordinary cursors belong only to their issuing owner.
+
 ### Optional directory User membership
 
 Use `NewDirectoryUserSyncService` for a direct source worker, or

@@ -153,7 +153,7 @@ func (s *DirectoryGroupInventoryDriftPageCustody) Continue(ctx context.Context, 
 		if err != nil {
 			return directoryGroupInventoryPageSource{}, providerError(ctx, err)
 		}
-		users, err := reads.ReadUserInventory(ctx, budget.UserBudget)
+		users, err := inspector.readDirectoryGroupInventoryPageUsers(ctx, page, reads, budget)
 		if err != nil {
 			return directoryGroupInventoryPageSource{}, providerError(ctx, err)
 		}
@@ -167,7 +167,11 @@ func (s *DirectoryGroupInventoryDriftPageCustody) ready() bool {
 
 func (s *DirectoryGroupInventoryDriftPageCustody) context() (envelope.Context, error) {
 	core := s.service
-	return envelope.NewContext(map[string]string{"owner": "sso/directory-group-inventory-preview-v1", "tenant": string(core.scope.TenantID),
+	purpose := "sso/directory-group-inventory-preview-v1"
+	if core.targetedGroupPreview {
+		purpose = "sso/directory-group-targeted-preview-v1"
+	}
+	return envelope.NewContext(map[string]string{"owner": purpose, "tenant": string(core.scope.TenantID),
 		"organization": string(core.scope.OrganizationID), "connection": core.scope.ConnectionID, "policy": core.scope.PolicyID,
 		"policy-version": strconv.FormatUint(core.scope.PolicyVersion, 10), "authority-namespace": core.config.AuthorityNamespace,
 		"maximum-duration": strconv.FormatInt(int64(core.scope.MaximumDuration), 10)})

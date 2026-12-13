@@ -75,6 +75,28 @@ type DirectoryGroupSyncService struct {
 	authority              *authoritypg.AuthorityStore
 	applyAction            authorization.Action
 	memberSourceProvenance bool
+	targetedGroupPreview   bool
+}
+
+// WithTargetedGroupPreview derives an independent Group service whose paged
+// inventory previews read only the distinct canonical direct User IDs in the
+// selected native Group page. Keep the existing source and policy owners alive;
+// the returned service borrows them and is concurrent-safe when they are.
+// Construction performs no I/O or authorization and grants no permission.
+// Existing whole-inventory previews and Apply semantics are unchanged. Cursors
+// belong to the derived owner, and sealed cursors cannot cross preview profiles.
+func (s *DirectoryGroupSyncService) WithTargetedGroupPreview() (*DirectoryGroupSyncService, error) {
+	if s == nil || s.directory == nil || s.organizations == nil || s.authority == nil {
+		return nil, sso.ErrInvalidInput
+	}
+	preview, err := NewDirectoryGroupSyncService(s.pool, s.scope, s.config)
+	if err != nil {
+		return nil, err
+	}
+	preview.applyAction = s.applyAction
+	preview.memberSourceProvenance = s.memberSourceProvenance
+	preview.targetedGroupPreview = true
+	return preview, nil
 }
 
 // WithGroupEdges explicitly selects exact source-team contributions. It

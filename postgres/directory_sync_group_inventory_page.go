@@ -15,10 +15,12 @@ import (
 )
 
 // DirectoryGroupInventoryDriftPageBudget bounds the selected Group page, the
-// remaining complete User lookup, and all direct User references before mapping
+// required User lookup, and all direct User references before mapping
 // or local reads. MaximumEdges must be 1..128. Snapshot budgets must be positive
 // and fit the native source's configured limits. A User population above
-// UserBudget remains unsupported: no attribution, report or successor is issued.
+// UserBudget remains unsupported on the legacy profile. WithTargetedGroupPreview
+// bounds only the distinct direct User IDs in this page. Neither profile issues
+// attribution, a report or a successor when its selection exceeds the budget.
 type DirectoryGroupInventoryDriftPageBudget struct {
 	GroupBudget  scim.SnapshotBudget
 	UserBudget   scim.SnapshotBudget
@@ -63,10 +65,12 @@ type directoryGroupInventoryPageCustody struct {
 // Install SCIM's DirectorySourceEpochMigrationSource first. Existing complete
 // inventory callers are unchanged. No writes, Apply, new worker or journal occur.
 //
-// A complete bounded User inventory is still required on every page; larger User
-// populations do not yield skipped or inferred attribution. Two exact edge/local
-// passes and repeated source observations reject changes without a report or
-// successor. These observations are not a transaction spanning the owners.
+// The legacy profile requires a complete bounded User inventory on every page.
+// WithTargetedGroupPreview instead requires the complete distinct direct User
+// selection at that page's exact epoch. Neither infers missing attribution.
+// Two exact edge/local passes and repeated source observations reject changes
+// without a report or successor. These observations are not a transaction
+// spanning the owners.
 func (s *DirectoryGroupSyncService) ObserveInventoryDriftPage(ctx context.Context, request DirectoryGroupInventoryDriftRequest) (out DirectoryGroupInventoryDriftPage, err error) {
 	defer func() {
 		if recover() != nil {
@@ -147,6 +151,7 @@ type directoryGroupInventoryPageSource struct {
 // only these read methods, never an observation accepted by mutation Work.
 type directoryGroupInventoryPreviewReads interface {
 	ReadUserInventory(context.Context, scim.SnapshotBudget) (scimpostgres.DirectoryUserInventory, error)
+	ReadUsersByResourceIDs(context.Context, []string, scim.SnapshotBudget) (scimpostgres.DirectoryUserInventory, error)
 	ReadGroupEdgeStates(context.Context, []scimpostgres.DirectoryGroupRoleEdge) ([]scimpostgres.DirectoryGroupEdgeState, error)
 	ReadSourceEpoch(context.Context) (scimpostgres.DirectorySourceEpoch, error)
 }
@@ -154,10 +159,15 @@ type directoryGroupInventoryPreviewReads interface {
 type directoryGroupInventoryOriginalReads struct {
 	owner    *scimpostgres.GroupsService
 	original scimpostgres.DirectorySourceObservation
+	epoch    scimpostgres.DirectorySourceEpoch
 }
 
 func (s directoryGroupInventoryOriginalReads) ReadUserInventory(ctx context.Context, budget scim.SnapshotBudget) (scimpostgres.DirectoryUserInventory, error) {
 	return s.owner.ReadDirectoryUserInventory(ctx, s.original, budget)
+}
+
+func (s directoryGroupInventoryOriginalReads) ReadUsersByResourceIDs(ctx context.Context, ids []string, budget scim.SnapshotBudget) (scimpostgres.DirectoryUserInventory, error) {
+	return s.owner.ReadDirectoryUsersByResourceIDs(ctx, s.original, s.epoch, ids, budget)
 }
 
 func (s directoryGroupInventoryOriginalReads) ReadGroupEdgeStates(ctx context.Context, edges []scimpostgres.DirectoryGroupRoleEdge) ([]scimpostgres.DirectoryGroupEdgeState, error) {
@@ -181,13 +191,57 @@ func (s *DirectoryGroupSyncService) readDirectoryGroupInventoryPageSource(ctx co
 	}
 	reads := custody.reads
 	if reads == nil {
-		reads = directoryGroupInventoryOriginalReads{owner: s.config.Source, original: custody.resolved.admission.source}
+		reads = directoryGroupInventoryOriginalReads{owner: s.config.Source, original: custody.resolved.admission.source, epoch: page.Epoch}
 	}
-	users, err := reads.ReadUserInventory(ctx, budget.UserBudget)
+	users, err := s.readDirectoryGroupInventoryPageUsers(ctx, page, reads, budget)
 	if err != nil {
 		return directoryGroupInventoryPageSource{}, providerError(ctx, err)
 	}
 	return directoryGroupInventoryPageSource{page: page, users: users, reads: reads}, nil
+}
+
+func (s *DirectoryGroupSyncService) readDirectoryGroupInventoryPageUsers(ctx context.Context, page scimpostgres.DirectoryGroupInventoryPage, reads directoryGroupInventoryPreviewReads, budget DirectoryGroupInventoryDriftPageBudget) (scimpostgres.DirectoryUserInventory, error) {
+	if !s.targetedGroupPreview {
+		return reads.ReadUserInventory(ctx, budget.UserBudget)
+	}
+	if err := s.config.Source.ValidateDirectoryUserInventoryBudget(budget.UserBudget); err != nil {
+		return scimpostgres.DirectoryUserInventory{}, err
+	}
+	if page.Epoch == (scimpostgres.DirectorySourceEpoch{}) {
+		return scimpostgres.DirectoryUserInventory{}, nil
+	}
+	ids := make([]string, 0)
+	seen := make(map[string]bool)
+	edges := 0
+	for _, group := range page.Groups {
+		if group.Deleted {
+			continue
+		}
+		for _, member := range group.Members {
+			if member.Type != "User" {
+				continue
+			}
+			// MaximumEdges bounds references, not lookup IDs: repeated Users in
+			// distinct Groups still require separate mapping/local observations.
+			edges++
+			if edges > budget.MaximumEdges {
+				return scimpostgres.DirectoryUserInventory{}, nil
+			}
+			if _, err := identity.ParseSubjectID(member.ResourceID); err != nil {
+				return scimpostgres.DirectoryUserInventory{}, sso.ErrUnavailable
+			}
+			if !seen[member.ResourceID] {
+				seen[member.ResourceID] = true
+				ids = append(ids, member.ResourceID)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		// SCIM's selective reader requires a nonempty selection. The shared
+		// preview pipeline still repeats the page and current source checks.
+		return scimpostgres.DirectoryUserInventory{Complete: true}, nil
+	}
+	return reads.ReadUsersByResourceIDs(ctx, ids, budget.UserBudget)
 }
 
 func (s *DirectoryGroupSyncService) observeDirectoryGroupInventoryPage(ctx context.Context, custody directoryGroupInventoryPageCustody, cursor scimpostgres.DirectoryGroupInventoryPageCursor, budget DirectoryGroupInventoryDriftPageBudget) (DirectoryGroupInventoryDriftPage, error) {

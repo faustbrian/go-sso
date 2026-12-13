@@ -104,6 +104,42 @@ func TestDirectoryGroupInventoryPageCustodyAuthenticatesOriginalScopeAndDeadline
 	}
 }
 
+func TestDirectoryGroupInventoryPageCustodySeparatesTargetedAndLegacyPurposes(t *testing.T) {
+	legacy, input := directoryGroupInventoryCustodyUnitFixture(t)
+	core := *legacy.service
+	core.targetedGroupPreview = true
+	targeted := *legacy
+	targeted.service = &core
+	for _, owner := range []*DirectoryGroupInventoryDriftPageCustody{legacy, &targeted} {
+		aad, err := owner.context()
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := providerLoginPayloadEncode(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(plain)
+		wire, err := owner.payload.seal(t.Context(), aad, plain, directoryGroupInventoryCursorWireMaximum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(wire)
+		if _, source, err := owner.open(t.Context(), wire); err != nil || len(source) == 0 {
+			t.Fatal("same preview profile could not reopen original custody", err)
+		} else {
+			clear(source)
+		}
+		foreign := legacy
+		if owner == legacy {
+			foreign = &targeted
+		}
+		if _, source, err := foreign.open(t.Context(), wire); err == nil || source != nil {
+			t.Fatal("sealed continuation crossed targeted/legacy preview profiles", err)
+		}
+	}
+}
+
 func TestDirectoryGroupInventoryPageCustodyRejectsInvalidOriginalInput(t *testing.T) {
 	owner, original := directoryGroupInventoryCustodyUnitFixture(t)
 	aad, err := owner.context()
