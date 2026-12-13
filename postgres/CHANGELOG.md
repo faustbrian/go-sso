@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preview bounded retained role drift without previously knowing Group or User
+  resource IDs. Require separately authorized inventory inspection and keep
+  explicit native withdrawals separate from missing or unproven authority.
+
 - Preview bounded positive direct-User Group drift from complete native Group
   and User inventories under distinct enumeration permission. Require exact
   immutable mapping and persisted local links, preserve independent grants,

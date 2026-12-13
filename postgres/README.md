@@ -254,6 +254,18 @@ unproven source or unavailable target is a conflict, not a deletion signal.
 Changed observations, authorization or checkpoint return no report. Inspection
 does not execute the proposed action, change access or advance the cursor.
 
+Use `ObserveRetainedInventoryDrift` to find retained role-backed parents
+and compare their exact historical Group and User resources without supplying
+target IDs. Install the organization provider-role source projection and its
+deletion fence and keep the configured source's projection current. Grant
+`identity.sso.directory-sync-inspect-retained-role-inventory-drift` separately
+from both Apply and target-known inspection. Supply the active generation,
+provider, mapping, checkpoint, and a 1–128 parent limit. Incomplete results
+contain no roles. A proved direct withdrawal or source tombstone can identify
+an unexpected retained role; an unproven resource or mapping mismatch cannot.
+This preview does not inspect membership-only parents, change grants, or
+authorize repairs.
+
 Opt the organization repository into permission reads with
 `WithDirectoryTeamRoles(roles.CurrentRoleSources)`. This checks the retained
 exact mapping, current provider and live direct SCIM membership against the

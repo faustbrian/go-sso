@@ -27,7 +27,7 @@ require (
 	github.com/faustbrian/go-identity/session/valkey v0.0.0-20261130022610-bd61ce6a057a
 	github.com/faustbrian/go-migrations/v3 v3.2.2
 	github.com/faustbrian/go-organization v0.0.0-20261202083413-04c3c75c2bf0
-	github.com/faustbrian/go-organization/postgres v0.0.0-20261204173217-5f1ef9741a5a
+	github.com/faustbrian/go-organization/postgres v0.0.0-20261213015500-737a771d0295
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/faustbrian/go-rate-limit/v2 v2.1.0
 	github.com/faustbrian/go-scim v0.0.0-20261130061111-5761e01ed273
