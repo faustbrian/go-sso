@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Continue a retained native Group inventory preview in a fresh process.
+  Keep the original cursor deadline and use only read-only SCIM attribution.
+
 - Opt into retaining a sealed User-preview cursor across native processes.
   Continue from the original generation, checkpoint, source and deadline
   without applying or removing anything.

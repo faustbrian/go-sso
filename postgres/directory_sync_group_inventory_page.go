@@ -53,6 +53,7 @@ type directoryGroupInventoryPageCustody struct {
 	batch    sso.DirectoryDeltaBatch
 	resolved directoryGroupResolution
 	provider directoryRoleProviderAuthority
+	reads    directoryGroupInventoryPreviewReads
 }
 
 // ObserveInventoryDriftPage starts an opt-in positive Group preview using the
@@ -139,6 +140,32 @@ func validDirectoryGroupInventoryPageBudget(budget DirectoryGroupInventoryDriftP
 type directoryGroupInventoryPageSource struct {
 	page  scimpostgres.DirectoryGroupInventoryPage
 	users scimpostgres.DirectoryUserInventory
+	reads directoryGroupInventoryPreviewReads
+}
+
+// Both variants borrow their actual SCIM owner. The sealed variant exposes
+// only these read methods, never an observation accepted by mutation Work.
+type directoryGroupInventoryPreviewReads interface {
+	ReadUserInventory(context.Context, scim.SnapshotBudget) (scimpostgres.DirectoryUserInventory, error)
+	ReadGroupEdgeStates(context.Context, []scimpostgres.DirectoryGroupRoleEdge) ([]scimpostgres.DirectoryGroupEdgeState, error)
+	ReadSourceEpoch(context.Context) (scimpostgres.DirectorySourceEpoch, error)
+}
+
+type directoryGroupInventoryOriginalReads struct {
+	owner    *scimpostgres.GroupsService
+	original scimpostgres.DirectorySourceObservation
+}
+
+func (s directoryGroupInventoryOriginalReads) ReadUserInventory(ctx context.Context, budget scim.SnapshotBudget) (scimpostgres.DirectoryUserInventory, error) {
+	return s.owner.ReadDirectoryUserInventory(ctx, s.original, budget)
+}
+
+func (s directoryGroupInventoryOriginalReads) ReadGroupEdgeStates(ctx context.Context, edges []scimpostgres.DirectoryGroupRoleEdge) ([]scimpostgres.DirectoryGroupEdgeState, error) {
+	return s.owner.ReadDirectoryGroupEdgeStates(ctx, s.original, edges)
+}
+
+func (s directoryGroupInventoryOriginalReads) ReadSourceEpoch(ctx context.Context) (scimpostgres.DirectorySourceEpoch, error) {
+	return s.owner.ReadDirectorySourceEpoch(ctx, s.original)
 }
 
 func (s *DirectoryGroupSyncService) readDirectoryGroupInventoryPageSource(ctx context.Context, custody directoryGroupInventoryPageCustody, cursor scimpostgres.DirectoryGroupInventoryPageCursor, budget DirectoryGroupInventoryDriftPageBudget) (directoryGroupInventoryPageSource, error) {
@@ -152,18 +179,28 @@ func (s *DirectoryGroupSyncService) readDirectoryGroupInventoryPageSource(ctx co
 	if err != nil {
 		return directoryGroupInventoryPageSource{}, providerError(ctx, err)
 	}
-	users, err := s.config.Source.ReadDirectoryUserInventory(ctx, custody.resolved.admission.source, budget.UserBudget)
+	reads := custody.reads
+	if reads == nil {
+		reads = directoryGroupInventoryOriginalReads{owner: s.config.Source, original: custody.resolved.admission.source}
+	}
+	users, err := reads.ReadUserInventory(ctx, budget.UserBudget)
 	if err != nil {
 		return directoryGroupInventoryPageSource{}, providerError(ctx, err)
 	}
-	return directoryGroupInventoryPageSource{page: page, users: users}, nil
+	return directoryGroupInventoryPageSource{page: page, users: users, reads: reads}, nil
 }
 
 func (s *DirectoryGroupSyncService) observeDirectoryGroupInventoryPage(ctx context.Context, custody directoryGroupInventoryPageCustody, cursor scimpostgres.DirectoryGroupInventoryPageCursor, budget DirectoryGroupInventoryDriftPageBudget) (DirectoryGroupInventoryDriftPage, error) {
+	return s.observeDirectoryGroupInventoryPageSelection(ctx, custody, budget, func(ctx context.Context) (directoryGroupInventoryPageSource, error) {
+		return s.readDirectoryGroupInventoryPageSource(ctx, custody, cursor, budget)
+	})
+}
+
+func (s *DirectoryGroupSyncService) observeDirectoryGroupInventoryPageSelection(ctx context.Context, custody directoryGroupInventoryPageCustody, budget DirectoryGroupInventoryDriftPageBudget, readSource func(context.Context) (directoryGroupInventoryPageSource, error)) (DirectoryGroupInventoryDriftPage, error) {
 	var zero DirectoryGroupInventoryDriftPage
 	ctx, cancel := context.WithDeadline(ctx, custody.resolved.admission.validUntil)
 	defer cancel()
-	first, err := s.readDirectoryGroupInventoryPageSource(ctx, custody, cursor, budget)
+	first, err := readSource(ctx)
 	if err != nil {
 		return zero, err
 	}
@@ -177,11 +214,11 @@ func (s *DirectoryGroupSyncService) observeDirectoryGroupInventoryPage(ctx conte
 	}
 	var observations []directoryGroupDriftObservation
 	if admitted && len(plan.edges) > 0 {
-		observations, err = s.readDirectoryGroupDrift(ctx, custody.resolved.admission.source, plan.edges, plan.targets)
+		observations, err = s.readDirectoryGroupInventoryPageDrift(ctx, first.reads, plan)
 		if err != nil {
 			return zero, err
 		}
-		current, err := s.readDirectoryGroupDrift(ctx, custody.resolved.admission.source, plan.edges, plan.targets)
+		current, err := s.readDirectoryGroupInventoryPageDrift(ctx, first.reads, plan)
 		if err != nil {
 			return zero, err
 		}
@@ -194,18 +231,18 @@ func (s *DirectoryGroupSyncService) observeDirectoryGroupInventoryPage(ctx conte
 	}
 	ctx, finish := context.WithDeadline(ctx, custody.resolved.admission.validUntil)
 	defer finish()
-	current, err := s.readDirectoryGroupInventoryPageSource(ctx, custody, cursor, budget)
+	current, err := readSource(ctx)
 	if err != nil {
 		return zero, err
 	}
-	if !reflect.DeepEqual(first, current) {
+	if !reflect.DeepEqual(first.page, current.page) || !reflect.DeepEqual(first.users, current.users) {
 		return zero, sso.ErrDirectoryReconciliation
 	}
 	if err := s.recheckDirectoryGroupInventoryPagePermission(ctx, &custody); err != nil {
 		return zero, err
 	}
 	if current.page.Epoch != (scimpostgres.DirectorySourceEpoch{}) {
-		epoch, err := s.config.Source.ReadDirectorySourceEpoch(ctx, custody.resolved.admission.source)
+		epoch, err := current.reads.ReadSourceEpoch(ctx)
 		if err != nil {
 			return zero, providerError(ctx, err)
 		}
@@ -231,9 +268,33 @@ func (s *DirectoryGroupSyncService) observeDirectoryGroupInventoryPage(ctx conte
 	}
 	out := DirectoryGroupInventoryDriftPage{Memberships: plan.entries, Epoch: current.page.Epoch, Complete: current.page.Complete}
 	if !current.page.Complete {
+		custody.reads = current.reads
 		out.Next = DirectoryGroupInventoryDriftPageCursor{custody: &custody, source: current.page.Next}
 	}
 	return out, nil
+}
+
+func (s *DirectoryGroupSyncService) readDirectoryGroupInventoryPageDrift(ctx context.Context, reads directoryGroupInventoryPreviewReads, plan directoryGroupInventoryPlan) ([]directoryGroupDriftObservation, error) {
+	states, err := reads.ReadGroupEdgeStates(ctx, plan.edges)
+	if err != nil {
+		return nil, providerError(ctx, err)
+	}
+	if len(states) != len(plan.targets) {
+		return nil, sso.ErrUnavailable
+	}
+	observations := make([]directoryGroupDriftObservation, len(states))
+	for i, state := range states {
+		source, err := directoryDriftSource(state)
+		if err != nil {
+			return nil, err
+		}
+		local, err := s.readDirectoryDriftProjection(ctx, plan.targets[i])
+		if err != nil {
+			return nil, err
+		}
+		observations[i] = directoryGroupDriftObservation{source: source, local: local}
+	}
+	return observations, nil
 }
 
 func (s *DirectoryGroupSyncService) recheckDirectoryGroupInventoryPagePermission(ctx context.Context, custody *directoryGroupInventoryPageCustody) error {
