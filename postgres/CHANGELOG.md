@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Let a managed static OIDC provider supply trusted authorization prompts
+  and login hints. Recover the originally prepared options on retry; keep
+  unconfigured OIDC and generic OAuth2 behavior unchanged.
+
 - Opt in to original-browser OAuth2 credential rotation for a disabled
   provider. Keep the existing native cookie, synchronizer, exact prepared-key
   recovery and encrypted reference requirements without calling the provider.

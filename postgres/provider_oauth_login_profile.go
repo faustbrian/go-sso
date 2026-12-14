@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/faustbrian/go-identity/oauth"
 	organization "github.com/faustbrian/go-organization"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
@@ -30,6 +31,9 @@ type providerOAuth2LoginProfile struct {
 }
 
 func normalizeStaticOAuth2LoginProfile(p StaticOAuth2LoginProfile) (StaticOAuth2LoginProfile, error) {
+	if p.AuthorizationOptions != (oauth.OIDCAuthorizationOptions{}) {
+		return StaticOAuth2LoginProfile{}, sso.ErrInvalidInput
+	}
 	domain, err := organization.CanonicalDomain(p.Domain)
 	if err != nil || domain != p.Domain || !providerID(string(p.ProviderID)) || !providerID(string(p.OrganizationID)) || p.ProviderVersion == 0 || p.CredentialGeneration == 0 || p.MappingVersion == 0 {
 		return StaticOAuth2LoginProfile{}, sso.ErrInvalidInput

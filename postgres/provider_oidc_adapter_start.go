@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/faustbrian/go-identity/oauth"
@@ -26,6 +27,9 @@ type OIDCStartAdapterConfig struct {
 	Profile              oauth.ProviderProfile
 	Mapping              sso.AttributeMapping
 	Authorization        oauth.AuthorizationParameters
+	// AuthorizationOptions is the exact trusted selection retained at start,
+	// not a value supplied by the browser or the adapter.
+	AuthorizationOptions oauth.OIDCAuthorizationOptions
 	CapabilityExpiresAt  time.Time
 	Clock                oauth.Clock
 }
@@ -68,7 +72,8 @@ func (s *ProviderLoginCompletionService) WithOIDCStartAdapter(factory OIDCStartA
 func (a *providerOIDCStartAdapter) redirect(ctx context.Context, wire oauth.ProviderProfile, original providerLoginStartInput, binding providerLoginBindingMetadata, installed providerLoginProfile, clock oauth.Clock, deadline time.Time) (url.URL, error) {
 	if !clock.Now().Before(deadline) || wire.Issuer != original.Issuer || wire.AuthorizationEndpoint != original.AuthorizationEndpoint ||
 		wire.Version != original.ProviderVersion || wire.ClientID != original.ClientID || wire.RedirectURI != original.ProtocolRedirectURI ||
-		!slices.Equal(wire.Scopes, installed.configured.Scopes) || installed.mapping.Version != original.MappingVersion {
+		!slices.Equal(wire.Scopes, installed.configured.Scopes) || installed.mapping.Version != original.MappingVersion ||
+		installed.configured.AuthorizationOptions != original.authorizationOptions() {
 		return url.URL{}, sso.ErrForbidden
 	}
 	tx, err := binding.protocolTransaction(original)
@@ -87,8 +92,9 @@ func (a *providerOIDCStartAdapter) redirect(ctx context.Context, wire oauth.Prov
 	wire.Algorithms = slices.Clone(wire.Algorithms)
 	config := OIDCStartAdapterConfig{
 		Transaction: tx, CredentialGeneration: original.Generation, Profile: wire, Mapping: mapping,
-		Authorization:       oauth.AuthorizationParameters{State: binding.Public.State, Nonce: binding.Public.Nonce, PKCEChallenge: binding.Public.Challenge},
-		CapabilityExpiresAt: tx.ExpiresAt, Clock: clock,
+		Authorization:        oauth.AuthorizationParameters{State: binding.Public.State, Nonce: binding.Public.Nonce, PKCEChallenge: binding.Public.Challenge},
+		AuthorizationOptions: original.authorizationOptions(),
+		CapabilityExpiresAt:  tx.ExpiresAt, Clock: clock,
 	}
 	adapter, err := a.factory(config)
 	if err != nil || adapter == nil {
@@ -105,10 +111,42 @@ func (a *providerOIDCStartAdapter) redirect(ctx context.Context, wire oauth.Prov
 	if err != nil {
 		return url.URL{}, sso.ErrUnavailable
 	}
-	if err := validateOIDCAdapterStartRedirect(result, expected, tx, clock.Now()); err != nil {
+	if err := validateOIDCAdapterStartRedirectWithOptions(result, expected, tx, clock.Now(), original.authorizationOptions()); err != nil {
 		return url.URL{}, err
 	}
 	return result.Redirect, nil
+}
+
+func validateOIDCAdapterStartRedirectWithOptions(result sso.ProtocolStartResult, expected url.URL, tx sso.LoginTransaction, now time.Time, options oauth.OIDCAuthorizationOptions) error {
+	if options != (oauth.OIDCAuthorizationOptions{}) {
+		// Bound the adapter's entire redirect before parsing its query.
+		if result.ValidateFor(tx, now, tx.ExpiresAt) != nil || options.Validate() != nil || !sameOIDCAdapterQuery(result.Redirect.RawQuery, expected.RawQuery) {
+			return sso.ErrForbidden
+		}
+		// The released static renderer may append the configured options after
+		// the fixed query. Permit ordering only; all URL fields and the original
+		// expiry still pass through the existing literal native oracle below.
+		result.Redirect.RawQuery = expected.RawQuery
+	}
+	return validateOIDCAdapterStartRedirect(result, expected, tx, now)
+}
+
+func sameOIDCAdapterQuery(actual, expected string) bool {
+	for _, raw := range []string{actual, expected} {
+		query, err := url.ParseQuery(raw)
+		if err != nil {
+			return false
+		}
+		for _, values := range query {
+			if len(values) != 1 {
+				return false
+			}
+		}
+	}
+	actualFields, expectedFields := strings.Split(actual, "&"), strings.Split(expected, "&")
+	slices.Sort(actualFields)
+	slices.Sort(expectedFields)
+	return slices.Equal(actualFields, expectedFields)
 }
 
 func validateOIDCAdapterStartRedirect(result sso.ProtocolStartResult, expected url.URL, tx sso.LoginTransaction, now time.Time) error {

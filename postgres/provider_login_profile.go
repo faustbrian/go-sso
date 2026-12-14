@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/faustbrian/go-identity/oauth"
 	organization "github.com/faustbrian/go-organization"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
@@ -31,6 +32,10 @@ type StaticOIDCLoginProfile struct {
 	CredentialGeneration uint64
 	MappingVersion       uint64
 	Scopes               []string
+	// AuthorizationOptions is trusted static OIDC configuration, never browser
+	// input. It is bound to the existing immutable selection and encrypted start
+	// input, not exposed by profile JSON or an arbitrary query-parameter map.
+	AuthorizationOptions oauth.OIDCAuthorizationOptions `json:"-"`
 }
 
 type providerLoginProfile struct {
@@ -57,6 +62,9 @@ func (p providerLoginProfile) protocolRedirectURI() string {
 }
 
 func normalizeStaticOIDCLoginProfile(p StaticOIDCLoginProfile) (StaticOIDCLoginProfile, error) {
+	if p.AuthorizationOptions.Validate() != nil {
+		return StaticOIDCLoginProfile{}, sso.ErrInvalidInput
+	}
 	domain, err := organization.CanonicalDomain(p.Domain)
 	if err != nil || domain != p.Domain || !providerID(string(p.ProviderID)) || !providerID(string(p.OrganizationID)) || p.ProviderVersion == 0 || p.CredentialGeneration == 0 || p.MappingVersion == 0 {
 		return StaticOIDCLoginProfile{}, sso.ErrInvalidInput
@@ -200,6 +208,12 @@ func (p providerLoginProfile) authorizationRedirect(state providerLoginPublicSta
 	query.Set("nonce", state.Nonce)
 	query.Set("code_challenge", state.Challenge)
 	query.Set("code_challenge_method", "S256")
+	if configured.AuthorizationOptions.Prompt != "" {
+		query.Set("prompt", configured.AuthorizationOptions.Prompt)
+	}
+	if configured.AuthorizationOptions.LoginHint != "" {
+		query.Set("login_hint", configured.AuthorizationOptions.LoginHint)
+	}
 	redirect.RawQuery = query.Encode()
 	// Native login's transport projection is bounded independently of the
 	// stored endpoint/profile limits because query escaping expands their bytes.

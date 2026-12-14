@@ -40,12 +40,14 @@ type OIDCCallbackEvidence struct {
 // borrows the installed secret and retained verifier once. The second borrows
 // verified tokens only to prepare encrypted output for the native commit.
 type OIDCCallbackAdapterConfig struct {
-	Transaction            sso.LoginTransaction
-	CredentialGeneration   uint64
-	Profile                oauth.ProviderProfile
-	Mapping                sso.AttributeMapping
-	AdditionalClaims       []string
-	Authorization          oauth.AuthorizationParameters
+	Transaction          sso.LoginTransaction
+	CredentialGeneration uint64
+	Profile              oauth.ProviderProfile
+	Mapping              sso.AttributeMapping
+	AdditionalClaims     []string
+	Authorization        oauth.AuthorizationParameters
+	// AuthorizationOptions projects the exact original retained start selection.
+	AuthorizationOptions   oauth.OIDCAuthorizationOptions
 	CapabilityExpiresAt    time.Time
 	Clock                  oauth.Clock
 	HTTPClient             *http.Client
@@ -170,8 +172,9 @@ func (p *providerLoginCallbackPhase) generateOIDCAdapterAccepted(ctx context.Con
 	cfg := OIDCCallbackAdapterConfig{
 		Transaction: transaction, CredentialGeneration: input.CredentialGeneration, Profile: protocol, Mapping: mapping,
 		AdditionalClaims: slices.Clone(p.transport.claims), Clock: clock, HTTPClient: p.transport.client, KeySet: p.transport.keys,
-		Authorization:       oauth.AuthorizationParameters{State: binding.Public.State, Nonce: binding.Public.Nonce, PKCEChallenge: binding.Public.Challenge},
-		CapabilityExpiresAt: transaction.ExpiresAt, ObservedAt: wire.observedAt, ValidUntil: wire.deadline,
+		Authorization:        oauth.AuthorizationParameters{State: binding.Public.State, Nonce: binding.Public.Nonce, PKCEChallenge: binding.Public.Challenge},
+		AuthorizationOptions: p.original.authorizationOptions(),
+		CapabilityExpiresAt:  transaction.ExpiresAt, ObservedAt: wire.observedAt, ValidUntil: wire.deadline,
 	}
 	var output []byte
 	var expected sso.ProtocolAssertion

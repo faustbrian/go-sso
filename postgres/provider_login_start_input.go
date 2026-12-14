@@ -10,6 +10,7 @@ import (
 
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
+	"github.com/faustbrian/go-identity/oauth"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	"github.com/faustbrian/go-identity/session"
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
@@ -49,6 +50,12 @@ type providerLoginStartInput struct {
 	MemberAuthority                               *organization.CredentialAuthorityObservation `json:",omitempty"`
 	MemberReadUntil                               time.Time                                    `json:",omitzero"`
 	Protocol                                      string                                       `json:",omitempty"`
+	AuthorizationPrompt                           string                                       `json:",omitempty"`
+	AuthorizationLoginHint                        string                                       `json:",omitempty"`
+}
+
+func (i providerLoginStartInput) authorizationOptions() oauth.OIDCAuthorizationOptions {
+	return oauth.OIDCAuthorizationOptions{Prompt: i.AuthorizationPrompt, LoginHint: i.AuthorizationLoginHint}
 }
 
 func (i providerLoginStartInput) authority() (providerLoginAuthority, error) {
@@ -332,6 +339,7 @@ func (p *providerLoginPhase) PrepareRequestKey(ctx context.Context, k kernel.Req
 		BrowserOrigin: p.browser.Origin, SuccessCallback: p.request.SuccessCallback.String(), ErrorCallback: p.request.ErrorCallback.String(),
 		Remember: remember,
 		Started:  now, Issued: issued, Expires: expires, Protocol: p.protocol,
+		AuthorizationPrompt: profile.configured.AuthorizationOptions.Prompt, AuthorizationLoginHint: profile.configured.AuthorizationOptions.LoginHint,
 	}
 	if p.member != nil {
 		if err := p.freezeMember(ctx, &input, now); err != nil {
@@ -425,7 +433,8 @@ func (p *providerLoginPhase) matchesConfiguredStart(input providerLoginStartInpu
 		acsURL, valid := samlProviderCallbackURL(selected.TrustedOrigin, string(input.ProviderID))
 		return found && valid && selected.OrganizationID == input.Proof.OrganizationID && selected.Domain == input.Proof.Domain &&
 			selected.ProviderVersion == input.ProviderVersion && selected.CredentialGeneration == input.Generation &&
-			selected.MappingVersion == input.MappingVersion && acsURL == input.ProtocolRedirectURI && input.ClientID == ""
+			selected.MappingVersion == input.MappingVersion && acsURL == input.ProtocolRedirectURI && input.ClientID == "" &&
+			input.authorizationOptions() == (oauth.OIDCAuthorizationOptions{})
 	}
 	key := providerLoginProfileKey{input.Proof.OrganizationID, input.ProviderID}
 	profile, found := p.service.profiles[key]
@@ -435,13 +444,15 @@ func (p *providerLoginPhase) matchesConfiguredStart(input providerLoginStartInpu
 	}
 	return found && profile.Domain == input.Proof.Domain && profile.ProviderVersion == input.ProviderVersion &&
 		profile.CredentialGeneration == input.Generation && profile.MappingVersion == input.MappingVersion &&
-		profile.ClientID == input.ClientID && profile.ProtocolRedirectURI == input.ProtocolRedirectURI
+		profile.ClientID == input.ClientID && profile.ProtocolRedirectURI == input.ProtocolRedirectURI &&
+		profile.AuthorizationOptions == input.authorizationOptions()
 }
 
 func (i providerLoginStartInput) matchesSelectedRoute(route sso.DomainRouteBinding, profile providerLoginProfile) bool {
 	return route.Proof.Key == i.Proof && route.ProviderID == i.ProviderID && route.ProviderVersion == i.ProviderVersion &&
 		route.CredentialGeneration == i.Generation && route.PolicyVersion == i.RoutePolicy && profile.mappingVersion() == i.MappingVersion &&
-		profile.issuer == i.Issuer && profile.authorizationEndpoint == i.AuthorizationEndpoint
+		profile.issuer == i.Issuer && profile.authorizationEndpoint == i.AuthorizationEndpoint &&
+		profile.configured.AuthorizationOptions == i.authorizationOptions()
 }
 
 func earlierLoginTime(a, b time.Time) time.Time {

@@ -100,6 +100,24 @@ type providerLoginProfileKey struct {
 	provider     sso.ProviderID
 }
 
+// Only this private projection includes options in the existing selection digest.
+// Omitted fields preserve the original JSON bytes for zero-option profiles;
+// the public typed profile must not serialize a configured login identifier.
+type providerLoginProfileDigestInput struct {
+	StaticOIDCLoginProfile
+	AuthorizationPrompt    string `json:",omitempty"`
+	AuthorizationLoginHint string `json:",omitempty"`
+}
+
+func providerLoginProfileDigestInputs(profiles []StaticOIDCLoginProfile) []providerLoginProfileDigestInput {
+	inputs := make([]providerLoginProfileDigestInput, len(profiles))
+	for i, profile := range profiles {
+		inputs[i] = providerLoginProfileDigestInput{StaticOIDCLoginProfile: profile,
+			AuthorizationPrompt: profile.AuthorizationOptions.Prompt, AuthorizationLoginHint: profile.AuthorizationOptions.LoginHint}
+	}
+	return inputs
+}
+
 // NewProviderLoginService composes the explicitly selected static OIDC native
 // start profile on the router's primary, without I/O or background work.
 func NewProviderLoginService(router *ProviderRouter, config ProviderLoginConfig) (*ProviderLoginService, error) {
@@ -203,11 +221,11 @@ func newProviderLoginService(router *ProviderRouter, config ProviderLoginConfig,
 		PolicyVersion, AuditRetention                                       uint64
 		TTL                                                                 time.Duration
 		Callbacks                                                           map[string]struct{}
-		Profiles                                                            []StaticOIDCLoginProfile
+		Profiles                                                            []providerLoginProfileDigestInput
 	}{string(config.TenantID), string(config.ActorID), config.Origin, config.PolicyID, config.GlobalAuthorityID,
 		config.ConfigurationID, config.Session.Schema, config.Risk.ConfigurationID, config.Capability.Crypto.Issuer,
 		config.Capability.Audience, admission.PolicyVersion, config.AuditRetentionPolicyVersion, config.StateLifetime,
-		callbacks, normalized})
+		callbacks, providerLoginProfileDigestInputs(normalized)})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
