@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select native provider deletion admission and original pending-generation
+  recovery with the original cookie and CSRF. Keep cleanup and confirmed
+  rollback retry under the existing native owners.
+
 - Opt in to original-cookie credentials rotation for one disabled static
   OIDC provider. Recovery uses the same prepared key and fresh authorization
   without repeating the original rotation or changing the bearer contract.
