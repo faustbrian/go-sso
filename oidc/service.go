@@ -72,13 +72,20 @@ type Config struct {
 	Mapping              sso.AttributeMapping
 	// AdditionalClaims selects trusted, exact, scalar names for native policy.
 	// They are retained in Identity but not added to the mapped assertion.
-	AdditionalClaims    []string
-	Authorization       oauth.AuthorizationParameters
-	CapabilityExpiresAt time.Time
-	Clock               oauth.Clock
-	HTTPClient          *http.Client
-	KeySet              oauth.SigningKeySet
-	Callback            *CallbackCustody
+	AdditionalClaims []string
+	Authorization    oauth.AuthorizationParameters
+	// AuthorizationOptions is trusted static provider configuration, bound by
+	// the coordinator to this original transaction and provider version. Never
+	// populate it from a start command, callback or browser query. It admits
+	// only prompt and login_hint, not scopes or arbitrary request fields.
+	// Zero preserves the ordinary authorization URL; construction validates
+	// options, and the service retains its own immutable value copy.
+	AuthorizationOptions oauth.OIDCAuthorizationOptions
+	CapabilityExpiresAt  time.Time
+	Clock                oauth.Clock
+	HTTPClient           *http.Client
+	KeySet               oauth.SigningKeySet
+	Callback             *CallbackCustody
 }
 
 // Service implements the selected command-scoped OIDC protocol. It neither
@@ -120,7 +127,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	// The service consumes only its validated, detached selection.
 	cfg.AdditionalClaims = nil
-	if _, err := oauth.OIDCAuthorization(context.Background(), profile, cfg.Authorization); err != nil {
+	if _, err := oauth.OIDCAuthorizationWithOptions(context.Background(), profile, cfg.Authorization, cfg.AuthorizationOptions); err != nil {
 		return nil, err
 	}
 	cfg.Profile.Scopes = slices.Clone(profile.Scopes)
@@ -139,7 +146,8 @@ func New(cfg Config) (*Service, error) {
 	return &Service{cfg: cfg, mapping: mapping, claims: claims, mappedClaimCount: len(names), attempt: attempt}, nil
 }
 
-// Start renders the exact original state, nonce, S256 challenge and callback.
+// Start renders the exact original state, nonce, S256 challenge and callback
+// with only the trusted configured prompt and login hint, when present.
 // It does not authenticate, reserve or renew state, read credentials or do I/O.
 func (s *Service) Start(ctx context.Context, command sso.ProtocolStartCommand) (sso.ProtocolStartResult, error) {
 	if ctx == nil || s == nil || s.cfg.Clock == nil || command.Transaction != s.cfg.Transaction {
@@ -149,7 +157,7 @@ func (s *Service) Start(ctx context.Context, command sso.ProtocolStartCommand) (
 	if _, err := command.ValidateAt(now); err != nil || !now.Before(s.cfg.CapabilityExpiresAt) {
 		return sso.ProtocolStartResult{}, sso.ErrForbidden
 	}
-	request, err := oauth.OIDCAuthorization(ctx, s.cfg.Profile, s.cfg.Authorization)
+	request, err := oauth.OIDCAuthorizationWithOptions(ctx, s.cfg.Profile, s.cfg.Authorization, s.cfg.AuthorizationOptions)
 	if err != nil {
 		return sso.ProtocolStartResult{}, err
 	}

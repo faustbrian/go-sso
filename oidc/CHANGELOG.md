@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add trusted configured authorization prompt and login hint through the
+  released Golib OAuth renderer. Validate and snapshot options at construction,
+  preserving zero-option redirect bytes, configured scopes, original callback,
+  state, nonce, S256 and query mode without request-level overrides.
+
 - Resolve registration metadata for one explicitly approved issuer and
   discovery URL using the bounded, direct Golib HTTP client.
 

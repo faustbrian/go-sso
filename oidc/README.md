@@ -21,6 +21,22 @@ Golib signed ID-token validator with a trusted configured signing-key set.
    If the operation is unsettled, reconcile the original command. Do not send
    its code again, including by constructing a second adapter.
 
+`Config.AuthorizationOptions` optionally supplies trusted configured `prompt`
+and `login_hint` through the released Golib OAuth renderer. Populate it only
+from the coordinator's selected immutable provider configuration, bound to the
+original transaction and provider version; never copy values from a browser,
+start command or callback. `New` rejects invalid options before retaining the
+configuration. Zero options preserve the ordinary redirect bytes.
+
+Prompts use the OIDC Core values `none`, `login`, `consent` and `select_account`
+with single-space separation, no duplicates, and `none` on its own. Login hints
+preserve exact valid UTF-8 bytes up to 1024 bytes with no Unicode controls;
+empty fields are omitted. The hint is not identity or authentication proof.
+Configured scopes, callback, state, nonce, S256 and query response mode remain
+unchanged, with no request-level override or arbitrary query parameter map.
+Configuration and service formatting remain redacted; the explicit browser
+redirect contains the hint and must not be logged.
+
 Claim selection uses `sub` as the stable subject and optional exact scalar
 names for email, verification, and display name. Email has verification
 authority only when the selected signed Boolean is true and the email is
