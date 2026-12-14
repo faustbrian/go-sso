@@ -39,7 +39,12 @@ import (
 // an authenticated unstarted adoption without a child effect. The latter still
 // returns ErrDirectoryReconciliation and no checkpoint. This is not a
 // connection-wide reconciliation pass and never finishes an active generation.
-func (s *DirectoryMixedSyncService) ApplyDiscoveredWithdrawal(ctx context.Context, provider sso.ProviderID, budget scim.SnapshotBudget) (out sso.DirectoryApplyResult, err error) {
+func (s *DirectoryMixedSyncService) ApplyDiscoveredWithdrawal(ctx context.Context, provider sso.ProviderID, budget scim.SnapshotBudget) (sso.DirectoryApplyResult, error) {
+	return s.applyDiscoveredWithdrawal(ctx, provider, budget, s.readDiscoveredWithdrawalInventory)
+}
+
+func (s *DirectoryMixedSyncService) applyDiscoveredWithdrawal(ctx context.Context, provider sso.ProviderID, budget scim.SnapshotBudget,
+	readSelection directoryDiscoveredWithdrawalReader) (out sso.DirectoryApplyResult, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = sso.DirectoryApplyResult{}, sso.ErrUnavailable
@@ -85,14 +90,11 @@ func (s *DirectoryMixedSyncService) ApplyDiscoveredWithdrawal(ctx context.Contex
 	if err != nil {
 		return out, err
 	}
-	first, err := core.config.Source.ReadDirectoryUserInventory(ctx, resolved.admission.source, budget)
-	if err != nil {
-		return out, providerError(ctx, err)
-	}
-	base, target, attribution, err := s.selectDiscoveredWithdrawal(ctx, batch, resolved, first)
+	selection, err := readSelection(ctx, batch, resolved, budget)
 	if err != nil {
 		return out, err
 	}
+	base := selection.base
 	if base != nil {
 		request := DirectoryMixedApplyRequest{GenerationID: generation.ID, ProviderID: provider, MappingVersion: batch.MappingVersion,
 			PredecessorCheckpoint: batch.PredecessorCheckpoint, Deltas: base.batch.Deltas}
@@ -102,16 +104,12 @@ func (s *DirectoryMixedSyncService) ApplyDiscoveredWithdrawal(ctx context.Contex
 		}
 		defer clear(base.pendingOriginal)
 	}
-	second, err := core.config.Source.ReadDirectoryUserInventory(ctx, resolved.admission.source, budget)
-	if err != nil {
-		return out, providerError(ctx, err)
-	}
-	if first.Complete != second.Complete || !slices.Equal(first.Users, second.Users) {
-		return out, sso.ErrDirectoryReconciliation
+	if err := selection.recheck(ctx); err != nil {
+		return out, err
 	}
 	if base != nil {
-		current, err := core.organizations.ObserveDirectoryMembershipAttribution(ctx, target)
-		if err != nil || !reflect.DeepEqual(current, attribution) {
+		current, err := core.organizations.ObserveDirectoryMembershipAttribution(ctx, selection.target)
+		if err != nil || !reflect.DeepEqual(current, selection.attribution) {
 			return out, sso.ErrDirectoryReconciliation
 		}
 	}
@@ -131,13 +129,41 @@ func (s *DirectoryMixedSyncService) ApplyDiscoveredWithdrawal(ctx context.Contex
 	return resumer.ResumeGeneration(ctx, generation.ID)
 }
 
+func (s *DirectoryMixedSyncService) readDiscoveredWithdrawalInventory(ctx context.Context, batch sso.DirectoryDeltaBatch, resolved directoryGroupResolution,
+	budget scim.SnapshotBudget) (directoryDiscoveredWithdrawalSelection, error) {
+	var selection directoryDiscoveredWithdrawalSelection
+	first, err := s.core.config.Source.ReadDirectoryUserInventory(ctx, resolved.admission.source, budget)
+	if err != nil {
+		return selection, providerError(ctx, err)
+	}
+	selection.base, selection.target, selection.attribution, err = s.selectDiscoveredWithdrawal(ctx, batch, resolved, first)
+	if err != nil {
+		return directoryDiscoveredWithdrawalSelection{}, err
+	}
+	selection.recheck = func(ctx context.Context) error {
+		second, err := s.core.config.Source.ReadDirectoryUserInventory(ctx, resolved.admission.source, budget)
+		if err != nil {
+			return providerError(ctx, err)
+		}
+		if first.Complete != second.Complete || !slices.Equal(first.Users, second.Users) {
+			return sso.ErrDirectoryReconciliation
+		}
+		return nil
+	}
+	return selection, nil
+}
+
 func (s *DirectoryMixedSyncService) selectDiscoveredWithdrawal(ctx context.Context, batch sso.DirectoryDeltaBatch, resolved directoryGroupResolution, inventory scimpostgres.DirectoryUserInventory) (*directorySyncChild, organizationpg.DirectoryMembershipSource, organizationpg.DirectoryMembershipAttribution, error) {
+	if !inventory.Complete {
+		return nil, organizationpg.DirectoryMembershipSource{}, organizationpg.DirectoryMembershipAttribution{}, nil
+	}
+	return s.selectDiscoveredWithdrawalEntries(ctx, batch, resolved, inventory.Users)
+}
+
+func (s *DirectoryMixedSyncService) selectDiscoveredWithdrawalEntries(ctx context.Context, batch sso.DirectoryDeltaBatch, resolved directoryGroupResolution, entries []scimpostgres.DirectoryUserInventoryEntry) (*directorySyncChild, organizationpg.DirectoryMembershipSource, organizationpg.DirectoryMembershipAttribution, error) {
 	var target organizationpg.DirectoryMembershipSource
 	var attribution organizationpg.DirectoryMembershipAttribution
-	if !inventory.Complete {
-		return nil, target, attribution, nil
-	}
-	for _, entry := range inventory.Users {
+	for _, entry := range entries {
 		var state sso.DirectoryUserDeprovisionState
 		switch entry.State {
 		case scimpostgres.DirectoryMembershipUserInactive:

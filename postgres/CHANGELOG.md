@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Let a retained mixed generation adopt one explicitly withdrawn User from
+  bounded SCIM pages without reading the full directory. Recover the exact
+  original child first, even if a later call has a smaller page limit. This
+  does not finish the generation or attest to whole-directory convergence.
+
 - Let an opted-in retained mixed generation adopt one explicit mapped
   inactive or deleted User directly from bounded SCIM inventory. Keep
   the original child and source revision across interrupted adoption or
