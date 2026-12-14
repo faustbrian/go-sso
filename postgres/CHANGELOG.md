@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Let an opted-in retained mixed generation adopt one explicit mapped
+  inactive or deleted User directly from bounded SCIM inventory. Keep
+  the original child and source revision across interrupted adoption or
+  withdrawal; inventory absence never authorizes removal.
+
 - Derive an explicit `WithTargetedGroupPreview` owner for bounded native Group
   pages that reads only their distinct direct User IDs at the original epoch.
   Preserve per-edge limits, mapping and attribution checks, no-prefix overflow,

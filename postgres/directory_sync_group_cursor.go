@@ -93,6 +93,9 @@ func (p *directorySyncChild) holdGeneration(ctx context.Context, work kernel.Wor
 		return nil
 	}
 	if len(p.batch.Deltas) == 1 {
+		if p.generation.State == DirectorySyncReconciling && len(p.pendingOriginal) != 0 && p.user != nil && p.operation() == sso.DirectoryUserDeprovisionOperation() {
+			return p.requireDiscoveredWithdrawalContinuation(ctx, work)
+		}
 		return identity.ConflictError{}
 	}
 	// Each original continuation holds the same row until the grant and
@@ -177,7 +180,7 @@ func (p *directorySyncChild) settleGeneration(ctx context.Context, query string,
 		switch query {
 		case directoryAdvanceGroupBatchSQL:
 			query = directoryAdvanceCanceledGroupBatchSQL
-		case directoryStopGroupBatchSQL:
+		case directoryStopGroupBatchSQL, directoryStopUnstartedDiscoveredWithdrawalSQL:
 			// This statement already requires an exact canceling predecessor.
 		default:
 			return sso.ErrDirectoryReconciliation
