@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Select session-source manifests at original browser admission for provider
+  deletion. Existing deletions cannot acquire the profile on retry.
+
 - Opt in to rotating a disabled SAML provider's SP signing credential
   from the original authenticated browser. Preserve the native keyed
   retry, exact IdP pins, and certificate expiry fence without activation.
