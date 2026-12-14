@@ -259,7 +259,7 @@ func (p *directorySyncChild) adoptDiscoveredWithdrawal(ctx context.Context) erro
 	return nil
 }
 
-// Only ApplyDiscoveredWithdrawal sets the private resumer flag. Its request has
+// Only the discovered withdrawal entrypoints set the private resumer flag. Its request has
 // just been authenticated by ResumeGeneration's existing envelope/AAD owner.
 // Re-read the immutable ciphertext so Work can require this exact original.
 func (s *DirectoryMixedSyncService) readDiscoveredWithdrawalOriginal(ctx context.Context, base *directorySyncChild) ([]byte, error) {
@@ -290,7 +290,7 @@ func (p *directorySyncChild) requireDiscoveredWithdrawalContinuation(ctx context
 // this exact child from the native coordinator. Empty receipts alone are never
 // sufficient: an unknown or started original must retain its pending custody.
 func (p *directorySyncChild) settleUnstartedDiscoveredWithdrawal(ctx context.Context) error {
-	if p.generation.State != DirectorySyncCanceling || p.user == nil || p.operation() != sso.DirectoryUserDeprovisionOperation() ||
+	if p.generation.State != DirectorySyncCanceling || !p.isDiscoveredWithdrawalChild() ||
 		len(p.batch.Deltas) != 1 || len(p.pendingOriginal) == 0 || !p.mayDisclose() {
 		return sso.ErrDirectoryReconciliation
 	}

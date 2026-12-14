@@ -93,7 +93,7 @@ func (p *directorySyncChild) holdGeneration(ctx context.Context, work kernel.Wor
 		return nil
 	}
 	if len(p.batch.Deltas) == 1 {
-		if p.generation.State == DirectorySyncReconciling && len(p.pendingOriginal) != 0 && p.user != nil && p.operation() == sso.DirectoryUserDeprovisionOperation() {
+		if p.generation.State == DirectorySyncReconciling && len(p.pendingOriginal) != 0 && p.isDiscoveredWithdrawalChild() {
 			return p.requireDiscoveredWithdrawalContinuation(ctx, work)
 		}
 		return identity.ConflictError{}

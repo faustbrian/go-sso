@@ -126,7 +126,7 @@ func (s *DirectoryMixedSyncService) ApplyGeneration(ctx context.Context, r Direc
 		defer clear(base.pendingOriginal)
 	}
 	if s.discoveredWithdrawal && (base.generation.State == DirectorySyncReconciling || base.generation.State == DirectorySyncCanceling) && len(mapped.Children) == 1 {
-		if user, ok := mapped.Children[0].User(); ok && (user.Action == scimorganization.DirectoryUserWithdrawInactive || user.Action == scimorganization.DirectoryUserWithdrawDeleted) {
+		if isDiscoveredWithdrawalIntent(mapped.Children[0]) {
 			base.pendingOriginal, err = s.readDiscoveredWithdrawalOriginal(ctx, base)
 			if err != nil {
 				return out, err
@@ -152,6 +152,11 @@ func (s *DirectoryMixedSyncService) execute(ctx context.Context, base *directory
 					return sso.ErrDirectoryReconciliation
 				}
 			}
+			if member, ok := children[0].Membership(); ok {
+				if err := s.recheckDiscoveredGroupWithdrawalChild(ctx, base, member); err != nil {
+					return err
+				}
+			}
 		}
 		if recoveringPrefix && len(historical) != 0 {
 			if err := s.core.config.Source.ValidateDirectorySourceSuccessorPrefix(ctx, base.admission.source, historical); err != nil {
@@ -172,7 +177,7 @@ func (s *DirectoryMixedSyncService) execute(ctx context.Context, base *directory
 		}
 		receipt, absent, err := child.executeOriginalAfter(ctx, beforeNew)
 		if absent && err == nil && s.discoveredWithdrawal && len(children) == 1 && base.generation.State == DirectorySyncCanceling &&
-			child.user != nil && child.operation() == sso.DirectoryUserDeprovisionOperation() && len(child.pendingOriginal) != 0 {
+			child.isDiscoveredWithdrawalChild() && len(child.pendingOriginal) != 0 {
 			if err := child.settleUnstartedDiscoveredWithdrawal(ctx); err != nil {
 				return receipt, false, err
 			}

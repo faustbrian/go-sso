@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Discover and withdraw one ordinary attributed Group contribution for an active
+  User without caller-supplied resource IDs or deltas. Keep existing inspection,
+  exact-edge authorization and source uniqueness, preserve independent grants
+  and organization membership, and recover the sealed original before selection.
+
 - Select native provider deletion admission and original pending-generation
   recovery with the original cookie and CSRF. Keep cleanup and confirmed
   rollback retry under the existing native owners.
