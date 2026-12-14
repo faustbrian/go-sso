@@ -136,6 +136,9 @@ func (p *ProviderCredentialsContributor) requestContext(b kernel.RequestKeyPrepa
 	}
 	digest := sha256.Sum256(frame)
 	profile := "disabled-static-oidc-no-overlap-v1"
+	if p.service.browserKey {
+		profile = "original-cookie-static-oidc-no-overlap-v1"
+	}
 	if p.replacesSAMLIDPPins() {
 		profile = samlIDPPinsRotationProfile
 	}
@@ -251,6 +254,9 @@ func (p *ProviderCredentialsContributor) prepare(ctx context.Context, b kernel.R
 		}
 	}
 	op := p.operation()
+	if p.service.browserKey {
+		p.request.CommandID = b.Admission.CommandID
+	}
 	p.binding = identity.CommandBinding{CommandID: b.Admission.CommandID, TenantID: bound.TenantID, UserID: bound.UserID, ActorID: identity.ActorID(bound.UserID), ActorKind: authorization.SubjectUser, OperationID: op.OperationID, RecordID: p.request.ProviderID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion, PolicyID: s.config.PolicyID, PolicyVersion: s.config.PolicyVersion, CorrelationID: string(p.request.CommandID)}
 	if p.binding.ValidateFor(op) != nil {
 		return sso.ErrInvalidInput
@@ -417,7 +423,11 @@ func (p *ProviderCredentialsContributor) RestoreRequestKey(ctx context.Context, 
 	}
 	canonical, _ := json.Marshal(saved)
 	original := identity.CommandBinding(saved)
-	if !bytes.Equal(canonical, plain) || original.ValidateFor(p.operation()) != nil || original.CommandID != b.Admission.CommandID || original.TenantID != b.Scope.TenantID || original.UserID != identity.UserID(b.Scope.ActorID) || original.ActorID != b.Scope.ActorID || original.ActorKind != authorization.SubjectUser || original.RecordID != p.request.ProviderID || original.PolicyID != p.service.base.config.PolicyID || original.PolicyVersion != b.PolicyVersion || original.CorrelationID != string(p.request.CommandID) {
+	correlation := string(p.request.CommandID)
+	if p.service.browserKey {
+		correlation = string(b.Admission.CommandID)
+	}
+	if !bytes.Equal(canonical, plain) || original.ValidateFor(p.operation()) != nil || original.CommandID != b.Admission.CommandID || original.TenantID != b.Scope.TenantID || original.UserID != identity.UserID(b.Scope.ActorID) || original.ActorID != b.Scope.ActorID || original.ActorKind != authorization.SubjectUser || original.RecordID != p.request.ProviderID || original.PolicyID != p.service.base.config.PolicyID || original.PolicyVersion != b.PolicyVersion || original.CorrelationID != correlation {
 		return identity.CommandBinding{}, sso.ErrUnavailable
 	}
 	return original, nil

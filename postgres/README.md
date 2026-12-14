@@ -1592,6 +1592,14 @@ request or reference factory. The actual canonical risk owner must select
 `identity.sso.provider.credentials-rotate` as privileged; unsupported pins deny.
 Generic metadata authorization cannot substitute for fresh `org:sso-credentials`.
 
+For a native browser request, select `NewProviderCredentialsBrowserService`
+with the exact tenant, organization, original cookie, CSRF token and trusted
+network. The browser request supplies one original idempotency key and does
+not allocate a command ID. Preserve the same request and key on uncertain
+outcomes; both execution and recovery require current browser custody and
+fresh credentials authorization. This separate selection handles only disabled
+static OIDC providers and does not mount HTTP or enable an organization provider.
+
 Trusted ingress encrypts one client secret under the exact root-owned
 `CredentialReferenceContext.EncryptionContext()`. The public reference factory
 authenticates bounded ciphertext but conveys no native trust. The credential

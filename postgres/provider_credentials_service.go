@@ -57,8 +57,9 @@ type ProviderCredentialsConfig struct {
 // Concurrent calls use independent native contributors; the caller owns all
 // existing pool/key/policy resources for the complete recovery lifetime.
 type ProviderCredentialsService struct {
-	base    *ProviderService
-	profile ProviderCredentialsConfig
+	base       *ProviderService
+	profile    ProviderCredentialsConfig
+	browserKey bool
 }
 
 // NewProviderCredentialsService snapshots the organization-bound native service
@@ -154,9 +155,26 @@ func (s *ProviderCredentialsService) admit(ctx context.Context) (a providerAdmis
 // Original retries disclose historical results, not current credential access.
 // The ingress protocol must match the authenticated provider metadata.
 func (s *ProviderCredentialsService) ProviderCredentialsRotate(ctx context.Context, r sso.ProviderCredentialsRotateRequest) (out sso.ProviderCredentialsRotateResult, err error) {
+	return s.rotate(ctx, r, identity.IdempotencyKey{})
+}
+
+func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderCredentialsRotateRequest, key identity.IdempotencyKey) (out sso.ProviderCredentialsRotateResult, err error) {
 	_, commandErr := identity.ParseCommandID(string(r.CommandID))
-	if s == nil || s.base == nil || ctx == nil || !providerID(r.ProviderID) || commandErr != nil || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 || r.OverlapPolicy.Validate() != nil {
+	if s == nil || s.base == nil || ctx == nil || !providerID(r.ProviderID) || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 || r.OverlapPolicy.Validate() != nil {
 		return out, sso.ErrInvalidInput
+	}
+	if s.browserKey {
+		if s.base.directoryBrowser == nil || r.CommandID != "" || key == (identity.IdempotencyKey{}) {
+			return out, sso.ErrInvalidInput
+		}
+	} else {
+		if commandErr != nil || key != (identity.IdempotencyKey{}) {
+			return out, sso.ErrInvalidInput
+		}
+		key, err = identity.NewIdempotencyKey([]byte("sso-provider-credentials." + string(r.CommandID)))
+		if err != nil {
+			return out, sso.ErrInvalidInput
+		}
 	}
 	reference := r.CredentialReference.Context()
 	if _, contextErr := reference.EncryptionContext(); contextErr != nil || reference.ProviderID != r.ProviderID || reference.ProviderVersion != r.ExpectedVersion || reference.TenantID != string(s.base.authentication.TenantID) || reference.OrganizationID != s.base.updateOrganization || reference.EnvelopeKeyID != s.profile.IngressKeyID || reference.ExpiresAt.Sub(reference.IssuedAt) > s.profile.MaximumReferenceLifetime {
@@ -184,18 +202,7 @@ func (s *ProviderCredentialsService) ProviderCredentialsRotate(ctx context.Conte
 	if err != nil {
 		return out, err
 	}
-	contextWire, _ := json.Marshal(reference)
-	contextHash, credentialHash := sha256.Sum256(contextWire), sha256.Sum256(wire)
-	intent, err := identity.NewRequestIntent([]identity.FeatureField{
-		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.base.updateOrganization}},
-		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
-		{Name: "command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.CommandID)}},
-		{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(r.ExpectedVersion, 10)}},
-		{Name: "credential", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: credentialHash[:]}},
-		{Name: "credential-context", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: contextHash[:]}},
-		{Name: "overlap", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "none"}},
-		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.base.config.PolicyID}},
-	})
+	intent, err := s.rotationIntent(r, wire)
 	if err != nil {
 		return out, sso.ErrInvalidInput
 	}
@@ -209,10 +216,6 @@ func (s *ProviderCredentialsService) ProviderCredentialsRotate(ctx context.Conte
 	scope := kernel.RequestKeyScope{TenantID: s.base.authentication.TenantID, ActorID: identity.ActorID(bound.UserID), ActorKind: authorization.SubjectUser, Method: "POST", RouteID: op.OperationID}
 	caller := s.base.kernelDecision(bound.UserID, "identity.request-admission", op.OperationID)
 	caller.Request.Action = authorization.Action(op.OperationID)
-	key, err := identity.NewIdempotencyKey([]byte("sso-provider-credentials." + string(r.CommandID)))
-	if err != nil {
-		return out, sso.ErrInvalidInput
-	}
 	registration := kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: op}
 	keyBinding, retained, err := p.coordinator.ResolvePreparedRequestKey(ctx, scope, key, intent, caller, registration, p)
 	defer clear(retained)
@@ -256,4 +259,27 @@ func (s *ProviderCredentialsService) ProviderCredentialsRotate(ctx context.Conte
 		out.ProviderID, out.Version, out.Active = original.RecordID, out.Completion.Feature.AfterVersion, true
 	}
 	return out, providerError(ctx, err)
+}
+
+func (s *ProviderCredentialsService) rotationIntent(r sso.ProviderCredentialsRotateRequest, wire []byte) (identity.RequestIntent, error) {
+	contextWire, _ := json.Marshal(r.CredentialReference.Context())
+	contextHash, credentialHash := sha256.Sum256(contextWire), sha256.Sum256(wire)
+	fields := []identity.FeatureField{
+		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.base.updateOrganization}},
+		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
+	}
+	if !s.browserKey {
+		fields = append(fields, identity.FeatureField{Name: "command", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.CommandID)}})
+	}
+	fields = append(fields,
+		identity.FeatureField{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(r.ExpectedVersion, 10)}},
+		identity.FeatureField{Name: "credential", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: credentialHash[:]}},
+		identity.FeatureField{Name: "credential-context", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: contextHash[:]}},
+		identity.FeatureField{Name: "overlap", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "none"}},
+		identity.FeatureField{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.base.config.PolicyID}},
+	)
+	if s.browserKey {
+		fields = append(fields, identity.FeatureField{Name: "transport-profile", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "original-cookie-static-oidc-credentials-v1"}})
+	}
+	return identity.NewRequestIntent(fields)
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Opt in to original-cookie credentials rotation for one disabled static
+  OIDC provider. Recovery uses the same prepared key and fresh authorization
+  without repeating the original rotation or changing the bearer contract.
+
 - Let a retained mixed generation adopt one explicitly withdrawn User from
   bounded SCIM pages without reading the full directory. Recover the exact
   original child first, even if a later call has a smaller page limit. This
