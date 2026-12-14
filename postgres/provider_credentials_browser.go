@@ -42,7 +42,7 @@ func (ProviderCredentialsBrowserConfig) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 
-// ProviderCredentialsBrowserRequest replaces one disabled static OIDC
+// ProviderCredentialsBrowserRequest replaces one disabled static
 // provider's credential through opaque authenticated ingress. Preserve all
 // fields and Key across retries. The existing native prepared-key owner alone
 // allocates the command. No caller command, organization or protocol is selected.

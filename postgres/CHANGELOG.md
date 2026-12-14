@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Opt in to original-browser OAuth2 credential rotation for a disabled
+  provider. Keep the existing native cookie, synchronizer, exact prepared-key
+  recovery and encrypted reference requirements without calling the provider.
+
 - Discover and withdraw one ordinary attributed Group contribution for an active
   User without caller-supplied resource IDs or deltas. Keep existing inspection,
   exact-edge authorization and source uniqueness, preserve independent grants
