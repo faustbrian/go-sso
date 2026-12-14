@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Opt in to rotating a disabled SAML provider's SP signing credential
+  from the original authenticated browser. Preserve the native keyed
+  retry, exact IdP pins, and certificate expiry fence without activation.
+
 - Let a managed static OIDC provider supply trusted authorization prompts
   and login hints. Recover the originally prepared options on retry; keep
   unconfigured OIDC and generic OAuth2 behavior unchanged.
