@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Opt in to native keyed break-glass issuance with the actual organization's
+  fresh password/TOTP owner, separate permission and stored CSRF. Reveal the
+  original fifteen-minute capability only after a fresh acknowledged commit;
+  recover exact request metadata without reissuing or revealing credentials.
+  Use the existing request-key, preparation and expiry histories to reconcile
+  uncertain or abandoned originals without another journal or session effect.
+
 - Select session-source manifests at original browser admission for provider
   deletion. Existing deletions cannot acquire the profile on retry.
 

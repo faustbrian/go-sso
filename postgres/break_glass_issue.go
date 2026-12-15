@@ -210,6 +210,12 @@ func NewBreakGlassIssueService(pool *database.Pool, config BreakGlassIssueConfig
 // the one-use, fifteen-minute grant and issue audit together, with no policy
 // or session effect. Replay and uncertain commits return no credential.
 func (s *BreakGlassIssueService) BreakGlassIssue(ctx context.Context, r BreakGlassIssueRequest) (out BreakGlassIssueResult, err error) {
+	return s.breakGlassIssue(ctx, r, string(r.CommandID), EnforcementAdminAdmission{}, nil)
+}
+
+// The keyed owner supplies its original observation and authenticated
+// correlation. Direct callers retain their existing admission and correlation.
+func (s *BreakGlassIssueService) breakGlassIssue(ctx context.Context, r BreakGlassIssueRequest, correlation string, original EnforcementAdminAdmission, receipt *identity.CommandResult) (out BreakGlassIssueResult, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = BreakGlassIssueResult{}, sso.ErrUnavailable
@@ -224,9 +230,14 @@ func (s *BreakGlassIssueService) BreakGlassIssue(ctx context.Context, r BreakGla
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.config.MaximumDuration)
 	defer cancel()
-	observation, err := s.admin.observe(ctx, r.Authentication, observeBreakGlassIssue, s.config.Authorization.ObserveBreakGlassIssueAuthorization)
-	if err != nil {
-		return out, err
+	observation := original
+	if observation.state == nil {
+		observation, err = s.admin.observe(ctx, r.Authentication, observeBreakGlassIssue, s.config.Authorization.ObserveBreakGlassIssueAuthorization)
+		if err != nil {
+			return out, err
+		}
+	} else if observation.state.owner != s.admin || observation.state.purpose != observeBreakGlassIssue || !observation.state.validAt(s.admin.clock.Now()) {
+		return out, sso.ErrForbidden
 	}
 	claim := observation.state
 	tenant := r.Authentication.TenantID
@@ -241,7 +252,7 @@ func (s *BreakGlassIssueService) BreakGlassIssue(ctx context.Context, r BreakGla
 	b := identity.CommandBinding{CommandID: r.CommandID, TenantID: tenant, UserID: r.Recipient,
 		ActorID: identity.ActorID(observation.Actor()), ActorKind: authorization.SubjectUser, RecordID: string(r.Authentication.OrganizationID),
 		OperationID: op.OperationID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion,
-		PolicyID: s.config.PolicyID, PolicyVersion: s.config.PolicyVersion, CorrelationID: string(r.CommandID)}
+		PolicyID: s.config.PolicyID, PolicyVersion: s.config.PolicyVersion, CorrelationID: correlation}
 	digest := providerLoginPayloadMAC(s.config.ReasonCommitmentKey, 1, "identity.sso.break-glass.reason.v1",
 		[]byte(tenant), []byte(b.ActorID), []byte(b.UserID), []byte(b.RecordID), []byte(b.CommandID),
 		[]byte(strconv.FormatUint(recipient.AuthorityVersion, 10)), []byte(r.Reason))
@@ -276,6 +287,9 @@ func (s *BreakGlassIssueService) BreakGlassIssue(ctx context.Context, r BreakGla
 	phase := &breakGlassIssuePhase{admin: s.admin, admission: claim, csrf: r.Authentication.CSRF, recipient: recipient,
 		intent: intent, command: command, issuer: s.config.Issuer, prepared: issued}
 	result, err := s.commitIssue(ctx, phase, b, op)
+	if receipt != nil {
+		*receipt = result
+	}
 	if result.Outcome == identity.CommitOutcomeUnknown {
 		return out, identity.UnknownCommitError{CommandID: b.CommandID}
 	}
@@ -294,7 +308,7 @@ func validBreakGlassIssueReason(reason string) bool {
 		strings.IndexFunc(reason, unicode.IsControl) < 0
 }
 
-func (s *BreakGlassIssueService) coordinator(phase *breakGlassIssuePhase) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
+func (s *BreakGlassIssueService) coordinator(phase kernel.FeatureExecutionContributor) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
 	audits, err := auditpg.NewIdentityContributor(auditpg.Config{})
 	if err != nil {
 		return nil, nil, err

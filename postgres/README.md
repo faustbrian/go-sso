@@ -1881,6 +1881,58 @@ Keep the original command ID. The first acknowledged commit can reveal its
 receipt recovery cannot reveal it again. The issue service does not consume
 the credential, create a session, change policy, or mount HTTP routes.
 
+### Keyed issuance and original-outcome recovery
+
+Select `NewBreakGlassIssueKeyedService` with that existing issue service and
+`BreakGlassIssueKeyedConfig.RequestKeys`. Construct the keys through
+`identity/postgres.NewRequestKeyConfig`, using a stable deployment namespace
+and lookup key. Its request-admission policy and the issue service's current
+receipt-query policy must use the same authorization revision. They must
+authorize the exact original tenant, owner, operation and recipient scope;
+possession of a request key is not authorization.
+
+Before enabling this selection, install the existing
+`identity/postgres.RequestKeyMigrationSource`,
+`RequestKeyPreparationMigrationSource` and `RequestKeyExpiryMigrationSource`
+in that order, after their required native command history. Allocate each
+version after every step in its supplied base. Preserve installed histories
+and checksums; this selection neither backfills old mappings nor creates a
+second journal. Retain the request lookup, command fingerprint, reason
+commitment and envelope keys while original recovery remains supported.
+
+Call `Issue` with one `BreakGlassIssueKeyedRequest`. Preserve its `Key`,
+organization, enforcement `PolicyVersion`, named active `Recipient` and exact
+`Reason` across retries. The current cookie and its stored CSRF synchronizer
+must still prove the real organization's owner, fresh password/TOTP and the
+separate `org:sso-break-glass` permission. Trusted browser origin validation
+remains the caller's responsibility. The same original admission is fenced
+again inside Work and before commit; a mapping cannot renew its deadline.
+
+Only a fresh acknowledged commit returns a committed `Receipt`, the original
+`Issue.ExpiresAt` and one permitted credential borrow through `Issue.Reveal`.
+Its grant lasts exactly fifteen minutes from
+original issuance and is bound to the named recipient, organization and
+enforcement revision. A matching committed retry returns the original command
+and audit metadata without a credential or reconstructed expiry. Changing
+the intent under the same key conflicts. The signed capability retains the
+canonical original command ID; keyed journal custody still distinguishes the
+authenticated original request from an unrelated direct command.
+
+An uncertain commit or a mapped original without a journal reveals nothing.
+Retry the same request and key; a new key is a distinct issuance, not recovery.
+An absent journal remains unknown until the original preparation deadline,
+and only the kernel's permanent command-ID fence can then establish
+`NotCommitted`. An existing expired pending journal instead needs every native
+participant's negative evidence. Successful negative reconciliation retains
+the original `NotCommitted` receipt with `sso.ErrUnavailable` and one failed
+issuance audit; it does not issue a capability or session. Inspect the typed
+receipt even when an error is returned, and never infer rollback from elapsed
+time or the error alone. Missing or conflicting evidence stays unknown.
+
+This selection leaves the direct `CommandID` API unchanged and mounts no
+HTTP route. Issuance and recovery never consume the grant or start a recovery
+session.
+
 ## Emergency recovery grant redemption
 
 Select `NewBreakGlassConsumeService` after installing the same capability,
