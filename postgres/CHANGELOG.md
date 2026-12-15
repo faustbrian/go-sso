@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Find and withdraw one exact role-backed Group contribution across bounded
+  retained inventory pages. Reuse the original sealed role authority and
+  preserve other role sources, ordinary grants and local membership.
+
 - Find and withdraw one exact ordinary Group contribution across bounded pages
   of retained membership. Recheck the active SCIM User under locked Work and
   restore the same fence when resuming the sealed original.

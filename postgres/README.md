@@ -408,6 +408,13 @@ Authorize both `identity.sso.directory-sync-apply-mixed` and
 `identity.sso.directory-sync-inspect-retained-role-inventory-drift`, separately
 from exact child admission and receipt recovery.
 
+Use `ApplyPagedDiscoveredRoleWithdrawal(ctx, providerID, pageLimit, maximumPages)`
+to traverse a larger retained inventory under the same authorization and
+effect profile. Each bound is 1–128. It withdraws at most one exact role-backed
+contribution, not an ordinary Group grant. Pending original commands recover
+before reads, even with a smaller valid budget. Exhaustion establishes neither
+absence nor whole-source convergence; the pages are not one snapshot.
+
 Fresh selection requires a current active attributable role-backed parent,
 the exact provider/mapping/connection incarnation and immutable role mapping,
 an explicitly active canonical SCIM User, and an explicitly absent direct
