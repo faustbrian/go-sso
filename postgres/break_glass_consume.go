@@ -251,14 +251,18 @@ func (s *BreakGlassConsumeService) BreakGlassConsume(ctx context.Context, r Brea
 		return out, err
 	}
 	result, err := s.commitBreakGlassConsume(ctx, phase)
+	return s.breakGlassConsumeResult(ctx, phase, result, err)
+}
+
+func (s *BreakGlassConsumeService) breakGlassConsumeResult(ctx context.Context, phase *breakGlassConsumePhase, result identity.CommandResult, err error) (BreakGlassConsumeResult, error) {
 	if result.Outcome == identity.CommitOutcomeUnknown {
-		return out, identity.UnknownCommitError{CommandID: r.CommandID}
+		return BreakGlassConsumeResult{}, identity.UnknownCommitError{CommandID: phase.binding.CommandID}
 	}
 	if err != nil {
-		return out, err
+		return BreakGlassConsumeResult{}, err
 	}
 	if ctx.Err() != nil || result.Outcome != identity.CommitOutcomeCommitted || result.Binding != phase.binding || result.AuditEventID == "" || phase.effect.ExpiresAt.IsZero() {
-		return out, sso.ErrUnavailable
+		return BreakGlassConsumeResult{}, sso.ErrUnavailable
 	}
 	return BreakGlassConsumeResult{AuditID: result.AuditEventID, SessionID: phase.intent.SessionID, ExpiresAt: phase.effect.ExpiresAt,
 		delivery: &breakGlassRecoveryDelivery{clock: s.config.Coordinator.QueryPolicy.Clock, maximum: s.config.MaximumDuration,

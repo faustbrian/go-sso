@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Correlate selected browser break-glass consumption with its original native
+  command without accepting a client request key or retaining a raw credential.
+
 - Observe the authenticated original break-glass recipient for browser
   rate admission, without spending the grant or creating a recovery session.
 

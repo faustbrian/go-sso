@@ -1959,6 +1959,14 @@ fresh confirmed commit. On an unknown outcome retain the command ID and use
 receipt, never for reissuance. This adapter creates no ordinary session,
 publishes no routes and does not change enforcement policy at redemption.
 
+Browser owners that cannot safely carry a native command ID can explicitly
+select `NewBreakGlassConsumeCanonicalService`. Install the existing request-key,
+preparation and expiry histories and reserve a distinct trusted namespace.
+Retain its lookup, fingerprint and wrapping keys for original recovery. Pass
+the same scoped proof and browser flow on retry; the service selects the
+original command without any client key or raw credential retention. Pending
+or historical outcomes do not yield another recovery session or its secrets.
+
 ## Required SSO and emergency disable
 
 Apply `RequiredEnforcementMigrationSource` after the original enforcement

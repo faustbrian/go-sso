@@ -19,6 +19,7 @@ import (
 
 type breakGlassConsumePhase struct {
 	owner         *BreakGlassConsumeService
+	registered    kernel.SSOBreakGlassConsumptionContributor
 	command       identity.Command
 	binding       identity.CommandBinding
 	intent        kernel.SSOBreakGlassConsumeIntent
@@ -32,6 +33,16 @@ type breakGlassConsumePhase struct {
 	token         session.Token
 	csrf          session.CSRFToken
 	effect        kernel.SSOBreakGlassRecoveryEffect
+}
+
+// Kernel Work and RecoveryWork check the exact registered pointer, not only
+// its descriptor. Canonical custody wraps this same native phase; ordinary
+// consumption continues to register the phase itself.
+func (p *breakGlassConsumePhase) participant() kernel.SSOBreakGlassConsumptionContributor {
+	if p.registered != nil {
+		return p.registered
+	}
+	return p
 }
 
 func (*breakGlassConsumePhase) Descriptor() kernel.ContributorDescriptor {
@@ -63,7 +74,7 @@ func (p *breakGlassConsumePhase) ApplyFeature(ctx context.Context, w kernel.Work
 	if _, err := p.requireCurrent(ctx, w, c); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
-	reserved, err := w.SSOBreakGlassRecoveryReservation(p)
+	reserved, err := w.SSOBreakGlassRecoveryReservation(p.participant())
 	if err != nil || reserved.Command != p.binding || reserved.Plan != p.proof {
 		return identity.FeatureReceipt{}, identity.ForbiddenError{}
 	}
@@ -106,7 +117,7 @@ func (p *breakGlassConsumePhase) ApplyFeature(ctx context.Context, w kernel.Work
 	effect := kernel.SSOBreakGlassRecoveryEffect{SessionID: p.intent.SessionID, PreAuthID: p.intent.PreAuthID,
 		IssuanceCommand: p.intent.IssuanceCommandID, CapabilityID: p.intent.CapabilityID, PolicyVersion: p.intent.PolicyVersion,
 		IssuedAt: now, ExpiresAt: expires, PreAuthExpiresAt: preAuthExpires}
-	if err := w.StageSSOBreakGlassRecoveryEffect(ctx, p, c, effect); err != nil {
+	if err := w.StageSSOBreakGlassRecoveryEffect(ctx, p.participant(), c, effect); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	p.effect = effect
@@ -128,10 +139,10 @@ func (p *breakGlassConsumePhase) requireCurrent(ctx context.Context, w kernel.Wo
 	if c != p.command || p.owner == nil {
 		return time.Time{}, identity.ForbiddenError{}
 	}
-	if err := w.RequireFeatureExecutionCommand(ctx, p, c); err != nil {
+	if err := w.RequireFeatureExecutionCommand(ctx, p.participant(), c); err != nil {
 		return time.Time{}, err
 	}
-	if err := w.RequireActiveUserStatus(ctx, p, p.recipient); err != nil {
+	if err := w.RequireActiveUserStatus(ctx, p.participant(), p.recipient); err != nil {
 		return time.Time{}, err
 	}
 	// Issue and use lock the same original organization policy record. Neither
@@ -164,7 +175,7 @@ func breakGlassRecoveryExpiry(now, flow, proof time.Time) time.Time {
 // The original restricted record is immutable. On a pending command, finding
 // it reports atomicity conflict to the coordinator; it is never a new receipt.
 func (p *breakGlassConsumePhase) RecoverParticipant(ctx context.Context, w kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
-	b, original, err := w.SSOBreakGlassRecoveryIntent(p)
+	b, original, err := w.SSOBreakGlassRecoveryIntent(p.participant())
 	if err != nil || p.owner == nil {
 		return kernel.RecoveryUnknown, identity.UnavailableError{}
 	}
@@ -185,7 +196,7 @@ func (p *breakGlassConsumePhase) RecoverParticipant(ctx context.Context, w kerne
 	return kernel.RecoveryCommitted, nil
 }
 
-func (s *BreakGlassConsumeService) consumeCoordinator(phase *breakGlassConsumePhase) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
+func (s *BreakGlassConsumeService) consumeCoordinator(phase kernel.SSOBreakGlassConsumptionContributor) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
 	audits, err := auditpg.NewIdentityContributor(auditpg.Config{})
 	if err != nil {
 		return nil, nil, err
@@ -199,7 +210,7 @@ func (s *BreakGlassConsumeService) consumeCoordinator(phase *breakGlassConsumePh
 }
 
 func (s *BreakGlassConsumeService) commitBreakGlassConsume(ctx context.Context, phase *breakGlassConsumePhase) (identity.CommandResult, error) {
-	coordinator, registry, err := s.consumeCoordinator(phase)
+	coordinator, registry, err := s.consumeCoordinator(phase.participant())
 	if err != nil {
 		return identity.CommandResult{}, sso.ErrUnavailable
 	}
