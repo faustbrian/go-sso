@@ -39,6 +39,8 @@ type DirectoryMixedSyncService struct {
 	custody *directoryMixedCustody
 	// Set only on the private copy that resumes authenticated discovered work.
 	discoveredWithdrawal bool
+	// Selected only by fresh discovery or an authenticated pending commitment.
+	activeRoleWithdrawal bool
 }
 
 // DirectoryMixedApplyRequest binds the original typed delta order to an opaque
@@ -113,7 +115,11 @@ func (s *DirectoryMixedSyncService) ApplyGeneration(ctx context.Context, r Direc
 		return out, sso.ErrForbidden
 	}
 	base, err := core.prepareProfileBatch(ctx, r.GenerationID, mapped.Source, &resolved, len(mapped.Children) == 1, func(commitment [32]byte) [32]byte {
-		return directoryMixedCommitment(commitment, mapped.Children)
+		commitment = directoryMixedCommitment(commitment, mapped.Children)
+		if s.activeRoleWithdrawal {
+			return directoryDiscoveredRoleWithdrawalCommitment(commitment)
+		}
+		return commitment
 	})
 	if err != nil {
 		return out, err
@@ -154,6 +160,11 @@ func (s *DirectoryMixedSyncService) execute(ctx context.Context, base *directory
 			}
 			if member, ok := children[0].Membership(); ok {
 				if err := s.recheckDiscoveredGroupWithdrawalChild(ctx, base, member); err != nil {
+					return err
+				}
+			}
+			if role, ok := children[0].Role(); ok {
+				if err := s.recheckDiscoveredGroupWithdrawalChild(ctx, base, role.Membership); err != nil {
 					return err
 				}
 			}
@@ -235,6 +246,7 @@ func (s *DirectoryMixedSyncService) prepare(base *directorySyncChild, intent sci
 		// No child can consume a terminal role's successor. Keeping it unset
 		// preserves the existing role-last profile on its installed history.
 		child.recordOwnerSuccessor = hasSuffix
+		child.activeRoleWithdrawal = s.activeRoleWithdrawal
 		return child, nil
 	}
 	if group, ok := intent.Membership(); ok {

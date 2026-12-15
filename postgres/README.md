@@ -386,6 +386,36 @@ the same current-authority and reconciliation checks. It lists no providers
 or generation IDs and accepts no replacement input.
 Keep the additive migration on code rollback.
 
+### Discover one explicitly withdrawn role-backed Group
+
+On a retained mixed executor, call
+`ApplyDiscoveredRoleWithdrawal(ctx, providerID, parentLimit)` without supplying
+a User, role, delta, child command or generation ID. `parentLimit` is 1–128
+and counts all retained team parents, not only role candidates. Install the
+existing retained-role inventory prerequisites and mixed custody first.
+Authorize both `identity.sso.directory-sync-apply-mixed` and
+`identity.sso.directory-sync-inspect-retained-role-inventory-drift`, separately
+from exact child admission and receipt recovery.
+
+Fresh selection requires a current active attributable role-backed parent,
+the exact provider/mapping/connection incarnation and immutable role mapping,
+an explicitly active canonical SCIM User, and an explicitly absent direct
+Group edge. Unknown activity, stale attribution, mismatched mapping and an
+incomplete inventory authorize no effect. The original source and earliest
+authorization deadline bound the operation. SCIM's existing locked role Apply
+and final Work fences enforce the selected active-User requirement as well as
+the exact absent edge; ordinary role removals keep their previous semantics.
+
+The existing sealed original and batch commitment durably retain this stricter
+profile before effects. Retry with the provider to recover pending original
+work before discovery, even at a smaller limit; `ResumeGeneration` also restores
+the authenticated profile, inventory permission and first admission deadline.
+A returned edge cannot replace an unstarted original, and cancellation starts
+no new role effect. The selected role-backed Group contribution is withdrawn,
+not sibling Group/role sources, local membership, organization membership or
+the global User. This does not finish a generation, establish connection-wide
+convergence, withdraw inactive/deleted Users, or add an HTTP route.
+
 Call `ObserveBatchDrift` on that worker to inspect 1–128 mapped children at
 the current running checkpoint. Authorize
 `identity.sso.directory-sync-inspect-mixed-drift` separately from Apply. It

@@ -126,7 +126,16 @@ func (s *DirectoryMixedSyncService) ResumeGeneration(ctx context.Context, id ide
 		request.PredecessorCheckpoint != batch.PredecessorCheckpoint || !base.mayDisclose() {
 		return out, sso.ErrForbidden
 	}
-	return s.ApplyGeneration(ctx, request)
+	batch.Deltas = request.Deltas
+	selected, err := s.restoreDiscoveredRoleWithdrawalProfile(batch, base.commitment)
+	if err != nil {
+		return out, err
+	}
+	if selected.activeRoleWithdrawal {
+		ctx, cancel = context.WithDeadline(ctx, resolved.admission.validUntil)
+		defer cancel()
+	}
+	return selected.ApplyGeneration(ctx, request)
 }
 
 const directoryHoldRetainedMixedBatchSQL = `UPDATE sso_providers.directory_sync_generations

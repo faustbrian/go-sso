@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Discover and durably withdraw one exact role-backed Group contribution for
+  an explicitly active User whose direct SCIM edge is explicitly absent.
+  Retain mixed Apply and role-inventory permission, locked active-User fences,
+  and the sealed original profile through reconstruction and acknowledgement
+  loss; preserve sibling sources and local membership without changing ordinary
+  role-removal or legacy original-command semantics.
+
 - Correlate selected browser break-glass consumption with its original native
   command without accepting a client request key or retaining a raw credential.
 

@@ -32,6 +32,7 @@ type directorySyncChild struct {
 	binding              identity.CommandBinding
 	command              identity.Command
 	recordOwnerSuccessor bool
+	activeRoleWithdrawal bool
 }
 
 func (p *directorySyncChild) Descriptor() kernel.ContributorDescriptor {
@@ -181,6 +182,11 @@ func (p *directorySyncChild) execute(ctx context.Context, coordinator *kernel.Co
 			return identity.CommandResult{}, false, err
 		}
 		evidence = []func() (identity.FeatureField, error){p.admission.source.Field, p.edge.Field, p.update.Field, p.role.update.Field}
+		if p.activeRoleWithdrawal {
+			evidence = append(evidence, func() (identity.FeatureField, error) {
+				return scimpostgres.DirectoryGroupRoleActiveWithdrawalField(p.edge)
+			})
+		}
 	default:
 		// Recovery uses the original binding even when the target is no longer
 		// a member. Only a new command may observe the current grant state.

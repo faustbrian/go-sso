@@ -187,6 +187,9 @@ func isDiscoveredWithdrawalIntent(intent scimorganization.DirectoryMixedIntent) 
 	if user, ok := intent.User(); ok {
 		return user.Action == scimorganization.DirectoryUserWithdrawInactive || user.Action == scimorganization.DirectoryUserWithdrawDeleted
 	}
+	if role, ok := intent.Role(); ok {
+		return role.Membership.Action == sso.DirectoryMembershipRemove
+	}
 	member, ok := intent.Membership()
 	return ok && member.Action == sso.DirectoryMembershipRemove
 }
@@ -195,10 +198,16 @@ func (p *directorySyncChild) isDiscoveredWithdrawalChild() bool {
 	if p.user != nil {
 		return p.operation() == sso.DirectoryUserDeprovisionOperation()
 	}
-	if p.role != nil || p.edge.Present || len(p.batch.Deltas) != 1 || !p.memberSourceProvenanceSelected() {
+	if p.edge.Present || len(p.batch.Deltas) != 1 {
+		return false
+	}
+	if p.role == nil && !p.memberSourceProvenanceSelected() {
 		return false
 	}
 	member, err := p.batch.Deltas[0].GroupMembership()
+	if p.role != nil && (p.role.source.Scope.GroupID != organization.ID(p.edge.GroupID) || p.role.source.MemberResourceID != organization.ID(p.edge.UserID)) {
+		return false
+	}
 	return err == nil && member.Action == sso.DirectoryMembershipRemove && member.CommandID == p.binding.CommandID &&
 		member.GroupID == p.edge.GroupID && member.MemberID == p.edge.UserID && p.edge.GroupID != "" && p.edge.UserID != ""
 }
