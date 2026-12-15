@@ -88,20 +88,7 @@ func (s *DirectoryMixedSyncService) readDiscoveredGroupWithdrawal(ctx context.Co
 	if err != nil {
 		return selection, providerError(ctx, err)
 	}
-	members := directoryRetainedMemberEntries(first.Entries)
-	mapped := make([]bool, len(members))
-	intents := make([]scimorganization.DirectoryMixedBatch, len(members))
-	for i, member := range members {
-		intents[i], mapped[i], err = s.mapDiscoveredGroupWithdrawal(batch, member, generation.ProviderVersion, resolved.admission.bindings.ConnectionVersion)
-		if err != nil {
-			return selection, err
-		}
-	}
-	states, err := core.readDirectoryRetainedMemberSources(ctx, resolved.admission.source, members, mapped)
-	if err != nil {
-		return selection, err
-	}
-	locals, err := core.readDirectoryRetainedMemberTargets(ctx, members, states)
+	observed, err := s.observeDiscoveredGroupWithdrawalEntries(ctx, batch, resolved, first.Entries)
 	if err != nil {
 		return selection, err
 	}
@@ -113,31 +100,79 @@ func (s *DirectoryMixedSyncService) readDiscoveredGroupWithdrawal(ctx context.Co
 		if current.Complete != first.Complete || !slices.Equal(current.Entries, first.Entries) {
 			return sso.ErrDirectoryReconciliation
 		}
-		currentStates, err := core.readDirectoryRetainedMemberSources(ctx, resolved.admission.source, members, mapped)
-		if err != nil {
-			return err
-		}
-		currentLocals, err := core.readDirectoryRetainedMemberTargets(ctx, members, currentStates)
-		if err != nil {
-			return err
-		}
-		if !slices.Equal(states, currentStates) || !slices.Equal(locals, currentLocals) {
-			return sso.ErrDirectoryReconciliation
-		}
-		return nil
+		return core.recheckDiscoveredGroupWithdrawalEntries(ctx, resolved, observed)
 	}
 	if !first.Complete {
 		return selection, nil
 	}
+	selected, err := s.prepareDiscoveredGroupWithdrawal(ctx, batch, resolved, observed)
+	selected.recheck = selection.recheck
+	return selected, err
+}
+
+type directoryDiscoveredGroupWithdrawalEntries struct {
+	members []organizationpg.DirectoryTeamMemberInventoryEntry
+	mapped  []bool
+	intents []scimorganization.DirectoryMixedBatch
+	states  []directoryRetainedMemberSourceObservation
+	locals  []directoryDriftProjection
+}
+
+func (s *DirectoryMixedSyncService) observeDiscoveredGroupWithdrawalEntries(ctx context.Context, batch sso.DirectoryDeltaBatch, resolved directoryGroupResolution, entries []organizationpg.DirectoryTeamMemberInventoryEntry) (directoryDiscoveredGroupWithdrawalEntries, error) {
+	core, generation := s.core, resolved.stored.current
+	members := directoryRetainedMemberEntries(entries)
+	mapped := make([]bool, len(members))
+	intents := make([]scimorganization.DirectoryMixedBatch, len(members))
+	var err error
 	for i, member := range members {
-		local := locals[i]
-		if !mapped[i] || states[i].edge != scimpostgres.DirectoryGroupEdgeAbsent || states[i].user.State != scimpostgres.DirectoryMembershipUserActive ||
+		intents[i], mapped[i], err = s.mapDiscoveredGroupWithdrawal(batch, member, generation.ProviderVersion, resolved.admission.bindings.ConnectionVersion)
+		if err != nil {
+			return directoryDiscoveredGroupWithdrawalEntries{}, err
+		}
+	}
+	states, err := core.readDirectoryRetainedMemberSources(ctx, resolved.admission.source, members, mapped)
+	if err != nil {
+		return directoryDiscoveredGroupWithdrawalEntries{}, err
+	}
+	locals, err := core.readDirectoryRetainedMemberTargets(ctx, members, states)
+	if err != nil {
+		return directoryDiscoveredGroupWithdrawalEntries{}, err
+	}
+	return directoryDiscoveredGroupWithdrawalEntries{members: members, mapped: mapped, intents: intents, states: states, locals: locals}, nil
+}
+
+func (s *DirectoryGroupSyncService) recheckDiscoveredGroupWithdrawalEntries(ctx context.Context, resolved directoryGroupResolution, observed directoryDiscoveredGroupWithdrawalEntries) error {
+	currentStates, err := s.readDirectoryRetainedMemberSources(ctx, resolved.admission.source, observed.members, observed.mapped)
+	if err != nil {
+		return err
+	}
+	currentLocals, err := s.readDirectoryRetainedMemberTargets(ctx, observed.members, currentStates)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(observed.states, currentStates) || !slices.Equal(observed.locals, currentLocals) {
+		return sso.ErrDirectoryReconciliation
+	}
+	return nil
+}
+
+func (s *DirectoryMixedSyncService) prepareDiscoveredGroupWithdrawal(ctx context.Context, batch sso.DirectoryDeltaBatch, resolved directoryGroupResolution, observed directoryDiscoveredGroupWithdrawalEntries) (directoryDiscoveredWithdrawalSelection, error) {
+	var selection directoryDiscoveredWithdrawalSelection
+	core, generation := s.core, resolved.stored.current
+	for i, member := range observed.members {
+		local := observed.locals[i]
+		if !observed.mapped[i] || observed.states[i].edge != scimpostgres.DirectoryGroupEdgeAbsent || observed.states[i].user.State != scimpostgres.DirectoryMembershipUserActive ||
 			!local.observed || !local.membership.Source || local.membership.Version != member.Parent.Version || local.membership.MemberVersion != member.Parent.MemberVersion {
 			continue
 		}
-		intent := intents[i]
+		intent := observed.intents[i]
+		var err error
 		selection.base, err = core.prepareProfileBatch(ctx, generation.ID, intent.Source, &resolved, true, func(commitment [32]byte) [32]byte {
-			return directoryMixedCommitment(commitment, intent.Children)
+			commitment = directoryMixedCommitment(commitment, intent.Children)
+			if s.activeGroupWithdrawal {
+				return directoryDiscoveredGroupWithdrawalCommitment(commitment)
+			}
+			return commitment
 		})
 		if err != nil {
 			return directoryDiscoveredWithdrawalSelection{}, err

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Find and withdraw one exact ordinary Group contribution across bounded pages
+  of retained membership. Recheck the active SCIM User under locked Work and
+  restore the same fence when resuming the sealed original.
+
 - Discover and durably withdraw one exact role-backed Group contribution for
   an explicitly active User whose direct SCIM edge is explicitly absent.
   Retain mixed Apply and role-inventory permission, locked active-User fences,

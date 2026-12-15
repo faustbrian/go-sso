@@ -127,11 +127,11 @@ func (s *DirectoryMixedSyncService) ResumeGeneration(ctx context.Context, id ide
 		return out, sso.ErrForbidden
 	}
 	batch.Deltas = request.Deltas
-	selected, err := s.restoreDiscoveredRoleWithdrawalProfile(batch, base.commitment)
+	selected, err := s.restoreDiscoveredWithdrawalProfile(batch, base.commitment)
 	if err != nil {
 		return out, err
 	}
-	if selected.activeRoleWithdrawal {
+	if selected.activeRoleWithdrawal || selected.activeGroupWithdrawal {
 		ctx, cancel = context.WithDeadline(ctx, resolved.admission.validUntil)
 		defer cancel()
 	}

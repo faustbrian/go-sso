@@ -346,6 +346,17 @@ parents and changed mapping remain unproven, and an exceeded inventory budget
 returns no partial list. The preview does not change grants or authorize
 removal, and does not change the separate retained-role observation.
 
+On a retained mixed executor, use
+`ApplyPagedDiscoveredGroupWithdrawal(ctx, providerID, pageLimit, maximumPages)`
+to look beyond the first page for one exact ordinary Group contribution.
+Each bound is 1–128. Select the same mixed Apply and retained-member inventory
+permissions. Only an explicitly active SCIM User with an explicitly absent
+direct Group edge can withdraw its attributed grant; sibling contributions,
+local membership and role grants remain untouched. The sealed original can
+resume before a new read, even with a smaller valid page budget.
+The pages do not form one snapshot, and an exhausted budget does not establish
+that the directory is reconciled.
+
 ### Optional mixed directory execution
 
 Use `NewDirectoryMixedSyncService` or `WithMixedChildren` with the same

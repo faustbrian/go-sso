@@ -41,6 +41,8 @@ type DirectoryMixedSyncService struct {
 	discoveredWithdrawal bool
 	// Selected only by fresh discovery or an authenticated pending commitment.
 	activeRoleWithdrawal bool
+	// Selected by paged discovery or its separately tagged sealed original.
+	activeGroupWithdrawal bool
 }
 
 // DirectoryMixedApplyRequest binds the original typed delta order to an opaque
@@ -116,6 +118,9 @@ func (s *DirectoryMixedSyncService) ApplyGeneration(ctx context.Context, r Direc
 	}
 	base, err := core.prepareProfileBatch(ctx, r.GenerationID, mapped.Source, &resolved, len(mapped.Children) == 1, func(commitment [32]byte) [32]byte {
 		commitment = directoryMixedCommitment(commitment, mapped.Children)
+		if s.activeGroupWithdrawal {
+			return directoryDiscoveredGroupWithdrawalCommitment(commitment)
+		}
 		if s.activeRoleWithdrawal {
 			return directoryDiscoveredRoleWithdrawalCommitment(commitment)
 		}
@@ -250,7 +255,12 @@ func (s *DirectoryMixedSyncService) prepare(base *directorySyncChild, intent sci
 		return child, nil
 	}
 	if group, ok := intent.Membership(); ok {
-		return base.prepareChild(group)
+		child, err := base.prepareChild(group)
+		if err != nil {
+			return nil, err
+		}
+		child.activeGroupWithdrawal = s.activeGroupWithdrawal
+		return child, nil
 	}
 	return nil, sso.ErrInvalidInput
 }

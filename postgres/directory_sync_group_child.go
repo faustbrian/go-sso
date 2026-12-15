@@ -18,21 +18,22 @@ import (
 )
 
 type directorySyncChild struct {
-	service              *DirectoryGroupSyncService
-	generation           DirectorySyncGeneration
-	batch                sso.DirectoryDeltaBatch
-	commitment           [32]byte
-	admission            directoryEdgeAdmission
-	pendingOriginal      []byte
-	edge                 scimpostgres.DirectoryGroupEdge
-	teamScope            organizationpg.DirectoryTeamGrantScope
-	update               organizationpg.DirectoryTeamGrantUpdate
-	user                 *directorySyncUserChild
-	role                 *directorySyncRoleChild
-	binding              identity.CommandBinding
-	command              identity.Command
-	recordOwnerSuccessor bool
-	activeRoleWithdrawal bool
+	service               *DirectoryGroupSyncService
+	generation            DirectorySyncGeneration
+	batch                 sso.DirectoryDeltaBatch
+	commitment            [32]byte
+	admission             directoryEdgeAdmission
+	pendingOriginal       []byte
+	edge                  scimpostgres.DirectoryGroupEdge
+	teamScope             organizationpg.DirectoryTeamGrantScope
+	update                organizationpg.DirectoryTeamGrantUpdate
+	user                  *directorySyncUserChild
+	role                  *directorySyncRoleChild
+	binding               identity.CommandBinding
+	command               identity.Command
+	recordOwnerSuccessor  bool
+	activeRoleWithdrawal  bool
+	activeGroupWithdrawal bool
 }
 
 func (p *directorySyncChild) Descriptor() kernel.ContributorDescriptor {
@@ -196,6 +197,11 @@ func (p *directorySyncChild) execute(ctx context.Context, coordinator *kernel.Co
 		}
 		p.update = grant
 		evidence = []func() (identity.FeatureField, error){p.admission.source.Field, p.edge.Field, p.update.Field}
+		if p.activeGroupWithdrawal {
+			evidence = append(evidence, func() (identity.FeatureField, error) {
+				return scimpostgres.DirectoryGroupActiveWithdrawalField(p.edge)
+			})
+		}
 	}
 	if p.memberSourceProvenanceSelected() {
 		evidence = append(evidence, p.update.MemberSourceField)
