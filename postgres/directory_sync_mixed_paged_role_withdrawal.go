@@ -20,7 +20,8 @@ const maximumDirectoryDiscoveredRoleWithdrawalPages = 128
 // are each 1..128; all retained parents count, including legacy and ordinary
 // membership history. No resource, delta, command, generation or continuation
 // identity is accepted from the caller. Install the retained-role inventory
-// prerequisites and mixed custody first.
+// prerequisites and mixed custody first. Ordinary member provenance history
+// is not required by the role-only inventory projection.
 //
 // Both mixed Apply and retained-role inventory inspection authorization are
 // required under their earliest original deadline and configured MaximumDuration.
@@ -59,18 +60,14 @@ func (s *DirectoryMixedSyncService) readPagedDiscoveredRoleWithdrawal(ctx contex
 	scope := organizationpg.DirectoryTeamInventoryScope{TenantID: batch.TenantID, OrganizationID: batch.OrganizationID,
 		ProviderID: organization.ID(batch.ProviderID), ConnectionID: organization.ID(batch.ConnectionID),
 		SourceGeneration: generation.ProviderVersion, MappingVersion: batch.MappingVersion}
-	var after organizationpg.DirectoryTeamMemberInventoryCursor
+	var after organizationpg.DirectoryTeamRoleInventoryCursor
 	for pageNumber := uint16(0); pageNumber < maximumPages; pageNumber++ {
 		pageStart := after
-		page, err := core.organizations.ObserveDirectoryTeamMemberInventoryPage(ctx, scope, pageStart, pageLimit)
+		page, err := core.organizations.ObserveDirectoryTeamRoleInventoryPage(ctx, scope, pageStart, pageLimit)
 		if err != nil {
 			return directoryDiscoveredWithdrawalSelection{}, providerError(ctx, err)
 		}
-		parents := make([]organizationpg.DirectoryTeamInventoryEntry, len(page.Entries))
-		for i, entry := range page.Entries {
-			parents[i] = entry.Parent
-		}
-		observed, err := s.observeDiscoveredRoleWithdrawalEntries(ctx, batch, resolved, parents)
+		observed, err := s.observeDiscoveredRoleWithdrawalEntries(ctx, batch, resolved, page.Entries)
 		if err != nil {
 			return directoryDiscoveredWithdrawalSelection{}, err
 		}
@@ -80,7 +77,7 @@ func (s *DirectoryMixedSyncService) readPagedDiscoveredRoleWithdrawal(ctx contex
 		}
 		if selected.base != nil {
 			selected.recheck = func(ctx context.Context) error {
-				current, err := core.organizations.ObserveDirectoryTeamMemberInventoryPage(ctx, scope, pageStart, pageLimit)
+				current, err := core.organizations.ObserveDirectoryTeamRoleInventoryPage(ctx, scope, pageStart, pageLimit)
 				if err != nil {
 					return providerError(ctx, err)
 				}
