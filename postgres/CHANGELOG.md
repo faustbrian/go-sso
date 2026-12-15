@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Observe the authenticated original break-glass recipient for browser
+  rate admission, without spending the grant or creating a recovery session.
+
 - Opt in to native keyed break-glass issuance with the actual organization's
   fresh password/TOTP owner, separate permission and stored CSRF. Reveal the
   original fifteen-minute capability only after a fresh acknowledged commit;

@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -287,31 +286,13 @@ func (s *BreakGlassConsumeService) matchesBrowserPolicy(original session.SSOReco
 }
 
 func (s *BreakGlassConsumeService) prepareBreakGlassConsume(ctx context.Context, r BreakGlassConsumeRequest) (*breakGlassConsumePhase, error) {
-	grant, issue, proof, err := s.config.Issuer.ReadSSOBreakGlassOrigin(ctx, s.pool, r.Proof, r.TenantID, string(r.OrganizationID), r.PolicyVersion)
+	read, err := s.readBreakGlassConsumeOriginal(ctx, BreakGlassConsumeObservationRequest{TenantID: r.TenantID,
+		OrganizationID: r.OrganizationID, PolicyVersion: r.PolicyVersion, Origin: r.Origin,
+		Proof: r.Proof, PreAuthID: r.PreAuthID, Cookie: r.Cookie})
 	if err != nil {
-		return nil, providerError(ctx, err)
+		return nil, err
 	}
-	scope := breakGlassScope(grant, r.PolicyVersion)
-	flow, err := sessionpg.ReadSSORecoveryPreAuth(ctx, s.pool.Raw(), s.config.Repository, r.TenantID, r.PreAuthID)
-	if err != nil {
-		return nil, providerError(ctx, err)
-	}
-	original, err := flow.SSORecoveryBindings()
-	if err != nil || original.Scope != scope || !s.matchesBrowserPolicy(original) {
-		return nil, sso.ErrForbidden
-	}
-	key := s.config.BrowserLookupKeys[original.Transaction.Cookie.KeyVersion]
-	digest, err := r.Cookie.SSORecoveryPreAuthDigest(key, original.Transaction.Binding, scope)
-	if err != nil || flow.CheckSSORecovery(s.config.Coordinator.QueryPolicy.Clock.Now(), original.Transaction.Binding, scope, digest) != nil {
-		return nil, sso.ErrForbidden
-	}
-	recipient, err := s.directory.GetStatus(ctx, identity.UserStatusQuery{TenantID: r.TenantID, UserID: scope.RecipientID})
-	if errors.Is(err, identity.ErrUserAbsent) || err == nil && recipient.User.Status != identity.StatusActive {
-		return nil, sso.ErrForbidden
-	}
-	if err != nil {
-		return nil, providerError(ctx, err)
-	}
+	scope := read.original.Scope
 	sessionID, err := identity.NewCommandID()
 	if err != nil {
 		return nil, sso.ErrUnavailable
@@ -321,7 +302,7 @@ func (s *BreakGlassConsumeService) prepareBreakGlassConsume(ctx context.Context,
 		ActorID: s.config.ActorID, ActorKind: authorization.SubjectServiceAccount, RecordID: scope.OrganizationID,
 		OperationID: op.OperationID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion,
 		PolicyID: s.config.PolicyID, PolicyVersion: s.config.PolicyVersion, CorrelationID: string(r.CommandID)}
-	intent := kernel.SSOBreakGlassConsumeIntent{PolicyVersion: scope.PolicyVersion, IssuanceCommandID: issue,
+	intent := kernel.SSOBreakGlassConsumeIntent{PolicyVersion: scope.PolicyVersion, IssuanceCommandID: read.issue,
 		PreAuthID: r.PreAuthID, CapabilityID: scope.CapabilityID, SessionID: sessionID}
 	fields, err := kernel.SSOBreakGlassConsumeFields(intent)
 	if err != nil {
@@ -339,9 +320,9 @@ func (s *BreakGlassConsumeService) prepareBreakGlassConsume(ctx context.Context,
 	if err != nil {
 		return nil, sso.ErrUnavailable
 	}
-	return &breakGlassConsumePhase{owner: s, command: command, binding: b, intent: intent, proof: proof,
-		grantIssuedAt: grant.Payload().IssuedAt, flow: flow, original: original, cookie: r.Cookie, key: key,
-		recipient: recipient, token: token, csrf: csrf}, nil
+	return &breakGlassConsumePhase{owner: s, command: command, binding: b, intent: intent, proof: read.proof,
+		grantIssuedAt: read.grantIssuedAt, flow: read.flow, original: read.original, cookie: r.Cookie, key: read.key,
+		recipient: read.recipient, token: token, csrf: csrf}, nil
 }
 
 func (BreakGlassConsumeConfig) Format(s fmt.State, _ rune) {
