@@ -172,6 +172,18 @@ type providerAdmission struct {
 	organization             organization.CredentialAuthorityObservation
 	status                   identity.UserStatusRecord
 	started, verified, until time.Time
+	// clock is the application clock that admitted the session. Session
+	// acceptance is stamped by that clock, so the session is revalidated
+	// against it, never against database time: a database clock that trails
+	// the application clock would otherwise make an accepted session look
+	// not yet accepted.
+	clock clock.Clock
+}
+
+// sessionValid reports whether the admitted session is still valid now on the
+// application clock that accepted it.
+func (a providerAdmission) sessionValid() bool {
+	return a.clock != nil && a.session.ValidateAt(a.clock.Now()) == nil
 }
 
 func (s *ProviderService) decision(actor identity.UserID, organizationID, action string) authorization.DecisionContext {
@@ -180,6 +192,7 @@ func (s *ProviderService) decision(actor identity.UserID, organizationID, action
 
 func (s *ProviderService) admit(ctx context.Context, organizationID, action string) (providerAdmission, error) {
 	var a providerAdmission
+	a.clock = s.config.Clock
 	a.started = s.config.Clock.Now().UTC().Truncate(time.Microsecond)
 	token, err := session.ParseToken(s.authentication.Bearer.Token())
 	if err != nil {
@@ -241,7 +254,7 @@ func (s *ProviderService) admit(ctx context.Context, organizationID, action stri
 			a.until = until
 		}
 	}
-	if a.session.ValidateAt(a.verified) != nil || !a.verified.Before(a.until) {
+	if !a.sessionValid() || !a.verified.Before(a.until) {
 		return providerAdmission{}, sso.ErrForbidden
 	}
 	return a, nil

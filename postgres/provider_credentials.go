@@ -532,7 +532,7 @@ func (p *ProviderCredentialsContributor) admit(ctx context.Context, w kernel.Wor
 		return err
 	}
 	lifetime, err := a.session.Session.Lifetime(at)
-	if err != nil || !lifetime.Fresh || a.session.ValidateAt(at) != nil || at.Before(a.verified) || !at.Before(a.until) || p.request.CredentialReference.ValidateAt(at) != nil {
+	if err != nil || !lifetime.Fresh || !a.sessionValid() || at.Before(a.verified) || !at.Before(a.until) || p.request.CredentialReference.ValidateAt(at) != nil {
 		return identity.ForbiddenError{}
 	}
 	return nil

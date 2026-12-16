@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: provider administration no longer denies a valid session when the
+  database clock trails the application clock. The session is revalidated
+  against the application clock that accepted it, not against database time.
+
 - Use Role-only inventory for paged discovered role withdrawal. Preserve
   original recovery on installations without ordinary member history.
 
