@@ -77,7 +77,7 @@ func DecodeSAMLIDPSigningCertificates(bundle []byte) ([][]byte, error) {
 		}
 		length := binary.BigEndian.Uint32(bundle[offset : offset+4])
 		offset += 4
-		if length == 0 || uint64(length) > uint64(len(bundle)-offset) {
+		if length == 0 || int64(length) > int64(len(bundle)-offset) {
 			return nil, ErrInvalidInput
 		}
 		certificate := bundle[offset : offset+int(length)]
