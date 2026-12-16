@@ -2092,7 +2092,8 @@ go vet -tags=integration ./...
 
 `GOLIB_ORGANIZATION_TEST_POSTGRES_DSN` **must identify an isolated task-owned
 cluster**, not an existing/shared database. Tests create/drop their own databases
-and native audit roles. The query-scale test populates 100,001 synthetic
+and native audit roles. The fixtures accept only a URL whose host is
+`127.0.0.1`, and refuse any fallback host or port; `localhost` and `::1` fail. The query-scale test populates 100,001 synthetic
 challenge rows, captures actual pgx SQL/binding types and plans and measures
 bounded local operation cost. Its synthetic ciphertext is never treated as
 authority; local timings are not production promises. This profile's behavioral

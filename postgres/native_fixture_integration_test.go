@@ -257,11 +257,10 @@ func isLoopbackFixture(config *pgx.ConnConfig) bool {
 }
 
 // dropOwnedDatabase removes a task-owned database and the cluster-wide roles
-// its migrations created, even after the test failed, timed out or left
-// connections open. It uses a fresh connection and context, because the
-// test's own may be dead, and WITH (FORCE) terminates leftover backends, so a
-// pool that did not close cannot leak the database or the roles into the next
-// fixture.
+// its migrations created when the test's cleanup runs, even if the test failed
+// or its pool did not close. It uses a fresh connection and context, and WITH
+// (FORCE) terminates leftover backends. A test process killed before cleanup
+// still leaves both behind; the next fixture then refuses to start.
 func dropOwnedDatabase(t *testing.T, dsn, name string, roles ...string) {
 	t.Helper()
 	cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)

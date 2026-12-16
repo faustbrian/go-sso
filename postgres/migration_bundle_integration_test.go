@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -109,10 +108,7 @@ func TestNativeCapabilityConcurrentIndexInstallsValid(t *testing.T) {
 }
 
 func TestDropOwnedDatabaseSurvivesOpenConnectionsAndMissingRoles(t *testing.T) {
-	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated PostgreSQL fixture")
-	}
+	dsn := loopbackFixtureDSN(t)
 	ctx := t.Context()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
