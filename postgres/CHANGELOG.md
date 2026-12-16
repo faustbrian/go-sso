@@ -10,7 +10,9 @@
 
 - Fixed: provider enablement no longer rejects its credential checkpoint as
   invalid input when the database clock trails the application clock. The
-  checkpoint's expiry is bounded on the database clock it was observed on.
+  checkpoint's expiry is bounded on the database clock it was observed on, and
+  ProviderEnable no longer forbids a domain proof observed inside that clock
+  skew: the proof is compared with the application clock that observed it.
 
 - Opt in to advancing and finishing a native SCIM directory source pass.
   Keep the original Users and Groups inventory, deadline and page ownership
