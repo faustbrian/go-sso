@@ -1,0 +1,33 @@
+{
+  "schema_version": 2,
+  "entries": [
+    {
+      "rule_id": "missing-enum-switch-case",
+      "path": "dns.go",
+      "message_key": "missing-cases",
+      "source_fingerprint": "ccdd4093711948652de4f93a22f557235d086b2d0bf3aec696641fbbf640c397",
+      "count": 1
+    },
+    {
+      "rule_id": "call-without-context",
+      "path": "dns_test.go",
+      "message_key": "call-without-context",
+      "source_fingerprint": "76002a7a07d91367cff273d4d16e6a70b0a7b71b43a87d6c7a60b1678b08bc89",
+      "count": 1
+    },
+    {
+      "rule_id": "call-without-context",
+      "path": "dns_test.go",
+      "message_key": "call-without-context",
+      "source_fingerprint": "ecf2840dc1825efed370fe394b3123eafab14bc5e12111c67e4006f67d2939cc",
+      "count": 1
+    },
+    {
+      "rule_id": "call-without-context",
+      "path": "https_test.go",
+      "message_key": "call-without-context",
+      "source_fingerprint": "a13e59ea6f4a3857ad2a11e568b323e225feeb67f1b825ce0268d8495effd8b3",
+      "count": 1
+    }
+  ]
+}
