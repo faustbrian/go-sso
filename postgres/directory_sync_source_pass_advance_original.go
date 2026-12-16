@@ -75,12 +75,12 @@ func (s *DirectoryGroupSyncService) sourcePassOriginalAdmission(ctx context.Cont
 	before := selection.before
 	var kind scimpostgres.DirectorySourcePassCursorKind
 	var sealed []byte
-	switch before.phase {
+	switch before.phase.nativeLane() {
 	case directorySourcePassUsersStart:
 		kind, sealed = scimpostgres.DirectorySourcePassUserStart, before.cursor
 	case directorySourcePassUsers:
 		kind, sealed = scimpostgres.DirectorySourcePassUserCursor, before.cursor
-	case directorySourcePassGroupsStart:
+	case directorySourcePassGroupsStart, directorySourcePassRetainedGroupsStart, directorySourcePassRetainedGroups:
 		kind, sealed = scimpostgres.DirectorySourcePassUserTerminal, before.terminal
 	case directorySourcePassGroups:
 		kind, sealed = scimpostgres.DirectorySourcePassGroupCursor, before.cursor

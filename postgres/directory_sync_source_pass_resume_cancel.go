@@ -34,6 +34,11 @@ func (s *DirectoryMixedSyncService) resumeCanceledSourcePass(ctx context.Context
 	defer clear(selection.heldCiphertext)
 	defer clear(selection.before.cursor)
 	defer clear(selection.before.terminal)
+	s, err = s.sourcePassSelectedProfile(selection.before.phase)
+	if err != nil {
+		return zero, true, err
+	}
+	core = s.core
 	if generation.Version < 3 {
 		return zero, true, sso.ErrForbidden
 	}

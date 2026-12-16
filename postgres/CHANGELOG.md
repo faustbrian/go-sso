@@ -19,6 +19,16 @@
   trails it. The reference is validated on the application clock; database time
   still bounds the work.
 
+- Add an explicit native SourcePass profile that checks bounded retained ordinary
+  Group contributions after positive inventory, withdraws only an exactly
+  attributed absent direct edge for a still-active mapped User, and retains
+  original generation/page/child custody across restart. Install
+  both forward phases of `DirectorySyncSourcePassGroupWithdrawalMigrationSource`
+  after the frontier expansion before selecting `WithSCIMSourcePassGroupWithdrawal`. Completion
+  requires retained-parent exhaustion; roles, local/sibling permissions and the
+  existing positive-only profile are unchanged. Exhaustion is not a directory
+  snapshot or full-directory equality assertion.
+
 - Opt in to advancing and finishing a native SCIM directory source pass.
   Keep the original Users and Groups inventory, deadline and page ownership
   through restart, exact replay and cancellation. Ordinary mixed synchronization

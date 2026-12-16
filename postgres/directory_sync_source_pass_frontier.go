@@ -53,14 +53,14 @@ func validDirectorySourcePassFrontier(f directorySourcePassFrontier, now time.Ti
 	if f.connectionVersion == 0 || f.epoch == 0 || f.validUntil.IsZero() || !now.Before(f.validUntil) || len(f.cursor) > 8192 || len(f.terminal) > 8192 {
 		return false
 	}
-	switch f.phase {
+	switch f.phase.nativeLane() {
 	case directorySourcePassUsersStart:
 		return len(f.cursor) != 0 && len(f.terminal) == 0
 	case directorySourcePassUsers:
 		return len(f.terminal) == 0
-	case directorySourcePassGroupsStart, directorySourcePassInventoryExhausted:
+	case directorySourcePassGroupsStart, directorySourcePassInventoryExhausted, directorySourcePassRetainedGroupsStart:
 		return len(f.cursor) == 0 && len(f.terminal) != 0
-	case directorySourcePassGroups:
+	case directorySourcePassGroups, directorySourcePassRetainedGroups:
 		return len(f.cursor) != 0 && len(f.terminal) != 0
 	default:
 		return false
@@ -72,13 +72,26 @@ func validDirectorySourcePassAdvance(before *directorySourcePassFrontier, next d
 		return false
 	}
 	if before == nil {
-		return next.phase == directorySourcePassUsersStart || next.phase == directorySourcePassUsers && len(next.cursor) == 0
+		return next.phase.nativeLane() == directorySourcePassUsersStart || next.phase == directorySourcePassUsers && len(next.cursor) == 0
 	}
 	if !validDirectorySourcePassFrontier(*before, now) || before.connectionVersion != next.connectionVersion ||
 		before.epoch != next.epoch || !before.validUntil.Equal(next.validUntil) {
 		return false
 	}
-	switch before.phase {
+	if !validDirectorySourcePassProfileAdvance(before.phase, next.phase) {
+		return false
+	}
+	if before.phase == directorySourcePassRetainedGroupsStart || before.phase == directorySourcePassRetainedGroups {
+		return bytes.Equal(before.terminal, next.terminal) && (next.phase == directorySourcePassInventoryExhausted ||
+			next.phase == directorySourcePassRetainedGroups && !bytes.Equal(before.cursor, next.cursor))
+	}
+	previous := *before
+	previous.phase = previous.phase.nativeLane()
+	next.phase = next.phase.nativeLane()
+	if next.phase == directorySourcePassRetainedGroupsStart {
+		next.phase = directorySourcePassInventoryExhausted
+	}
+	switch previous.phase {
 	case directorySourcePassUsersStart:
 		return next.phase == directorySourcePassUsers && len(next.cursor) != 0 || next.phase == directorySourcePassGroupsStart
 	case directorySourcePassUsers:

@@ -11,7 +11,7 @@ import (
 // empty delta list alone is proof that a page had no effects: each selected
 // native lane owns complete mapping before a zero-effect phase may run.
 func (s *DirectoryMixedSyncService) selectSourcePassAdvance(ctx context.Context,
-	selection directorySourcePassPageSelection, request DirectorySourcePassAdvanceRequest) (directorySourcePassFrontier, []sso.DirectoryDelta, error) {
+	selection directorySourcePassPageSelection, request DirectorySourcePassAdvanceRequest, attempt *directorySourcePassAdvanceAttempt) (directorySourcePassFrontier, []sso.DirectoryDelta, error) {
 	var zero directorySourcePassFrontier
 	if s == nil || s.core == nil || s.core.config.Source == nil || ctx == nil ||
 		selection.key.generation.State != DirectorySyncRunning || !validDirectorySourcePassFrontier(selection.before, s.core.scope.Clock.Now()) {
@@ -20,10 +20,10 @@ func (s *DirectoryMixedSyncService) selectSourcePassAdvance(ctx context.Context,
 	source, key, before := s.core.config.Source, selection.key, selection.before
 	ctx, cancel := context.WithDeadline(ctx, before.validUntil)
 	defer cancel()
-	switch before.phase {
+	switch before.phase.nativeLane() {
 	case directorySourcePassUsersStart, directorySourcePassUsers:
 		readPage := func(ctx context.Context) (scimpostgres.DirectoryUserInventoryPage, error) {
-			if before.phase == directorySourcePassUsersStart {
+			if before.phase.nativeLane() == directorySourcePassUsersStart {
 				return source.ReadSealedDirectoryUserInventoryStart(ctx, before.cursor, request.UserBudget)
 			}
 			return continueDirectorySourcePassUsers(ctx, source, key, before, request.UserBudget)
@@ -58,6 +58,8 @@ func (s *DirectoryMixedSyncService) selectSourcePassAdvance(ctx context.Context,
 			return zero, nil, err
 		}
 		return next, deltas, nil
+	case directorySourcePassRetainedGroupsStart, directorySourcePassRetainedGroups:
+		return s.selectDirectorySourcePassRetainedGroupEffects(ctx, selection, request, attempt)
 	default:
 		return zero, nil, sso.ErrDirectoryReconciliation
 	}

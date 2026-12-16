@@ -16,7 +16,7 @@ import (
 func directorySourcePassUsersSuccessor(ctx context.Context, source *scimpostgres.GroupsService, key directorySourcePassGeneration,
 	before directorySourcePassFrontier, page scimpostgres.DirectoryUserInventoryPage) (directorySourcePassFrontier, error) {
 	var zero directorySourcePassFrontier
-	if source == nil || ctx == nil || before.phase != directorySourcePassUsersStart && before.phase != directorySourcePassUsers ||
+	if source == nil || ctx == nil || before.phase.nativeLane() != directorySourcePassUsersStart && before.phase.nativeLane() != directorySourcePassUsers ||
 		!validDirectorySourcePassFrontier(before, time.Now()) || !directorySourcePassPageEpoch(key, before, page.Epoch) {
 		return zero, identity.ForbiddenError{}
 	}
@@ -26,9 +26,9 @@ func directorySourcePassUsersSuccessor(ctx context.Context, source *scimpostgres
 	var err error
 	if page.Complete {
 		next.terminal, err = source.SealDirectoryUserInventoryTerminal(ctx, page.Terminal)
-		next.phase, next.cursor = directorySourcePassGroupsStart, nil
+		next.phase, next.cursor = directorySourcePassNextLane(before.phase, directorySourcePassGroupsStart), nil
 	} else {
-		next.phase = directorySourcePassUsers
+		next.phase = directorySourcePassNextLane(before.phase, directorySourcePassUsers)
 		next.cursor, err = source.SealDirectoryUserInventoryPageCursor(ctx, page.Next)
 	}
 	if err != nil {
@@ -45,7 +45,7 @@ func directorySourcePassUsersSuccessor(ctx context.Context, source *scimpostgres
 func continueDirectorySourcePassUsers(ctx context.Context, source *scimpostgres.GroupsService, key directorySourcePassGeneration,
 	frontier directorySourcePassFrontier, budget scim.SnapshotBudget) (scimpostgres.DirectoryUserInventoryPage, error) {
 	var zero scimpostgres.DirectoryUserInventoryPage
-	if source == nil || ctx == nil || frontier.phase != directorySourcePassUsers || len(frontier.cursor) == 0 ||
+	if source == nil || ctx == nil || frontier.phase.nativeLane() != directorySourcePassUsers || len(frontier.cursor) == 0 ||
 		!validDirectorySourcePassFrontier(frontier, time.Now()) {
 		return zero, identity.ForbiddenError{}
 	}
@@ -76,7 +76,7 @@ func readDirectorySourcePassGroupsWithPreviewReads(ctx context.Context, source *
 	var zeroPage scimpostgres.DirectoryGroupInventoryPage
 	var zeroFrontier directorySourcePassFrontier
 	if source == nil || ctx == nil || !validDirectorySourcePassFrontier(frontier, time.Now()) ||
-		frontier.phase != directorySourcePassGroupsStart && frontier.phase != directorySourcePassGroups {
+		frontier.phase.nativeLane() != directorySourcePassGroupsStart && frontier.phase.nativeLane() != directorySourcePassGroups {
 		return zeroPage, nil, zeroFrontier, identity.ForbiddenError{}
 	}
 	ctx, cancel := context.WithDeadline(ctx, frontier.validUntil)
@@ -84,7 +84,7 @@ func readDirectorySourcePassGroupsWithPreviewReads(ctx context.Context, source *
 	var page scimpostgres.DirectoryGroupInventoryPage
 	var reads scimpostgres.DirectoryGroupPreviewReadLens
 	var err error
-	if frontier.phase == directorySourcePassGroupsStart {
+	if frontier.phase.nativeLane() == directorySourcePassGroupsStart {
 		page, reads, err = source.ContinueSealedDirectoryUserInventoryToGroupsWithPreviewReads(ctx, frontier.terminal, budget)
 	} else {
 		page, reads, err = source.ContinueSealedDirectoryGroupInventoryPageWithPreviewReads(ctx, frontier.cursor, budget)
@@ -97,9 +97,9 @@ func readDirectorySourcePassGroupsWithPreviewReads(ctx context.Context, source *
 	}
 	next := frontier
 	if page.Complete {
-		next.phase, next.cursor = directorySourcePassInventoryExhausted, nil
+		next.phase, next.cursor = directorySourcePassNextLane(frontier.phase, directorySourcePassInventoryExhausted), nil
 	} else {
-		next.phase = directorySourcePassGroups
+		next.phase = directorySourcePassNextLane(frontier.phase, directorySourcePassGroups)
 		next.cursor, err = source.SealDirectoryGroupInventoryPageCursor(ctx, page.Next)
 		if err != nil {
 			return zeroPage, nil, zeroFrontier, err

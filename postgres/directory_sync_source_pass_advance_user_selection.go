@@ -30,7 +30,7 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassUserEffects(ctx con
 		key.scope.ConnectionID != core.scope.ConnectionID || key.scope.ProviderID != string(g.Provider) ||
 		g.State != DirectorySyncRunning || g.Mode != DirectorySyncApply || g.ProviderVersion == 0 || g.MappingVersion == 0 ||
 		g.Checkpoint == ([32]byte{}) || !validDirectorySourcePassFrontier(before, core.scope.Clock.Now()) ||
-		before.phase != directorySourcePassUsersStart && before.phase != directorySourcePassUsers ||
+		before.phase.nativeLane() != directorySourcePassUsersStart && before.phase.nativeLane() != directorySourcePassUsers ||
 		!directorySourcePassPageEpoch(key, before, page.Epoch) ||
 		len(page.Users) > budget.Resources ||
 		!page.Complete && page.Next == (scimpostgres.DirectoryUserInventoryPageCursor{}) ||

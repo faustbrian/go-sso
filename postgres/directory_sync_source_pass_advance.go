@@ -32,6 +32,10 @@ func (s *DirectoryMixedSyncService) AdvanceSourcePassPage(ctx context.Context,
 		return s.reconcileSourcePassAdvanceRace(ctx, initial, request.ExpectedVersion, err)
 	}
 	defer clear(selection.heldCiphertext)
+	s, err = s.sourcePassSelectedProfile(selection.before.phase)
+	if err != nil {
+		return zero, err
+	}
 	if selection.prepared && attempt.ordinal != 0 {
 		return zero, sso.ErrDirectoryReconciliation
 	}
@@ -45,7 +49,7 @@ func (s *DirectoryMixedSyncService) AdvanceSourcePassPage(ctx context.Context,
 	if attempt.ordinal != 0 {
 		return zero, sso.ErrDirectoryReconciliation
 	}
-	next, effects, err := s.selectSourcePassAdvance(ctx, selection, request)
+	next, effects, err := s.selectSourcePassAdvance(ctx, selection, request, &attempt)
 	if err != nil {
 		return zero, err
 	}

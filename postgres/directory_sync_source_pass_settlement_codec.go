@@ -231,6 +231,24 @@ func validDirectorySourcePassSettlementProposal(base *directorySyncChild, origin
 	}
 	cursor, terminal := directorySourcePassPayloadCommitment(p.cursor), directorySourcePassPayloadCommitment(p.terminal)
 	zero := [32]byte{}
+	if !validDirectorySourcePassProfileAdvance(p.predecessorPhase, p.successorPhase) {
+		return false
+	}
+	if p.predecessorPhase == directorySourcePassRetainedGroupsStart || p.predecessorPhase == directorySourcePassRetainedGroups {
+		if p.predecessorTerminal == zero || terminal != p.predecessorTerminal {
+			return false
+		}
+		if p.predecessorPhase == directorySourcePassRetainedGroupsStart && p.predecessorCursor != zero ||
+			p.predecessorPhase == directorySourcePassRetainedGroups && p.predecessorCursor == zero {
+			return false
+		}
+		return p.successorPhase == directorySourcePassRetainedGroups && cursor != zero && cursor != p.predecessorCursor ||
+			p.successorPhase == directorySourcePassInventoryExhausted && cursor == zero
+	}
+	p.predecessorPhase, p.successorPhase = p.predecessorPhase.nativeLane(), p.successorPhase.nativeLane()
+	if p.successorPhase == directorySourcePassRetainedGroupsStart {
+		p.successorPhase = directorySourcePassInventoryExhausted
+	}
 	switch p.predecessorPhase {
 	case directorySourcePassUsersStart:
 		if p.predecessorCursor == zero {

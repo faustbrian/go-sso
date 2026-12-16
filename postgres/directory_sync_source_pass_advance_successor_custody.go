@@ -63,7 +63,7 @@ func rewrapDirectorySourcePassSuccessor(ctx context.Context, source directorySou
 		clear(next.cursor)
 		next.cursor = wire
 	}
-	if selected.phase == directorySourcePassGroups {
+	if selected.phase.nativeLane() == directorySourcePassGroups {
 		// Group continuations carry the original User terminal independently.
 		// Rewrap both purposes through the same authenticated owner chain.
 		terminal, err := recoverDirectorySourcePassSuccessorCursor(ctx, source, scimpostgres.DirectorySourcePassUserTerminal, before.terminal, children)
@@ -90,14 +90,14 @@ func directorySourcePassSuccessorPurpose(next directorySourcePassFrontier) (scim
 	if !validDirectorySourcePassFrontier(next, time.Now().UTC()) {
 		return 0, nil, sso.ErrDirectoryReconciliation
 	}
-	switch next.phase {
+	switch next.phase.nativeLane() {
 	case directorySourcePassUsers:
 		if len(next.cursor) != 0 {
 			return scimpostgres.DirectorySourcePassUserCursor, next.cursor, nil
 		}
 	case directorySourcePassGroups:
 		return scimpostgres.DirectorySourcePassGroupCursor, next.cursor, nil
-	case directorySourcePassGroupsStart, directorySourcePassInventoryExhausted:
+	case directorySourcePassGroupsStart, directorySourcePassInventoryExhausted, directorySourcePassRetainedGroupsStart, directorySourcePassRetainedGroups:
 		return scimpostgres.DirectorySourcePassUserTerminal, next.terminal, nil
 	}
 	return 0, nil, sso.ErrDirectoryReconciliation
