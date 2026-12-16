@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Opt in to advancing and finishing a native SCIM directory source pass.
+  Keep the original Users and Groups inventory, deadline and page ownership
+  through restart, exact replay and cancellation. Ordinary mixed synchronization
+  remains unchanged until the source pass is selected.
+
 - Use Role-only inventory for paged discovered role withdrawal. Preserve
   original recovery on installations without ordinary member history.
 

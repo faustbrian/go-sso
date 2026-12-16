@@ -536,6 +536,14 @@ func (s *DirectoryGroupSyncService) observe(ctx context.Context, id identity.Com
 	if err != nil {
 		return directoryEdgeAdmission{}, providerError(ctx, err)
 	}
+	return s.authorizeBatchAgainstSource(ctx, id, batch, source)
+}
+
+// authorizeBatchAgainstSource does not observe or renew SCIM authority. The
+// native observation may be fresh for an ordinary request or recovered from
+// the selected page's sealed custody; both require the same SSO batch policy.
+func (s *DirectoryGroupSyncService) authorizeBatchAgainstSource(ctx context.Context, id identity.CommandID,
+	batch sso.DirectoryDeltaBatch, source scimpostgres.DirectorySourceObservation) (directoryEdgeAdmission, error) {
 	bindings, err := source.Bindings()
 	if err != nil {
 		return directoryEdgeAdmission{}, providerError(ctx, err)

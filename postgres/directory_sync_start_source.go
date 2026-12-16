@@ -27,6 +27,24 @@ func (s *DirectorySyncService) WithSCIMSource(source *scimpostgres.GroupsService
 	}
 	selected := *s
 	selected.scimSource = source
+	selected.scimSourcePass = nil
+	return &selected, nil
+}
+
+// WithSCIMSourcePass returns a selected copy whose new Start atomically retains
+// the configured native source's original before-first-User selector. Install
+// DirectorySourceEpochMigrationSource and DirectorySyncSourcePassFrontierMigrationSource
+// first, and retain the native encryption key for restart. Selection performs no
+// admission or resource read, grants no administrator permission, and leaves the
+// original service unchanged. Exact authorized recovery reuses the original
+// creation even after source closure; it never creates a replacement selector.
+func (s *DirectorySyncService) WithSCIMSourcePass(source *scimpostgres.GroupsService) (*DirectorySyncService, error) {
+	if s == nil || s.provider == nil || source == nil {
+		return nil, sso.ErrInvalidInput
+	}
+	selected := *s
+	selected.scimSource = source
+	selected.scimSourcePass = source
 	return &selected, nil
 }
 
@@ -39,7 +57,36 @@ func (s *DirectorySyncService) WithManagedSCIMSource(source *scimpostgres.Manage
 	}
 	selected := *s
 	selected.scimSource = source
+	selected.scimSourcePass = nil
 	return &selected, nil
+}
+
+// The native selector is the only inventory authority. Its metadata copy and
+// sealed bytes are retained solely for the same Start's atomic generation write.
+type directoryStartSourcePass struct {
+	start   scimpostgres.DirectoryUserInventoryStart
+	binding scimpostgres.DirectoryUserInventoryStartBinding
+	sealed  []byte
+}
+
+func prepareDirectoryStartSourcePass(ctx context.Context, source *scimpostgres.GroupsService,
+	original scimpostgres.DirectorySourceObservation) (directoryStartSourcePass, error) {
+	var selected directoryStartSourcePass
+	var err error
+	selected.start, err = source.PrepareDirectoryUserInventoryStart(ctx, original)
+	if err != nil {
+		return directoryStartSourcePass{}, err
+	}
+	selected.binding, err = source.DirectoryUserInventoryStartBinding(ctx, selected.start)
+	if err != nil {
+		return directoryStartSourcePass{}, err
+	}
+	selected.sealed, err = source.SealDirectoryUserInventoryStart(ctx, selected.start)
+	if err != nil {
+		clear(selected.sealed)
+		return directoryStartSourcePass{}, err
+	}
+	return selected, nil
 }
 
 func (p *directorySyncStartPhase) executeSCIMSource(ctx context.Context, c *kernel.Coordinator,
@@ -73,7 +120,21 @@ func (p *directorySyncStartPhase) executeSCIMSource(ctx context.Context, c *kern
 	// The stable request-key intent selects this profile but not its
 	// short-lived proof. Only a new execution command binds the observation.
 	p.source = source
-	result, owned, err := p.executeStart(ctx, c, registry, append(fields[:len(fields):len(fields)], field))
+	executionFields := append(fields[:len(fields):len(fields)], field)
+	if native := p.service.scimSourcePass; native != nil {
+		selected, err := prepareDirectoryStartSourcePass(ctx, native, source)
+		if err != nil {
+			return zero, err
+		}
+		defer clear(selected.sealed)
+		epoch, err := scimpostgres.DirectorySourcePassEpochField(selected.binding.Epoch)
+		if err != nil {
+			return zero, err
+		}
+		p.sourcePass = &selected
+		executionFields = append(executionFields, epoch)
+	}
+	result, owned, err := p.executeStart(ctx, c, registry, executionFields)
 	if owned || result.Binding.CommandID == "" {
 		return result, err
 	}

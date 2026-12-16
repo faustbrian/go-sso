@@ -80,6 +80,9 @@ func (p *directorySyncChild) holdGeneration(ctx context.Context, work kernel.Wor
 		return identity.ForbiddenError{}
 	}
 	rows.Close()
+	if p.sourcePassHold != nil {
+		return p.holdSelectedSourcePassPage(ctx, work)
+	}
 	hold, args := directoryHoldGroupBatchSQL, p.generationArgs()
 	if len(p.pendingOriginal) != 0 {
 		hold = directoryHoldRetainedMixedBatchSQL
@@ -180,7 +183,7 @@ func (p *directorySyncChild) settleGeneration(ctx context.Context, query string,
 		switch query {
 		case directoryAdvanceGroupBatchSQL:
 			query = directoryAdvanceCanceledGroupBatchSQL
-		case directoryStopGroupBatchSQL, directoryStopUnstartedDiscoveredWithdrawalSQL:
+		case directoryStopGroupBatchSQL, directoryStopUnstartedDiscoveredWithdrawalSQL, directorySourcePassAdvanceCanceledSQL:
 			// This statement already requires an exact canceling predecessor.
 		default:
 			return sso.ErrDirectoryReconciliation
@@ -196,6 +199,11 @@ func (p *directorySyncChild) settleGeneration(ctx context.Context, query string,
 		return sso.ErrDirectoryReconciliation
 	}
 	if tag.RowsAffected() == 0 {
+		if query == directorySourcePassAdvanceCanceledSQL {
+			// A generic checkpoint match does not prove that the exact selected
+			// original closed. Its owner must recover the full retained result.
+			return sso.ErrDirectoryReconciliation
+		}
 		// An already installed exact successor is replay, not another write.
 		// Do not mistake another generation or an unrelated successor for it.
 		row := tx.QueryRow(ctx, directoryGenerationReadSQL, string(p.generation.ID), string(p.batch.TenantID),

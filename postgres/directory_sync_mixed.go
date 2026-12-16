@@ -117,14 +117,7 @@ func (s *DirectoryMixedSyncService) ApplyGeneration(ctx context.Context, r Direc
 		return out, sso.ErrForbidden
 	}
 	base, err := core.prepareProfileBatch(ctx, r.GenerationID, mapped.Source, &resolved, len(mapped.Children) == 1, func(commitment [32]byte) [32]byte {
-		commitment = directoryMixedCommitment(commitment, mapped.Children)
-		if s.activeGroupWithdrawal {
-			return directoryDiscoveredGroupWithdrawalCommitment(commitment)
-		}
-		if s.activeRoleWithdrawal {
-			return directoryDiscoveredRoleWithdrawalCommitment(commitment)
-		}
-		return commitment
+		return s.mixedBatchCommitment(commitment, mapped.Children, nil)
 	})
 	if err != nil {
 		return out, err
@@ -149,12 +142,72 @@ func (s *DirectoryMixedSyncService) ApplyGeneration(ctx context.Context, r Direc
 	return finishDirectoryMixed(ctx, base, receipts, stopped, err)
 }
 
+func (s *DirectoryMixedSyncService) mixedBatchCommitment(commitment [32]byte, children []scimorganization.DirectoryMixedIntent,
+	page *directorySourcePassSettlementProposal) [32]byte {
+	commitment = directoryMixedCommitment(commitment, children)
+	switch {
+	case s.activeGroupWithdrawal:
+		commitment = directoryDiscoveredGroupWithdrawalCommitment(commitment)
+	case s.activeRoleWithdrawal:
+		commitment = directoryDiscoveredRoleWithdrawalCommitment(commitment)
+	}
+	return bindDirectoryMixedSourcePass(commitment, page)
+}
+
 func (s *DirectoryMixedSyncService) execute(ctx context.Context, base *directorySyncChild, children []scimorganization.DirectoryMixedIntent) ([]sso.Completion, bool, error) {
+	return s.executeChildren(ctx, base, children, nil, nil)
+}
+
+// Only an authenticated selected-page original can collect the native owner
+// chain for cursor rewrapping. The hold and original wire remain fenced by the
+// same child Work; collecting receipts does not admit or renew source authority.
+func (s *DirectoryMixedSyncService) executeSourcePassChildren(ctx context.Context, base *directorySyncChild,
+	children []scimorganization.DirectoryMixedIntent, custody scimpostgres.DirectorySourcePassAdvanceCustody,
+	epoch scimpostgres.DirectorySourceEpoch) ([]sso.Completion, bool, []organizationpg.DirectorySourceCommittedChild, error) {
+	if s == nil || s.core == nil || ctx == nil || base == nil || base.service != s.core || base.sourcePassHold == nil ||
+		base.sourcePassHold.originalVersion == 0 || base.commitment == ([32]byte{}) || len(base.pendingOriginal) == 0 ||
+		len(base.pendingOriginal) > directoryMixedOriginalWireMaximum || len(children) == 0 || len(children) != len(base.batch.Deltas) ||
+		!validDirectorySourcePassFrontier(base.sourcePassHold.before, s.core.scope.Clock.Now()) {
+		return nil, false, nil, sso.ErrDirectoryReconciliation
+	}
+	if epoch.Scope != base.admission.bindings.Scope || epoch.ConnectionVersion != base.sourcePassHold.before.connectionVersion ||
+		epoch.Revision != base.sourcePassHold.before.epoch {
+		return nil, false, nil, sso.ErrDirectoryReconciliation
+	}
+	restorePrefix := func(prefix []organizationpg.DirectorySourceCommittedChild) (scimpostgres.DirectorySourceObservation, error) {
+		return s.core.config.Source.RestoreDirectorySourcePassChildObservationAfterCommittedPrefix(ctx, custody, epoch, prefix)
+	}
+	var owners []organizationpg.DirectorySourceCommittedChild
+	receipts, stopped, err := s.executeChildren(ctx, base, children, &owners, restorePrefix)
+	if err != nil || stopped {
+		return receipts, stopped, nil, err
+	}
+	return receipts, stopped, owners, nil
+}
+
+func (s *DirectoryMixedSyncService) executeChildren(ctx context.Context, base *directorySyncChild,
+	children []scimorganization.DirectoryMixedIntent, owners *[]organizationpg.DirectorySourceCommittedChild,
+	restorePrefix func([]organizationpg.DirectorySourceCommittedChild) (scimpostgres.DirectorySourceObservation, error)) ([]sso.Completion, bool, error) {
 	recoveringPrefix := true
 	var historical []organizationpg.DirectorySourceCommittedChild
-	beforeNew := func() error {
+	beforeNew := func(child *directorySyncChild) error {
 		if !base.mayDisclose() {
 			return sso.ErrForbidden
+		}
+		if recoveringPrefix && len(historical) != 0 && restorePrefix != nil {
+			advanced, err := restorePrefix(historical)
+			if err != nil {
+				return sso.ErrDirectoryReconciliation
+			}
+			bindings, err := advanced.Bindings()
+			if err != nil || bindings != base.admission.bindings {
+				return sso.ErrDirectoryReconciliation
+			}
+			// The absent child's dependent owner reads happen after this callback.
+			// Keep its already prepared identity, authorization epoch and cutoff;
+			// only native authenticated Organization successor authority changes.
+			base.admission.source, base.admission.bindings = advanced, bindings
+			child.admission.source, child.admission.bindings = advanced, bindings
 		}
 		if s.discoveredWithdrawal && len(children) == 1 {
 			if user, ok := children[0].User(); ok {
@@ -174,7 +227,7 @@ func (s *DirectoryMixedSyncService) execute(ctx context.Context, base *directory
 				}
 			}
 		}
-		if recoveringPrefix && len(historical) != 0 {
+		if recoveringPrefix && len(historical) != 0 && restorePrefix == nil {
 			if err := s.core.config.Source.ValidateDirectorySourceSuccessorPrefix(ctx, base.admission.source, historical); err != nil {
 				return sso.ErrDirectoryReconciliation
 			}
@@ -191,7 +244,13 @@ func (s *DirectoryMixedSyncService) execute(ctx context.Context, base *directory
 		if err != nil {
 			return sso.Completion{}, false, err
 		}
-		receipt, absent, err := child.executeOriginalAfter(ctx, beforeNew)
+		if owners != nil && child.role != nil {
+			// SCIM cursor recovery consumes every User/role owner transition,
+			// including a terminal role; ordinary mixed callers keep role-last
+			// recording disabled through prepare's existing hasSuffix rule.
+			child.recordOwnerSuccessor = true
+		}
+		receipt, absent, err := child.executeOriginalAfter(ctx, func() error { return beforeNew(child) })
 		if absent && err == nil && s.discoveredWithdrawal && len(children) == 1 && base.generation.State == DirectorySyncCanceling &&
 			child.isDiscoveredWithdrawalChild() && len(child.pendingOriginal) != 0 {
 			if err := child.settleUnstartedDiscoveredWithdrawal(ctx); err != nil {
@@ -202,18 +261,25 @@ func (s *DirectoryMixedSyncService) execute(ctx context.Context, base *directory
 		if err != nil || absent || !changesOwner || receipt.Outcome != identity.CommitOutcomeCommitted {
 			return receipt, absent, err
 		}
-		if recoveringPrefix {
-			prior, err := child.committedOwnerChild(receipt)
+		var owner organizationpg.DirectorySourceCommittedChild
+		if recoveringPrefix || owners != nil {
+			var err error
+			owner, err = child.committedOwnerChild(receipt)
 			if err != nil {
 				return receipt, false, sso.ErrDirectoryReconciliation
 			}
-			historical = append(historical, prior)
+		}
+		if recoveringPrefix {
+			historical = append(historical, owner)
 		} else if hasSuffix {
 			advanced, err := s.advanceSource(ctx, base.admission.source, child, receipt)
 			if err != nil {
 				return receipt, false, sso.ErrDirectoryReconciliation
 			}
 			base.admission.source = advanced
+		}
+		if owners != nil {
+			*owners = append(*owners, owner)
 		}
 		return receipt, false, nil
 	})
