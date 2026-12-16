@@ -19,13 +19,14 @@ func directorySyncStartOperation() identity.FeatureOperation {
 }
 
 type directorySyncStartPhase struct {
-	service  *DirectorySyncService
-	original providerAdmission
-	request  DirectorySyncStartRequest
-	binding  identity.CommandBinding
-	command  identity.Command
-	counter  kernel.CommandCounterPlan
-	source   scimpostgres.DirectorySourceObservation
+	service    *DirectorySyncService
+	original   providerAdmission
+	request    DirectorySyncStartRequest
+	binding    identity.CommandBinding
+	command    identity.Command
+	counter    kernel.CommandCounterPlan
+	source     scimpostgres.DirectorySourceObservation
+	sourcePass *directoryStartSourcePass
 }
 
 func (*directorySyncStartPhase) Descriptor() kernel.ContributorDescriptor {
@@ -58,7 +59,9 @@ func (p *directorySyncStartPhase) intentFields() []identity.FeatureField {
 		text("directory.policy-id", p.service.provider.config.PolicyID),
 		{Name: "directory.checkpoint", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: bytes.Clone(p.request.Checkpoint[:])}},
 	}
-	if p.service.scimSource != nil {
+	if p.service.scimSourcePass != nil {
+		fields = append(fields, text("directory.source-proof-profile", "native-scim-source-pass-v1"))
+	} else if p.service.scimSource != nil {
 		fields = append(fields, text("directory.source-proof-profile", "native-scim-v1"))
 	}
 	return fields
@@ -130,6 +133,17 @@ const directoryStartInsertSQL = `INSERT INTO sso_providers.directory_sync_genera
     ORDER BY generation DESC LIMIT 1),0) AS number) latest
  WHERE latest.number<18446744073709551615 ON CONFLICT DO NOTHING`
 
+// Keep the incumbent INSERT independent of the opt-in expansion: ordinary and
+// source-only Start must remain usable before the frontier migration is installed.
+const directoryStartSourcePassInsertSQL = `INSERT INTO sso_providers.directory_sync_generations
+ (tenant_id,organization_id,provider_id,connection_id,generation,generation_id,provider_version,mapping_version,mode,state,checkpoint,initial_checkpoint,
+ source_pass_connection_version,source_pass_epoch,source_pass_valid_until,source_pass_phase,source_pass_cursor)
+ SELECT $1,$2,$3,$4,latest.number+1,$5,$6::numeric,$7::numeric,$8,'running',$9,$9,$10::numeric,$11::numeric,$12,$13,$14
+ FROM (SELECT COALESCE((SELECT generation FROM sso_providers.directory_sync_generations
+    WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND connection_id=$4
+    ORDER BY generation DESC LIMIT 1),0) AS number) latest
+ WHERE latest.number<18446744073709551615 ON CONFLICT DO NOTHING`
+
 func (p *directorySyncStartPhase) CheckFeatureCommit(ctx context.Context, w kernel.Work, c identity.Command) error {
 	binding, registration, _, err := w.FeatureScope(p)
 	if err != nil || c != p.command || binding != p.binding || registration != p.registration() {
@@ -139,7 +153,14 @@ func (p *directorySyncStartPhase) CheckFeatureCommit(ctx context.Context, w kern
 	if err := requireProviderAdminSession(ctx, w, p, c, s.config, p.original, binding, true); err != nil {
 		return err
 	}
-	if source := p.service.scimSource; source != nil {
+	if source := p.service.scimSourcePass; source != nil {
+		if p.sourcePass == nil {
+			return identity.ForbiddenError{}
+		}
+		if err := source.RequireDirectorySyncStartInventory(ctx, w, p, c, p.sourcePass.start); err != nil {
+			return err
+		}
+	} else if source := p.service.scimSource; source != nil {
 		if err := source.RequireDirectorySyncStartSource(ctx, w, p, c, p.source); err != nil {
 			return err
 		}
@@ -171,9 +192,17 @@ func (p *directorySyncStartPhase) ApplyFeature(ctx context.Context, w kernel.Wor
 		return identity.FeatureReceipt{}, err
 	}
 	r := p.request
-	count, err := w.Exec(ctx, directoryStartInsertSQL, string(p.binding.TenantID), p.service.provider.updateOrganization,
+	query := directoryStartInsertSQL
+	args := []any{string(p.binding.TenantID), p.service.provider.updateOrganization,
 		string(r.ProviderID), p.service.connection, p.binding.RecordID, strconv.FormatUint(r.ProviderVersion, 10),
-		strconv.FormatUint(r.MappingVersion, 10), string(r.Mode), r.Checkpoint[:])
+		strconv.FormatUint(r.MappingVersion, 10), string(r.Mode), r.Checkpoint[:]}
+	if p.sourcePass != nil {
+		query = directoryStartSourcePassInsertSQL
+		binding := p.sourcePass.binding
+		args = append(args, strconv.FormatUint(binding.Epoch.ConnectionVersion, 10), strconv.FormatUint(binding.Epoch.Revision, 10),
+			binding.ValidUntil, string(directorySourcePassUsersStart), p.sourcePass.sealed)
+	}
+	count, err := w.Exec(ctx, query, args...)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
 	}

@@ -24,6 +24,7 @@ type directorySyncChild struct {
 	commitment            [32]byte
 	admission             directoryEdgeAdmission
 	pendingOriginal       []byte
+	sourcePassHold        *directorySourcePassChildHold
 	edge                  scimpostgres.DirectoryGroupEdge
 	teamScope             organizationpg.DirectoryTeamGrantScope
 	update                organizationpg.DirectoryTeamGrantUpdate
@@ -77,8 +78,9 @@ func (p *directorySyncChild) executeOriginal(ctx context.Context) (receipt sso.C
 	return p.executeOriginalAfter(ctx, nil)
 }
 
-// beforeNew runs only after authoritative, scoped absence, never on recovery
-// or a canceled/settled generation. A failed preliminary check admits no Work.
+// beforeNew runs after scoped absence or before attempting to reclaim the
+// exact selected pending child. Terminal replay and closed generations do not
+// run it. A failed preliminary check admits no Work.
 func (p *directorySyncChild) executeOriginalAfter(ctx context.Context, beforeNew func() error) (receipt sso.Completion, absent bool, err error) {
 	coordinator, registry, err := p.coordinator()
 	if err != nil {
@@ -92,9 +94,20 @@ func (p *directorySyncChild) executeOriginalAfter(ctx context.Context, beforeNew
 		}
 		return receipt, false, providerError(ctx, err)
 	}
-	if observed.Absent {
-		if p.generation.Checkpoint != p.batch.PredecessorCheckpoint ||
-			(p.generation.State != DirectorySyncRunning && p.generation.State != DirectorySyncReconciling) {
+	if !observed.Absent && observed.Record.Binding != p.binding {
+		return receipt, false, sso.ErrForbidden
+	}
+	current := p.generation.Checkpoint == p.batch.PredecessorCheckpoint &&
+		(p.generation.State == DirectorySyncRunning || p.generation.State == DirectorySyncReconciling)
+	// An interrupted selected child already owns its exact original immutable
+	// proposal. ReserveCommand can take over only an expired pending lease, and
+	// only with the same frozen command and plan. RecoverFeatureCommand would
+	// instead terminalize an expired unresolved claim before it could resume.
+	reclaim := err == nil && !observed.Absent && current && p.sourcePassHold != nil && len(p.pendingOriginal) != 0 &&
+		observed.Record.Outcome == identity.CommitOutcomeInProgress && observed.Record.Feature != nil &&
+		*observed.Record.Feature == p.operation()
+	if observed.Absent || reclaim {
+		if !current {
 			return receipt, true, nil
 		}
 		if beforeNew != nil {
@@ -111,9 +124,6 @@ func (p *directorySyncChild) executeOriginalAfter(ctx context.Context, beforeNew
 			return sso.Completion{}, false, sso.ErrDirectoryReconciliation
 		}
 	} else {
-		if observed.Record.Binding != p.binding {
-			return receipt, false, sso.ErrForbidden
-		}
 		if len(p.batch.Deltas) == 1 && (p.user != nil || p.role != nil) && p.generation.State == DirectorySyncCanceled && observed.Record.Outcome != identity.CommitOutcomeCommitted {
 			// A closed single-receipt profile has no outstanding child to reconcile.
 			return receipt, false, sso.ErrForbidden

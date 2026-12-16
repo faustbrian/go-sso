@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strconv"
+	"time"
 
 	identity "github.com/faustbrian/go-identity"
 	organization "github.com/faustbrian/go-organization"
@@ -87,6 +88,12 @@ func (s *DirectoryMixedSyncService) ResumeGeneration(ctx context.Context, id ide
 		return out, providerError(ctx, err)
 	}
 	generation := stored.current
+	if generation.State == DirectorySyncCanceling {
+		result, selected, err := s.resumeCanceledSourcePass(ctx, generation)
+		if selected || err != nil {
+			return result, err
+		}
+	}
 	batch := sso.DirectoryDeltaBatch{TenantID: core.scope.TenantID, OrganizationID: core.scope.OrganizationID, ConnectionID: core.scope.ConnectionID,
 		ProviderID: generation.Provider, Generation: generation.Number, MappingVersion: generation.MappingVersion, PredecessorCheckpoint: generation.Checkpoint}
 	resolved, err := core.resolveBatch(ctx, id, batch)
@@ -162,6 +169,40 @@ func (c *directoryMixedCustody) seal(ctx context.Context, base *directorySyncChi
 		return nil, err
 	}
 	defer clear(plain)
+	return c.sealPlain(ctx, base, plain)
+}
+
+func (c *directoryMixedCustody) sealSelectedPage(ctx context.Context, base *directorySyncChild, request DirectoryMixedApplyRequest,
+	page directorySourcePassSettlementProposal, originalCutoff time.Time) ([]byte, error) {
+	plain, err := encodeDirectoryMixedSourcePassOriginal(base, originalCutoff, request, &page)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(plain)
+	return c.sealPlain(ctx, base, plain)
+}
+
+func (c *directoryMixedCustody) openSelectedPage(ctx context.Context, base *directorySyncChild, originalCutoff time.Time,
+	wire []byte) (DirectoryMixedApplyRequest, directorySourcePassSettlementProposal, error) {
+	var zeroRequest DirectoryMixedApplyRequest
+	var zeroPage directorySourcePassSettlementProposal
+	aad, err := directoryMixedOriginalContext(base)
+	if err != nil {
+		return zeroRequest, zeroPage, err
+	}
+	plain, err := c.payload.open(ctx, aad, wire, directoryMixedOriginalWireMaximum, directoryMixedOriginalMaximum)
+	if err != nil {
+		return zeroRequest, zeroPage, providerError(ctx, err)
+	}
+	defer clear(plain)
+	request, page, err := decodeDirectoryMixedSourcePassOriginal(base, originalCutoff, plain)
+	if err != nil || page == nil {
+		return zeroRequest, zeroPage, sso.ErrForbidden
+	}
+	return request, *page, nil
+}
+
+func (c *directoryMixedCustody) sealPlain(ctx context.Context, base *directorySyncChild, plain []byte) ([]byte, error) {
 	aad, err := directoryMixedOriginalContext(base)
 	if err != nil {
 		return nil, err
