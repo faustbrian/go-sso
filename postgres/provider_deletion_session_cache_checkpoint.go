@@ -95,18 +95,22 @@ func (p *providerDeletionSessionCheckpointPhase) applyCacheCheckpoint(ctx contex
 		return zero, err
 	}
 	generation := strconv.FormatUint(p.generation, 10)
+	n, err := checkpointBigints(p.after.Revision, p.after.SettledCount, p.before.Revision, p.before.SettledCount)
+	if err != nil {
+		return zero, err
+	}
 	var affected int64
 	if p.before.Revision == 0 {
 		affected, err = w.Exec(ctx, createProviderDeletionSessionCacheProgressSQL, p.rawCascade, generation,
-			p.cache.projection[:], p.cache.sessionAck[:], after, int64(p.after.SettledCount), p.after.Exhausted, command)
+			p.cache.projection[:], p.cache.sessionAck[:], after, n[1], p.after.Exhausted, command)
 	} else {
 		before, err := cacheCheckpointCommandBytes(p.before.After)
 		if err != nil {
 			return zero, err
 		}
 		affected, err = w.Exec(ctx, updateProviderDeletionSessionCacheProgressSQL, p.rawCascade, generation,
-			p.cache.projection[:], p.cache.sessionAck[:], int64(p.after.Revision), after, int64(p.after.SettledCount), p.after.Exhausted,
-			command, int64(p.before.Revision), before, int64(p.before.SettledCount))
+			p.cache.projection[:], p.cache.sessionAck[:], n[0], after, n[1], p.after.Exhausted,
+			command, n[2], before, n[3])
 		if err != nil {
 			return zero, err
 		}

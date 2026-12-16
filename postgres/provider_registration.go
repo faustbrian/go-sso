@@ -229,7 +229,7 @@ func (s *ProviderService) executeProviderRegistration(ctx context.Context, p *Pr
 			// The authenticated original intent and native committed binding own
 			// this historical v1 projection, not today's mutable provider state.
 			out.Provider = sso.Provider{ID: original.RecordID, OrganizationID: p.request.OrganizationID, Protocol: p.request.providerProtocol(), Version: 1, MappingVersion: mapping.Version, VerifiedDomains: []string{}}
-			out.VerificationRequirementCount = uint32(len(p.request.Domains))
+			out.VerificationRequirementCount = uint32(len(p.request.Domains)) // #nosec G115 -- registration validation bounds Domains to 1..128.
 		}
 		return out, providerError(ctx, err)
 	}

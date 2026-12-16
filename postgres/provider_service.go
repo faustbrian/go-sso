@@ -319,7 +319,7 @@ func (s *ProviderService) scanProviderMetadata(row interface{ Scan(...any) error
 }
 
 func (s *ProviderService) read(ctx context.Context, organizationID string, cursor sso.ProviderID, limit uint32) ([]sso.Provider, error) {
-	rows, err := s.pool.Raw().Query(ctx, s.providerMetadataQuery(false), string(s.authentication.TenantID), organizationID, string(cursor), int32(limit))
+	rows, err := s.pool.Raw().Query(ctx, s.providerMetadataQuery(false), string(s.authentication.TenantID), organizationID, string(cursor), int32(limit)) // #nosec G115 -- callers pass a page limit of at most 101.
 	if err != nil {
 		return nil, providerError(ctx, err)
 	}

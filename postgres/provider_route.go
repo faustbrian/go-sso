@@ -296,7 +296,7 @@ func (r *ProviderRouter) readRouteCandidates(ctx context.Context, proof organiza
 	if r.protocolRegistry {
 		query = routeProtocolProviderWindowSQL
 	}
-	rows, err := r.pool.Raw().Query(ctx, query, string(proof.TenantID), string(proof.OrganizationID), int32(r.config.MaximumProviders+1))
+	rows, err := r.pool.Raw().Query(ctx, query, string(proof.TenantID), string(proof.OrganizationID), int32(r.config.MaximumProviders+1)) // #nosec G115 -- NewProviderRouter bounds MaximumProviders to 1..128.
 	if err != nil {
 		return nil, providerError(ctx, err)
 	}

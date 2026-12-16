@@ -546,14 +546,18 @@ func (p *providerDeletionSessionCheckpointPhase) ApplyFeature(ctx context.Contex
 	if err != nil || len(rawCommand) != 16 {
 		return identity.FeatureReceipt{}, identity.ForbiddenError{}
 	}
+	n, err := checkpointBigints(p.after.Revision, p.after.SettledCount, p.before.Revision, p.before.SettledCount)
+	if err != nil {
+		return identity.FeatureReceipt{}, err
+	}
 	var count int64
 	if p.before.Revision == 0 {
 		count, err = w.Exec(ctx, createProviderDeletionSessionCheckpointSQL, p.rawCascade, strconv.FormatUint(p.generation, 10),
-			int16(p.source), string(p.after.After), int64(p.after.SettledCount), p.after.Exhausted, rawCommand)
+			int16(p.source), string(p.after.After), n[1], p.after.Exhausted, rawCommand)
 	} else {
 		count, err = w.Exec(ctx, updateProviderDeletionSessionCheckpointSQL, p.rawCascade, strconv.FormatUint(p.generation, 10),
-			int16(p.source), int64(p.after.Revision), string(p.after.After), int64(p.after.SettledCount), p.after.Exhausted, rawCommand,
-			int64(p.before.Revision), string(p.before.After), int64(p.before.SettledCount))
+			int16(p.source), n[0], string(p.after.After), n[1], p.after.Exhausted, rawCommand,
+			n[2], string(p.before.After), n[3])
 	}
 	if err != nil {
 		return identity.FeatureReceipt{}, err
@@ -616,4 +620,18 @@ func (p *providerDeletionSessionCheckpointPhase) RecoverParticipant(ctx context.
 	// Together, that native pending journal and the unchanged checkpoint prove
 	// this atomic Work did not commit. An overtaken checkpoint cannot prove it.
 	return kernel.RecoveryNotCommitted, nil
+}
+
+// checkpointBigints converts checkpoint revisions and settled counts for the
+// bigint columns that store them. A value above math.MaxInt64 cannot be stored
+// and fails closed instead of wrapping negative.
+func checkpointBigints(values ...uint64) ([]int64, error) {
+	out := make([]int64, len(values))
+	for i, v := range values {
+		if v > math.MaxInt64 {
+			return nil, identity.UnavailableError{}
+		}
+		out[i] = int64(v)
+	}
+	return out, nil
 }

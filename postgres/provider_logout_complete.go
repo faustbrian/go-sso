@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -202,14 +203,14 @@ const providerLogoutPendingSQL = `SELECT t.state_key_version,t.state_digest,t.st
 
 func (s *ProviderLogoutService) pendingLogout(ctx context.Context, state oidc.RPLogoutState) (providerLogoutRow, []byte, error) {
 	keys, tenant := s.login.payload.StateKeys, s.login.config.TenantID
-	versions := make([]int64, 0, len(keys))
-	for version := range keys {
+	keyVersions := slices.Sorted(maps.Keys(keys))
+	versions := make([]int64, 0, len(keyVersions))
+	for _, version := range keyVersions {
 		versions = append(versions, int64(version))
 	}
-	slices.Sort(versions)
 	digests := make([][]byte, 0, len(versions))
-	for _, version := range versions {
-		digest := providerLogoutStateDigest(tenant, keys[uint32(version)], state)
+	for _, version := range keyVersions {
+		digest := providerLogoutStateDigest(tenant, keys[version], state)
 		digests = append(digests, digest[:])
 	}
 	rows, err := s.login.router.pool.Raw().Query(ctx, providerLogoutPendingSQL, string(tenant), versions, digests)

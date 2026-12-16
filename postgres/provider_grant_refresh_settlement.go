@@ -106,7 +106,7 @@ func (p *providerGrantPhase) settleRefreshOutcome(ctx context.Context, w kernel.
 		// Work accepts scalar arguments. Scope validation already excludes
 		// spaces inside each item, so this delimiter preserves the exact list.
 		args = append(args, strconv.FormatUint(p.ref.Version+1, 10), strings.Join(next.GrantedScopes, " "), next.ScopeReported,
-			next.ReceivedAt.Unix(), int32(next.ReceivedAt.Nanosecond()), next.AccessExpiresAt.Unix(), int32(next.AccessExpiresAt.Nanosecond()), next.Ciphertext)
+			next.ReceivedAt.Unix(), int32(next.ReceivedAt.Nanosecond()), next.AccessExpiresAt.Unix(), int32(next.AccessExpiresAt.Nanosecond()), next.Ciphertext) // #nosec G115 -- Nanosecond returns 0..999,999,999, which fits int32.
 	} else {
 		args = append(args, nil, nil, nil, nil, nil, nil, nil, nil)
 	}

@@ -222,10 +222,15 @@ func (p *providerLoginCallbackPhase) completeOAuth2WithAdapter(ctx context.Conte
 	if err != nil || adapter == nil {
 		return nil, sso.ErrUnavailable
 	}
+	codeBytes := config.Profile.Profile.MaxCodeBytes
+	if codeBytes < 1 || codeBytes > 64<<10 {
+		return nil, sso.ErrUnavailable
+	}
+	maximumBytes := uint64(3*codeBytes + (16 << 10) + 1)
 	active = true
 	assertion, err := adapter.Complete(ctx, sso.ProtocolCallback{
 		Transaction: config.Transaction, Payload: io.NopCloser(strings.NewReader(p.oauthRawQuery)),
-		MaximumBytes: uint64(3*config.Profile.Profile.MaxCodeBytes + (16 << 10) + 1),
+		MaximumBytes: maximumBytes,
 	})
 	active = false
 	if err != nil {

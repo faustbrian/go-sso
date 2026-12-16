@@ -228,7 +228,7 @@ func (s *ProviderService) readProviderDeletionSessionSettlement(ctx context.Cont
 	if revision <= 0 {
 		return ProviderDeletionSessionSettlementProgress{}, sso.ErrUnavailable
 	}
-	progress.Revision, progress.SettledCount, progress.After = uint64(revision), uint64(settled), identity.CommandID(cursor)
+	progress.Revision, progress.SettledCount, progress.After = uint64(revision), uint64(settled), identity.CommandID(cursor) // #nosec G115 -- the checks above reject a revision or settled count that is not positive.
 	return progress, nil
 }
 

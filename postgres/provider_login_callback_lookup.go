@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -88,19 +89,19 @@ func (s *ProviderLoginService) lookupProviderLoginCallbackForProtocol(ctx contex
 	ctx, cancel := context.WithTimeout(ctx, s.config.Coordinator.MaximumDuration)
 	defer cancel()
 
-	versions := make([]int64, 0, len(s.payload.StateKeys))
-	for version := range s.payload.StateKeys {
+	keyVersions := slices.Sorted(maps.Keys(s.payload.StateKeys))
+	versions := make([]int64, 0, len(keyVersions))
+	for _, version := range keyVersions {
 		versions = append(versions, int64(version))
 	}
-	slices.Sort(versions)
 	digests := make([][]byte, 0, len(versions))
 	defer func() {
 		for _, digest := range digests {
 			clear(digest)
 		}
 	}()
-	for _, version := range versions {
-		digest, err := providerLoginProtocolStateDigest(s.payload.StateKeys[uint32(version)], uint32(version), s.config.TenantID, discriminator, raw)
+	for _, version := range keyVersions {
+		digest, err := providerLoginProtocolStateDigest(s.payload.StateKeys[version], version, s.config.TenantID, discriminator, raw)
 		if err != nil {
 			return deny()
 		}
