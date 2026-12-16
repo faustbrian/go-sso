@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	auditpg "github.com/faustbrian/go-audit/postgres"
@@ -86,7 +85,11 @@ type orgFixture struct {
 
 func migrationBundle(t *testing.T, version migrations.Version, name string, files fs.FS, prefix string) migrations.Migration {
 	t.Helper()
-	sql, e := bundleSQL(files, prefix)
+	loaded, e := loadNativeMigrations(files)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sql, e := bundleSQL(loaded, prefix)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -103,65 +106,83 @@ func migrationBundle(t *testing.T, version migrations.Version, name string, file
 // them first.
 var errNoTransactionInBundle = errors.New("a transactional bundle cannot wrap a NoTransaction migration")
 
-// bundleSQL concatenates the Up sections of the transactional migration files
-// in files after prefix.
-func bundleSQL(files fs.FS, prefix string) (string, error) {
-	entries, e := fs.ReadDir(files, ".")
+// loadNativeMigrations parses a native migration directory with the
+// go-migrations source parser, so directives are read exactly as the runner
+// reads them.
+func loadNativeMigrations(files fs.FS) ([]migrations.Migration, error) {
+	source, e := migrations.NewFSSource(nativeSourceFS{files: files}, ".")
 	if e != nil {
-		return "", e
+		return nil, e
 	}
+	return source.Load(context.Background())
+}
+
+// bundleSQL concatenates the Up SQL of transactional migrations after prefix.
+func bundleSQL(loaded []migrations.Migration, prefix string) (string, error) {
 	var sql strings.Builder
 	sql.WriteString(prefix)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
-			return "", fmt.Errorf("unexpected native migration entry %s", entry.Name())
-		}
-		wire, e := fs.ReadFile(files, entry.Name())
-		if e != nil {
-			return "", e
-		}
-		if strings.HasPrefix(string(wire), noTransactionDirective) {
-			return "", fmt.Errorf("%w: %s", errNoTransactionInBundle, entry.Name())
+	for _, m := range loaded {
+		if m.TransactionMode() != migrations.TransactionModeDefault {
+			return "", fmt.Errorf("%w: %d_%s", errNoTransactionInBundle, m.Version(), m.Name())
 		}
 		sql.WriteString("\n")
-		sql.WriteString(strings.Split(string(wire), "-- +migrations Down")[0])
+		sql.WriteString(m.UpSQL())
 	}
 	return sql.String(), nil
 }
 
-const noTransactionDirective = "-- +migrations NoTransaction\n"
-
-// splitNoTransaction separates a native migration directory into its
-// transactional files and its NoTransaction files, such as CREATE INDEX
-// CONCURRENTLY. PostgreSQL rejects those inside a transaction block, so they
-// cannot join a transactional bundle. Each one becomes its own
-// TransactionModeNone migration, numbered from 1 in file order, for a
-// separate ledger namespace.
-func splitNoTransaction(t *testing.T, files fs.FS) (fs.FS, migrationList) {
-	t.Helper()
-	entries, e := fs.ReadDir(files, ".")
-	if e != nil {
-		t.Fatal(e)
-	}
-	transactional := fstest.MapFS{}
-	var concurrent migrationList
-	for _, entry := range entries {
-		wire, e := fs.ReadFile(files, entry.Name())
-		if e != nil {
-			t.Fatal(e)
-		}
-		if !strings.HasPrefix(string(wire), noTransactionDirective) {
-			transactional[entry.Name()] = &fstest.MapFile{Data: wire}
+// splitNoTransaction separates parsed migrations into transactional ones and
+// NoTransaction ones, such as CREATE INDEX CONCURRENTLY, which keep their
+// versions for a separate ledger namespace.
+func splitNoTransaction(loaded []migrations.Migration) (transactional, concurrent migrationList) {
+	for _, m := range loaded {
+		if m.TransactionMode() == migrations.TransactionModeNone {
+			concurrent = append(concurrent, m)
 			continue
 		}
-		up := strings.Split(strings.TrimPrefix(string(wire), noTransactionDirective), "-- +migrations Down")[0]
-		m, e := migrations.NewMigration(migrations.Version(len(concurrent)+1), strings.TrimSuffix(entry.Name(), ".sql"), migrations.TransactionModeNone, up, "")
-		if e != nil {
-			t.Fatal(e)
-		}
-		concurrent = append(concurrent, m)
+		transactional = append(transactional, m)
 	}
 	return transactional, concurrent
+}
+
+// nativeSourceFS adapts an embedded, immutable migration directory to the
+// bounded source interface go-migrations parses.
+type nativeSourceFS struct{ files fs.FS }
+
+func (n nativeSourceFS) ReadDir(ctx context.Context, root string, limits migrations.SourceDirectoryLimits) ([]migrations.SourceEntry, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	entries, e := fs.ReadDir(n.files, root)
+	if e != nil {
+		return nil, e
+	}
+	if len(entries) > limits.MaxEntries {
+		return nil, migrations.ErrSourceLimit
+	}
+	out, total := make([]migrations.SourceEntry, 0, len(entries)), 0
+	for _, entry := range entries {
+		total += len(entry.Name())
+		if len(entry.Name()) > limits.MaxNameBytes || total > limits.MaxTotalNameBytes {
+			return nil, migrations.ErrSourceLimit
+		}
+		out = append(out, migrations.SourceEntry{Name: entry.Name(), Directory: entry.IsDir()})
+	}
+	return out, nil
+}
+
+func (n nativeSourceFS) ReadFile(ctx context.Context, name string, maxBytes int) ([]byte, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	wire, e := fs.ReadFile(n.files, name)
+	if e != nil {
+		return nil, e
+	}
+	if len(wire) > maxBytes {
+		return nil, migrations.ErrInvalidEncoding
+	}
+	return wire, nil
 }
 
 // capabilityConcurrentNamespace owns the ledger of the capability store's
@@ -172,8 +193,20 @@ const capabilityConcurrentNamespace = "sso_test_capability_concurrent"
 // migrations as one bundle and its NoTransaction migrations separately.
 func capabilityMigrations(t *testing.T, version migrations.Version, name string) (migrations.Migration, migrationList) {
 	t.Helper()
-	transactional, concurrent := splitNoTransaction(t, capabilitypg.Migrations())
-	return migrationBundle(t, version, name, transactional, ""), concurrent
+	loaded, e := loadNativeMigrations(capabilitypg.Migrations())
+	if e != nil {
+		t.Fatal(e)
+	}
+	transactional, concurrent := splitNoTransaction(loaded)
+	sql, e := bundleSQL(transactional, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	bundle, e := migrations.NewMigration(version, name, migrations.TransactionModeDefault, sql, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return bundle, concurrent
 }
 
 // installConcurrentMigrations installs and replays NoTransaction migrations in
