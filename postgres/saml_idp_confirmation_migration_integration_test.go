@@ -22,6 +22,12 @@ func installSAMLIDPStorage(t *testing.T, f *orgFixture, source migrations.Source
 		t.Fatal("load SAML storage migration", err)
 	}
 	for _, step := range history {
+		if step.TransactionMode() == migrations.TransactionModeNone {
+			if _, err := f.pool.Raw().Exec(f.ctx, step.UpSQL()); err != nil {
+				t.Fatal("apply exact NoTransaction SAML storage migration", err)
+			}
+			continue
+		}
 		tx, err := f.pool.Raw().Begin(f.ctx)
 		if err != nil {
 			t.Fatal(err)

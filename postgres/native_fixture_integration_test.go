@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	auditpg "github.com/faustbrian/go-audit/postgres"
@@ -18,6 +20,7 @@ import (
 	proofauthentication "github.com/faustbrian/go-authentication/v3"
 	"github.com/faustbrian/go-authorization/v3"
 	authority "github.com/faustbrian/go-authorization/v3/postgres"
+	capabilitypg "github.com/faustbrian/go-capability/postgres/identity"
 	"github.com/faustbrian/go-clock"
 	identity "github.com/faustbrian/go-identity"
 	passwordpg "github.com/faustbrian/go-identity/password/postgres"
@@ -83,28 +86,113 @@ type orgFixture struct {
 
 func migrationBundle(t *testing.T, version migrations.Version, name string, files fs.FS, prefix string) migrations.Migration {
 	t.Helper()
-	entries, e := fs.ReadDir(files, ".")
+	sql, e := bundleSQL(files, prefix)
 	if e != nil {
 		t.Fatal(e)
+	}
+	m, e := migrations.NewMigration(version, name, migrations.TransactionModeDefault, sql, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return m
+}
+
+// errNoTransactionInBundle reports a NoTransaction migration offered to a
+// transactional bundle. PostgreSQL rejects statements such as CREATE INDEX
+// CONCURRENTLY inside a transaction block, so splitNoTransaction must separate
+// them first.
+var errNoTransactionInBundle = errors.New("a transactional bundle cannot wrap a NoTransaction migration")
+
+// bundleSQL concatenates the Up sections of the transactional migration files
+// in files after prefix.
+func bundleSQL(files fs.FS, prefix string) (string, error) {
+	entries, e := fs.ReadDir(files, ".")
+	if e != nil {
+		return "", e
 	}
 	var sql strings.Builder
 	sql.WriteString(prefix)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
-			t.Fatal("unexpected native migration entry")
+			return "", fmt.Errorf("unexpected native migration entry %s", entry.Name())
 		}
 		wire, e := fs.ReadFile(files, entry.Name())
 		if e != nil {
-			t.Fatal(e)
+			return "", e
+		}
+		if strings.HasPrefix(string(wire), noTransactionDirective) {
+			return "", fmt.Errorf("%w: %s", errNoTransactionInBundle, entry.Name())
 		}
 		sql.WriteString("\n")
 		sql.WriteString(strings.Split(string(wire), "-- +migrations Down")[0])
 	}
-	m, e := migrations.NewMigration(version, name, migrations.TransactionModeDefault, sql.String(), "")
+	return sql.String(), nil
+}
+
+const noTransactionDirective = "-- +migrations NoTransaction\n"
+
+// splitNoTransaction separates a native migration directory into its
+// transactional files and its NoTransaction files, such as CREATE INDEX
+// CONCURRENTLY. PostgreSQL rejects those inside a transaction block, so they
+// cannot join a transactional bundle. Each one becomes its own
+// TransactionModeNone migration, numbered from 1 in file order, for a
+// separate ledger namespace.
+func splitNoTransaction(t *testing.T, files fs.FS) (fs.FS, migrationList) {
+	t.Helper()
+	entries, e := fs.ReadDir(files, ".")
 	if e != nil {
 		t.Fatal(e)
 	}
-	return m
+	transactional := fstest.MapFS{}
+	var concurrent migrationList
+	for _, entry := range entries {
+		wire, e := fs.ReadFile(files, entry.Name())
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !strings.HasPrefix(string(wire), noTransactionDirective) {
+			transactional[entry.Name()] = &fstest.MapFile{Data: wire}
+			continue
+		}
+		up := strings.Split(strings.TrimPrefix(string(wire), noTransactionDirective), "-- +migrations Down")[0]
+		m, e := migrations.NewMigration(migrations.Version(len(concurrent)+1), strings.TrimSuffix(entry.Name(), ".sql"), migrations.TransactionModeNone, up, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+		concurrent = append(concurrent, m)
+	}
+	return transactional, concurrent
+}
+
+// capabilityConcurrentNamespace owns the ledger of the capability store's
+// NoTransaction migrations, apart from the fixture's transactional history.
+const capabilityConcurrentNamespace = "sso_test_capability_concurrent"
+
+// capabilityMigrations returns the native capability store's transactional
+// migrations as one bundle and its NoTransaction migrations separately.
+func capabilityMigrations(t *testing.T, version migrations.Version, name string) (migrations.Migration, migrationList) {
+	t.Helper()
+	transactional, concurrent := splitNoTransaction(t, capabilitypg.Migrations())
+	return migrationBundle(t, version, name, transactional, ""), concurrent
+}
+
+// installConcurrentMigrations installs and replays NoTransaction migrations in
+// their own ledger namespace, after the transactional history they extend.
+func installConcurrentMigrations(t *testing.T, ctx context.Context, backend *migrationpg.Backend, concurrent migrationList) {
+	t.Helper()
+	owned, e := backend.ForNamespace(capabilityConcurrentNamespace)
+	if e != nil {
+		t.Fatal(e)
+	}
+	runner, e := migrations.NewRunner(concurrent, owned)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for range 2 {
+		if _, e := runner.Up(ctx); e != nil {
+			t.Fatal("install or replay NoTransaction capability migrations", e)
+		}
+	}
 }
 
 func newOrgFixture(t *testing.T, additions ...migrations.Source) *orgFixture {
