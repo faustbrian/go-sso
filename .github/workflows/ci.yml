@@ -16,10 +16,12 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   ci:
+    permissions:
+      contents: read
+      security-events: write
     uses: faustbrian/go-library-tools/.github/workflows/library-ci.yml@2a13bb7ec37513fa95a68448a2be6eca2c6811cc # v2.9.0
     with:
       tooling_sha: 2a13bb7ec37513fa95a68448a2be6eca2c6811cc

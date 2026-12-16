@@ -442,7 +442,7 @@ func providerLoginPayloadMAC(key [32]byte, version uint32, domain string, fields
 	_, _ = mac.Write([]byte{0})
 	_, _ = mac.Write(binary.BigEndian.AppendUint32(nil, version))
 	for _, field := range fields {
-		_, _ = mac.Write(binary.BigEndian.AppendUint32(nil, uint32(len(field)))) // #nosec G115 -- every caller passes IDs checked by providerID (at most 128 bytes), RFC 3339 timestamps, fixed-size digests, or frames bounded by the callback and SAML response size limits, all far below 4 GiB.
+		_, _ = mac.Write(binary.BigEndian.AppendUint32(nil, uint32(len(field)))) // #nosec G115 -- each field is an already-bounded in-memory request value, far below 4 GiB.
 		_, _ = mac.Write(field)
 	}
 	var digest [32]byte

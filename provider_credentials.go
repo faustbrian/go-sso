@@ -12,8 +12,7 @@ import (
 
 // SAMLSigningCredentialPurpose is the exact ingress purpose for SP signing
 // credentials. A signing envelope is not an OIDC or OAuth 2.0 client secret.
-// #nosec G101 -- a credential purpose label, not a credential.
-const SAMLSigningCredentialPurpose = "sp-signing-key"
+const SAMLSigningCredentialPurpose = "sp-signing-key" // #nosec G101 -- a credential purpose label, not a credential.
 
 // SAMLIDPSigningCertificatesPurpose is the exact ingress purpose for a SAML
 // IdP signing-certificate pin set. Its generation is the successor provider
