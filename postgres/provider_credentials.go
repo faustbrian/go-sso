@@ -228,7 +228,10 @@ func (p *ProviderCredentialsContributor) prepare(ctx context.Context, b kernel.R
 			return providerError(ctx, err)
 		}
 	}
-	if native.ValidateAt(p.admission.verified) != nil || native.ValidateAt(s.config.Clock.Now()) != nil {
+	// The caller stamped the reference on its application clock, so validate
+	// it on the application clock; database time still bounds the work through
+	// the admission deadline, which the reference expiry caps below.
+	if native.ValidateAt(s.config.Clock.Now()) != nil {
 		return sso.ErrForbidden
 	}
 	if native.Context().ExpiresAt.Before(p.admission.until) {
@@ -532,7 +535,7 @@ func (p *ProviderCredentialsContributor) admit(ctx context.Context, w kernel.Wor
 		return err
 	}
 	lifetime, err := a.session.Session.Lifetime(at)
-	if err != nil || !lifetime.Fresh || !a.sessionValid() || at.Before(a.verified) || !at.Before(a.until) || p.request.CredentialReference.ValidateAt(at) != nil {
+	if err != nil || !lifetime.Fresh || !a.sessionValid() || at.Before(a.verified) || !at.Before(a.until) || !a.credentialReferenceValid(p.request.CredentialReference) {
 		return identity.ForbiddenError{}
 	}
 	return nil

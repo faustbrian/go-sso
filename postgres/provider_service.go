@@ -204,6 +204,14 @@ func (a providerAdmission) enableObservationsOrdered(credentialObserved, proofOb
 // checkpoint may cover; sso.NewCredentialCheckpoint refuses a longer one.
 const providerCredentialCheckpointSpan = 20 * time.Second
 
+// credentialReferenceValid reports whether a caller's credential reference is
+// valid now on the application clock that admitted it. The caller stamps the
+// reference's IssuedAt on its application clock; database time bounds the work
+// through a.until, which the reference expiry already caps.
+func (a providerAdmission) credentialReferenceValid(reference sso.EncryptedCredentialReference) bool {
+	return a.clock != nil && reference.ValidateAt(a.clock.Now()) == nil
+}
+
 // sessionValid reports whether the admitted session is still valid now on the
 // application clock that accepted it.
 func (a providerAdmission) sessionValid() bool {

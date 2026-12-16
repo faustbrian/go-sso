@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -159,5 +160,37 @@ func TestNativeProviderEnableToleratesTrailingDatabaseClock(t *testing.T) {
 	enabled, err := x.service.ProviderEnable(x.f.ctx, x.request)
 	if err != nil || !enabled.Provider.Enabled {
 		t.Fatal("a database clock trailing the application clock denied provider enablement", err)
+	}
+}
+
+func TestNativeProviderCredentialsRotateAcceptsAppStampedReference(t *testing.T) {
+	f, _, config := newProviderFixture(t)
+	app := appClockAhead{lag: 500 * time.Millisecond}
+	config.Clock, config.Sessions = app, trailingClockSessions(t, f, app)
+	service, err := ssopg.NewProviderService(f.pool, config, f.auth("org-test-basic", "owner"), "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := withProviderUpdateOwner(t, service)
+	registration := providerRequest(t, "https://app-stamped-reference.example.com", "app-stamped-reference-registration")
+	created, err := base.ProviderRegisterOidc(f.ctx, registration)
+	if err != nil {
+		t.Fatal("register under a trailing database clock", err)
+	}
+	installProviderCredentials(t, f)
+	base, err = base.ForOrganization(registration.OrganizationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The caller stamps the reference on its application clock, ahead of the
+	// database clock.
+	request := nativeCredentialRequestIssuedAt(t, f, "org-test-basic", config, created.Provider.ID, 1, 1, app.Now())
+	out, err := nativeCredentialService(t, base).ProviderCredentialsRotate(f.ctx, request)
+	if err != nil || out.Completion.Outcome != identity.CommitOutcomeCommitted || !out.Active {
+		t.Fatal("a database clock trailing the application clock refused an application-stamped credential reference", err)
+	}
+	future := nativeCredentialRequestIssuedAt(t, f, "org-test-basic", config, created.Provider.ID, 2, 2, app.Now().Add(time.Hour))
+	if _, err := nativeCredentialService(t, base).ProviderCredentialsRotate(f.ctx, future); !errors.Is(err, sso.ErrForbidden) {
+		t.Fatal("a credential reference issued after the application clock was accepted", err)
 	}
 }

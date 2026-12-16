@@ -14,6 +14,11 @@
   ProviderEnable no longer forbids a domain proof observed inside that clock
   skew: the proof is compared with the application clock that observed it.
 
+- Fixed: provider credential rotation no longer forbids a credential reference
+  that the caller issued on its application clock when the database clock
+  trails it. The reference is validated on the application clock; database time
+  still bounds the work.
+
 - Opt in to advancing and finishing a native SCIM directory source pass.
   Keep the original Users and Groups inventory, deadline and page ownership
   through restart, exact replay and cancellation. Ordinary mixed synchronization
