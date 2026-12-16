@@ -97,6 +97,11 @@ func TestNativeEnforcementEvidenceToleratesTrailingDatabaseClock(t *testing.T) {
 		t.Fatal("a database clock trailing the application clock invalidated an enforcement activation route")
 	}
 
+	// The application clock is still before the deadline here, so only the
+	// database-time bound can refuse this.
+	if !app.Now().Before(evidence.Deadline) || evidence.ValidAtDatabaseForTest(evidence.Deadline) {
+		t.Fatal("database time at the evidence deadline was accepted")
+	}
 	expired := evidence
 	expired.Deadline = databaseNow
 	if expired.ValidAtDatabaseForTest(databaseNow) || expired.BreakGlassIssueTimelyForTest(issuedAt, databaseNow) {
