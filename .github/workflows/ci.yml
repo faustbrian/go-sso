@@ -24,7 +24,7 @@ jobs:
     with:
       tooling_sha: 2a13bb7ec37513fa95a68448a2be6eca2c6811cc
       source_bootstrap: false
-      source_documentation: check
+      source_documentation: inventory
       public_dependencies: true
       release_dry_run: ${{ inputs.release_dry_run || false }}
 
