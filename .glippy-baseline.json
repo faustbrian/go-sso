@@ -1,0 +1,82 @@
+{
+  "schema_version": 2,
+  "entries": [
+    {
+      "rule_id": "missing-enum-switch-case",
+      "path": "directory_sync.go",
+      "message_key": "missing-cases",
+      "source_fingerprint": "94a9aafe8cf8bc494048cc71aaf16aa63e1d7c333a3bd074500fbed79bffc14e",
+      "count": 1
+    },
+    {
+      "rule_id": "missing-enum-switch-case",
+      "path": "directory_sync_test.go",
+      "message_key": "missing-cases",
+      "source_fingerprint": "261a3e540ba9ae91207ff9a56480d0b20ffedc33b74524490c22c6ba692c2796",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "2cae0f0c2668ea2bb271f70effac29f18e5544fde2d39c1f892fb9f0210582d0",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "41a4e530b2ad99cefc30c3a8643547006fc33787ab77043ca522dc2cc6feafb8",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "48cee21d7b139e06b6cdae43f9615cd79f56605e2436eb3ac90188ae0546e9c1",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "7705aed73479a1ee55a7db47b7e9ce26560b62005345783790d797e0388e9120",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "a1e6b4b760c2f98afe1945045d83984b1555dd056c5d54d3279bd60bc55b0e3b",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "a58ffb13b3609d7a83b329d71490f1caaf76f61789eb91f5e88739b8992f8ee4",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "b8e89fcb4b0d0c05c8227ad4589e30512a6c8ac5757394af14c2190ca2733ae2",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "caeda0233d2640e6faf981f1cc65d11458e9a17900c57eb36e7fa3f49cb348e2",
+      "count": 1
+    },
+    {
+      "rule_id": "sentinel-error-comparison",
+      "path": "domain.go",
+      "message_key": "error-switch-case",
+      "source_fingerprint": "fcf406f60c6aee9774f038b9885535588590e081c5967836d7aa3d8681933b06",
+      "count": 1
+    }
+  ]
+}
