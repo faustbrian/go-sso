@@ -316,13 +316,18 @@ func (p *ProviderContributor) writeProvider(ctx context.Context, w kernel.Work, 
 	var err error
 	if p.update == nil {
 		issuer := sha256.Sum256([]byte(p.request.Issuer))
+		domains := len(p.request.Domains)
+		if domains < 1 || domains > 128 {
+			return identity.ForbiddenError{}
+		}
+		pendingDomains := int32(domains)
 		switch p.request.protocol {
 		case providerProtocolOAuth2:
-			n, err = w.Exec(ctx, `INSERT INTO sso_providers.providers(tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains,protocol) VALUES($1,$2,$3,$4,$5,$6::numeric,$7,'oauth2') ON CONFLICT DO NOTHING`, string(b.TenantID), p.request.OrganizationID, b.RecordID, issuer[:], p.configuration, strconv.FormatUint(mapping.Version, 10), int32(len(p.request.Domains))) // #nosec G115 -- registration validation bounds Domains to 1..128.
+			n, err = w.Exec(ctx, `INSERT INTO sso_providers.providers(tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains,protocol) VALUES($1,$2,$3,$4,$5,$6::numeric,$7,'oauth2') ON CONFLICT DO NOTHING`, string(b.TenantID), p.request.OrganizationID, b.RecordID, issuer[:], p.configuration, strconv.FormatUint(mapping.Version, 10), pendingDomains)
 		case providerProtocolSAML:
-			n, err = w.Exec(ctx, providerSAMLInsertSQL, string(b.TenantID), p.request.OrganizationID, b.RecordID, issuer[:], p.configuration, strconv.FormatUint(mapping.Version, 10), int32(len(p.request.Domains))) // #nosec G115 -- registration validation bounds Domains to 1..128.
+			n, err = w.Exec(ctx, providerSAMLInsertSQL, string(b.TenantID), p.request.OrganizationID, b.RecordID, issuer[:], p.configuration, strconv.FormatUint(mapping.Version, 10), pendingDomains)
 		default:
-			n, err = w.Exec(ctx, `INSERT INTO sso_providers.providers(tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains) VALUES($1,$2,$3,$4,$5,$6::numeric,$7) ON CONFLICT DO NOTHING`, string(b.TenantID), p.request.OrganizationID, b.RecordID, issuer[:], p.configuration, strconv.FormatUint(mapping.Version, 10), int32(len(p.request.Domains))) // #nosec G115 -- registration validation bounds Domains to 1..128.
+			n, err = w.Exec(ctx, `INSERT INTO sso_providers.providers(tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains) VALUES($1,$2,$3,$4,$5,$6::numeric,$7) ON CONFLICT DO NOTHING`, string(b.TenantID), p.request.OrganizationID, b.RecordID, issuer[:], p.configuration, strconv.FormatUint(mapping.Version, 10), pendingDomains)
 		}
 	} else {
 		query := `UPDATE sso_providers.providers SET metadata_version=$4::numeric,metadata_configuration_envelope=$5,metadata_mapping_version=$6::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND metadata_version=$7::numeric AND NOT enabled`

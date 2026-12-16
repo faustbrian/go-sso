@@ -112,10 +112,10 @@ func (p *ProviderContributor) readDisableReceipt(ctx context.Context, b identity
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	if err != nil || !validDisableCount(count) {
+	if err != nil || count < 0 || count > maximumDisableCount {
 		return 0, sso.ErrUnavailable
 	}
-	return uint32(count), nil // #nosec G115 -- validDisableCount bounds the count to 0..1,000,000.
+	return uint32(count), nil
 }
 
 func (p *ProviderContributor) recoverDisable(ctx context.Context, w kernel.RecoveryWork, b identity.CommandBinding) (kernel.RecoveryStatus, error) {
@@ -144,4 +144,7 @@ func (p *ProviderContributor) recoverDisable(ctx context.Context, w kernel.Recov
 	return kernel.RecoveryCommitted, nil
 }
 
-func validDisableCount(count int32) bool { return count >= 0 && count <= 1_000_000 }
+// maximumDisableCount bounds the providers one disable command may affect.
+const maximumDisableCount = 1_000_000
+
+func validDisableCount(count int32) bool { return count >= 0 && count <= maximumDisableCount }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/faustbrian/go-authorization/v3"
@@ -76,7 +77,11 @@ func ssoAccountProviderNamespace(organizationID organization.ID, provider sso.Pr
 	_, _ = h.Write([]byte("golib.sso." + protocol + ".account-provider.v1\x00"))
 	for _, id := range []string{string(organizationID), string(provider)} {
 		var size [2]byte
-		binary.BigEndian.PutUint16(size[:], uint16(len(id))) // #nosec G115 -- providerID above limits both IDs to 128 bytes.
+		length := len(id)
+		if length > math.MaxUint16 {
+			return "", sso.ErrInvalidInput
+		}
+		binary.BigEndian.PutUint16(size[:], uint16(length))
 		_, _ = h.Write(size[:])
 		_, _ = h.Write([]byte(id))
 	}

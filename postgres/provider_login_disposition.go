@@ -48,11 +48,11 @@ func recordProviderLoginDisposition(ctx context.Context, work kernel.Work, organ
 	if err := rows.Scan(&active); err != nil {
 		return 0, err
 	}
-	if rows.Next() || !validDisableCount(active) {
+	if rows.Next() || active < 0 || active > maximumDisableCount {
 		return 0, identity.UnavailableError{}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	return uint32(active), nil // #nosec G115 -- validDisableCount bounds the count to 0..1,000,000.
+	return uint32(active), nil
 }

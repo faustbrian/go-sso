@@ -277,7 +277,11 @@ func (s *ProviderLoginService) prepareProviderLoginAccountTokens(ctx context.Con
 		frame = append(frame, header...)
 		frame = append(frame, origin...)
 		for _, value := range [][]byte{borrowed.AccessToken, borrowed.RefreshToken} {
-			frame = binary.BigEndian.AppendUint32(frame, uint32(len(value))) // #nosec G115 -- both tokens are checked above to be at most 16 KiB.
+			size := len(value)
+			if size > providerLoginTokenMaximumBytes {
+				return identity.ForbiddenError{}
+			}
+			frame = binary.BigEndian.AppendUint32(frame, uint32(size))
 			frame = append(frame, value...)
 		}
 		p.Ciphertext, err = s.payload.seal(ctx, aad, frame, 65536)

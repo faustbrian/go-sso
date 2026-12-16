@@ -185,7 +185,11 @@ func (s *ProviderLoginService) sealProviderGrantRefreshSuccessor(ctx context.Con
 		frame = append(frame, providerLoginStoredTokenHeader...)
 		frame = append(frame, predecessorDigest[:]...)
 		for _, token := range [][]byte{borrowed.AccessToken, refresh} {
-			frame = binary.BigEndian.AppendUint32(frame, uint32(len(token))) // #nosec G115 -- both tokens are checked above to be at most 16 KiB.
+			size := len(token)
+			if size > providerLoginTokenMaximumBytes {
+				return identity.ForbiddenError{}
+			}
+			frame = binary.BigEndian.AppendUint32(frame, uint32(size))
 			frame = append(frame, token...)
 		}
 		successor.Ciphertext, err = s.payload.seal(ctx, aad, frame, 65536)
