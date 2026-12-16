@@ -47,8 +47,8 @@ func EncodeSPSigningCredential(ctx context.Context, privateKeyPKCS8, certificate
 	}
 	bundle := make([]byte, spSigningCredentialHeaderBytes+len(privateKeyPKCS8)+len(certificateDER))
 	copy(bundle, spSigningCredentialTag)
-	binary.BigEndian.PutUint32(bundle[8:12], uint32(len(privateKeyPKCS8)))
-	binary.BigEndian.PutUint32(bundle[12:16], uint32(len(certificateDER)))
+	binary.BigEndian.PutUint32(bundle[8:12], uint32(len(privateKeyPKCS8))) // #nosec G115 -- parseSPSigningCredential limits the key to 8 KiB.
+	binary.BigEndian.PutUint32(bundle[12:16], uint32(len(certificateDER))) // #nosec G115 -- parseSPSigningCredential limits the certificate to 20 KiB.
 	copy(bundle[spSigningCredentialHeaderBytes:], privateKeyPKCS8)
 	copy(bundle[spSigningCredentialHeaderBytes+len(privateKeyPKCS8):], certificateDER)
 	if err := ctx.Err(); err != nil {
