@@ -59,6 +59,16 @@ func validDirectorySourcePassEffectfulAdvance(before, next directorySourcePassFr
 		before.connectionVersion != next.connectionVersion || before.epoch != next.epoch || !before.validUntil.Equal(next.validUntil) {
 		return false
 	}
+	if !validDirectorySourcePassProfileAdvance(before.phase, next.phase) {
+		return false
+	}
+	if before.phase == directorySourcePassRetainedGroupsStart || before.phase == directorySourcePassRetainedGroups {
+		return next.phase == directorySourcePassInventoryExhausted || next.phase == directorySourcePassRetainedGroups && !bytes.Equal(before.cursor, next.cursor)
+	}
+	before.phase, next.phase = before.phase.nativeLane(), next.phase.nativeLane()
+	if next.phase == directorySourcePassRetainedGroupsStart {
+		next.phase = directorySourcePassInventoryExhausted
+	}
 	switch before.phase {
 	case directorySourcePassUsersStart:
 		return next.phase == directorySourcePassUsers && len(next.cursor) != 0 || next.phase == directorySourcePassGroupsStart

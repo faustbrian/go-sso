@@ -17,15 +17,15 @@ func (s *DirectoryGroupSyncService) prepareSelectedZeroEffects(ctx context.Conte
 	var kind scimpostgres.DirectorySourcePassCursorKind
 	var sealed []byte
 	switch {
-	case before.phase == directorySourcePassUsersStart:
+	case before.phase.nativeLane() == directorySourcePassUsersStart:
 		kind, sealed = scimpostgres.DirectorySourcePassUserStart, before.cursor
-	case before.phase == directorySourcePassUsers && next.phase == directorySourcePassUsers:
+	case before.phase.nativeLane() == directorySourcePassUsers && next.phase.nativeLane() == directorySourcePassUsers:
 		kind, sealed = scimpostgres.DirectorySourcePassUserCursor, next.cursor
-	case before.phase == directorySourcePassUsers && next.phase == directorySourcePassGroupsStart:
+	case before.phase.nativeLane() == directorySourcePassUsers && next.phase.nativeLane() == directorySourcePassGroupsStart:
 		kind, sealed = scimpostgres.DirectorySourcePassUserTerminal, next.terminal
-	case before.phase == directorySourcePassGroupsStart:
+	case before.phase.nativeLane() == directorySourcePassGroupsStart || before.phase == directorySourcePassRetainedGroupsStart || before.phase == directorySourcePassRetainedGroups:
 		kind, sealed = scimpostgres.DirectorySourcePassUserTerminal, before.terminal
-	case before.phase == directorySourcePassGroups:
+	case before.phase.nativeLane() == directorySourcePassGroups:
 		kind, sealed = scimpostgres.DirectorySourcePassGroupCursor, before.cursor
 	default:
 		return nil, sso.ErrForbidden

@@ -85,12 +85,13 @@ type DirectorySyncAuthorization interface {
 // DirectorySyncService is bound to one existing organization selector and one
 // configured source connection. It never starts background workers.
 type DirectorySyncService struct {
-	provider                     *ProviderService
-	connection                   string
-	authority                    DirectorySyncAuthorization
-	scimSource                   directoryStartSource
-	scimSourcePass               *scimpostgres.GroupsService
-	scimDeletionAcknowledgements *DirectorySyncSCIMDeletionAcknowledgementConfig
+	provider                      *ProviderService
+	connection                    string
+	authority                     DirectorySyncAuthorization
+	scimSource                    directoryStartSource
+	scimSourcePass                *scimpostgres.GroupsService
+	scimSourcePassGroupWithdrawal bool
+	scimDeletionAcknowledgements  *DirectorySyncSCIMDeletionAcknowledgementConfig
 }
 
 // DirectorySync selects native directory generation administration. Install
@@ -117,6 +118,9 @@ func (s *DirectorySyncService) Start(ctx context.Context, r DirectorySyncStartRe
 	var out DirectorySyncStartResult
 	if s == nil || s.provider == nil || ctx == nil || !providerID(string(r.ProviderID)) || r.ProviderVersion == 0 ||
 		r.MappingVersion == 0 || r.Mode != DirectorySyncApply && r.Mode != DirectorySyncDryRun {
+		return out, sso.ErrInvalidInput
+	}
+	if s.scimSourcePassGroupWithdrawal && r.Mode != DirectorySyncApply {
 		return out, sso.ErrInvalidInput
 	}
 	p := s.provider

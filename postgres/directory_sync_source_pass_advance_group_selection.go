@@ -31,7 +31,7 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassGroupEffects(ctx co
 		key.scope.ConnectionID != core.scope.ConnectionID || key.scope.ProviderID != string(g.Provider) ||
 		g.State != DirectorySyncRunning || g.Mode != DirectorySyncApply || g.ProviderVersion == 0 || g.MappingVersion == 0 ||
 		g.Checkpoint == ([32]byte{}) || !validDirectorySourcePassFrontier(before, core.scope.Clock.Now()) ||
-		before.phase != directorySourcePassGroupsStart && before.phase != directorySourcePassGroups {
+		before.phase.nativeLane() != directorySourcePassGroupsStart && before.phase.nativeLane() != directorySourcePassGroups {
 		return nil, sso.ErrDirectoryReconciliation
 	}
 	wantEpoch := scimpostgres.DirectorySourceEpoch{Scope: key.scope, ConnectionVersion: before.connectionVersion, Revision: before.epoch}

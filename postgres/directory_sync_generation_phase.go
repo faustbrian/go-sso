@@ -59,7 +59,9 @@ func (p *directorySyncStartPhase) intentFields() []identity.FeatureField {
 		text("directory.policy-id", p.service.provider.config.PolicyID),
 		{Name: "directory.checkpoint", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: bytes.Clone(p.request.Checkpoint[:])}},
 	}
-	if p.service.scimSourcePass != nil {
+	if p.service.scimSourcePassGroupWithdrawal {
+		fields = append(fields, text("directory.source-proof-profile", "native-scim-source-pass-group-withdrawal-v1"))
+	} else if p.service.scimSourcePass != nil {
 		fields = append(fields, text("directory.source-proof-profile", "native-scim-source-pass-v1"))
 	} else if p.service.scimSource != nil {
 		fields = append(fields, text("directory.source-proof-profile", "native-scim-v1"))
@@ -201,6 +203,9 @@ func (p *directorySyncStartPhase) ApplyFeature(ctx context.Context, w kernel.Wor
 		binding := p.sourcePass.binding
 		args = append(args, strconv.FormatUint(binding.Epoch.ConnectionVersion, 10), strconv.FormatUint(binding.Epoch.Revision, 10),
 			binding.ValidUntil, string(directorySourcePassUsersStart), p.sourcePass.sealed)
+		if p.service.scimSourcePassGroupWithdrawal {
+			args[12] = string(directorySourcePassWithdrawalUsersStart)
+		}
 	}
 	count, err := w.Exec(ctx, query, args...)
 	if err != nil {

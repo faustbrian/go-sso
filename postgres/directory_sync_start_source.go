@@ -28,6 +28,7 @@ func (s *DirectorySyncService) WithSCIMSource(source *scimpostgres.GroupsService
 	selected := *s
 	selected.scimSource = source
 	selected.scimSourcePass = nil
+	selected.scimSourcePassGroupWithdrawal = false
 	return &selected, nil
 }
 
@@ -45,6 +46,7 @@ func (s *DirectorySyncService) WithSCIMSourcePass(source *scimpostgres.GroupsSer
 	selected := *s
 	selected.scimSource = source
 	selected.scimSourcePass = source
+	selected.scimSourcePassGroupWithdrawal = false
 	return &selected, nil
 }
 
@@ -58,6 +60,7 @@ func (s *DirectorySyncService) WithManagedSCIMSource(source *scimpostgres.Manage
 	selected := *s
 	selected.scimSource = source
 	selected.scimSourcePass = nil
+	selected.scimSourcePassGroupWithdrawal = false
 	return &selected, nil
 }
 
