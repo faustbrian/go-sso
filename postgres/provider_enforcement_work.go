@@ -98,7 +98,7 @@ func (s *EnforcementAdminAdmissionService) requireObservedActor(ctx context.Cont
 	if err != nil {
 		return err
 	}
-	if !claim.validAt(now) {
+	if !claim.validAtDatabase(now) {
 		return identity.ForbiddenError{}
 	}
 	return nil

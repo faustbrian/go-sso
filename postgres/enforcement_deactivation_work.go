@@ -72,7 +72,7 @@ func (p *enforcementDeactivationPhase) CheckFeatureCommit(ctx context.Context, w
 	if err != nil {
 		return err
 	}
-	if !p.admission.state.validAt(now) {
+	if !p.admission.state.validAtDatabase(now) {
 		return identity.ForbiddenError{}
 	}
 	return nil

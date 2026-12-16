@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"strconv"
+	"time"
 
 	capabilitypg "github.com/faustbrian/go-capability/postgres/identity"
 	identity "github.com/faustbrian/go-identity"
@@ -93,7 +94,7 @@ func (p *breakGlassIssuePhase) requireOriginal(ctx context.Context, w kernel.Wor
 	if err != nil {
 		return err
 	}
-	if now.Before(p.intent.IssuedAt) || !claim.validAt(now) {
+	if !breakGlassIssueTimely(claim, p.intent.IssuedAt, now) {
 		return identity.ForbiddenError{}
 	}
 	return nil
@@ -122,4 +123,11 @@ func requireBreakGlassIssuePolicy(ctx context.Context, w kernel.Work, binding id
 		return identity.ForbiddenError{}
 	}
 	return nil
+}
+
+// breakGlassIssueTimely revalidates break-glass issue evidence inside Work.
+// The intent's IssuedAt is the admission's evaluation time on the application
+// clock, so it is compared with that clock, not with database time.
+func breakGlassIssueTimely(claim *enforcementAdminEvidence, issuedAt, databaseNow time.Time) bool {
+	return claim.validAtDatabase(databaseNow) && !claim.owner.clock.Now().Before(issuedAt)
 }

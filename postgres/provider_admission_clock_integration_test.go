@@ -9,6 +9,9 @@ import (
 	identity "github.com/faustbrian/go-identity"
 	"github.com/faustbrian/go-identity/session"
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
+	organization "github.com/faustbrian/go-organization"
+	organizationpg "github.com/faustbrian/go-organization/postgres"
+	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
 )
 
@@ -45,6 +48,72 @@ func TestNativeProviderAdmissionToleratesTrailingDatabaseClock(t *testing.T) {
 	registered, err := withProviderUpdateOwner(t, service).ProviderRegisterOidc(f.ctx, registration)
 	if err != nil || registered.Provider.Enabled || registered.Provider.Version != 1 {
 		t.Fatal("a database clock trailing the application clock denied an accepted session", err)
+	}
+}
+
+func TestNativeEnforcementEvidenceToleratesTrailingDatabaseClock(t *testing.T) {
+	f, _, _ := newProviderFixtureForTenant(t, "org-test-basic", false)
+	app := appClockAhead{lag: 100 * time.Millisecond}
+	sessions := trailingClockSessions(t, f, app)
+	auth := f.auth("org-test-basic", "owner")
+	token, err := session.ParseToken(auth.Bearer.Token())
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, err := session.NewCredential(session.CredentialBearer, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := sessions.Get(f.ctx, session.GetRequest{TenantID: auth.TenantID, Credential: credential})
+	if err != nil || !read.Authenticated {
+		t.Fatal("observe the seeded owner session", err)
+	}
+	repository, err := organizationpg.NewRepository(f.pool, organizationpg.Config{MaximumDuration: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := repository.ObserveCredentialAuthority(f.ctx, organization.CredentialAuthorityQuery{TenantID: auth.TenantID, OrganizationID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", ActorID: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evaluated := app.Now()
+	var databaseNow time.Time
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT clock_timestamp()`).Scan(&databaseNow); err != nil {
+		t.Fatal(err)
+	}
+	if !databaseNow.Before(evaluated) {
+		t.Fatal("the fixture's database clock does not trail the application clock")
+	}
+	evidence := ssopg.EnforcementEvidenceForTest{Clock: app, Session: read, Member: member, Evaluated: evaluated, Deadline: evaluated.Add(20 * time.Second)}
+	if !evidence.ValidAtDatabaseForTest(databaseNow) {
+		t.Fatal("a database clock trailing the application clock invalidated enforcement evidence")
+	}
+	issuedAt := evaluated // the latest IssuedAt the admission can stamp
+	if !evidence.BreakGlassIssueTimelyForTest(issuedAt, databaseNow) {
+		t.Fatal("a database clock trailing the application clock invalidated a break-glass issue intent")
+	}
+	route := sso.DomainRouteBinding{ObservedAt: evaluated, ValidUntil: evaluated.Add(20 * time.Second)}
+	if !evidence.EnforcementActivationTimelyForTest(app, route, databaseNow) {
+		t.Fatal("a database clock trailing the application clock invalidated an enforcement activation route")
+	}
+
+	expired := evidence
+	expired.Deadline = databaseNow
+	if expired.ValidAtDatabaseForTest(databaseNow) || expired.BreakGlassIssueTimelyForTest(issuedAt, databaseNow) {
+		t.Fatal("database time past the evidence deadline was accepted")
+	}
+	if evidence.BreakGlassIssueTimelyForTest(app.Now().Add(time.Hour), databaseNow) {
+		t.Fatal("a break-glass intent issued after the application clock was accepted")
+	}
+	future := route
+	future.ObservedAt = app.Now().Add(time.Hour)
+	if evidence.EnforcementActivationTimelyForTest(app, future, databaseNow) {
+		t.Fatal("a route observed after the application clock was accepted")
+	}
+	stale := route
+	stale.ValidUntil = databaseNow
+	if evidence.EnforcementActivationTimelyForTest(app, stale, databaseNow) {
+		t.Fatal("database time past the route deadline was accepted")
 	}
 }
 

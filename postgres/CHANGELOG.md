@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Fixed: provider administration no longer denies a valid session when the
-  database clock trails the application clock. The session is revalidated
-  against the application clock that accepted it, not against database time.
+- Fixed: provider and SSO enforcement administration no longer deny a valid
+  session when the database clock trails the application clock. The session's
+  acceptance time and the admission's evaluation time are checked against the
+  application clock that stamped them; database time still bounds deadlines.
 
 - Opt in to advancing and finishing a native SCIM directory source pass.
   Keep the original Users and Groups inventory, deadline and page ownership
