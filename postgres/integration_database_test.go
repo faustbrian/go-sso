@@ -25,13 +25,18 @@ var (
 	integrationDatabases   = map[string]string{}
 )
 
+// fixtureRoles are the cluster-wide roles that the migrations these tests
+// install create: the go-audit reader, writer and retention roles.
+var fixtureRoles = []string{"audit_reader", "audit_retention", "audit_writer"}
+
 // IntegrationDSN returns the URL of an empty database created for the calling
 // test on the golib PostgreSQL fixture that TEST_DATABASE_URL names. A test
 // whose ancestor already called it receives that ancestor's database instead.
-// When the creating test ends, the database is dropped WITH (FORCE) and every role
-// created since it was made is dropped too, because migrations create
-// cluster-wide roles that the next test's migrations create again. Tests
-// using it must therefore not run in parallel. A missing, unparsable or
+// When the creating test ends, the database is dropped WITH (FORCE), and so is
+// each role in fixtureRoles that did not exist before the test, because the
+// audit migrations create those cluster-wide roles and the next test's
+// migrations create them again. No other role is touched. Tests using it must
+// therefore not run in parallel. A missing, unparsable or
 // non-loopback TEST_DATABASE_URL fails the test; there is no fallback.
 func IntegrationDSN(t testing.TB) string {
 	t.Helper()
@@ -116,8 +121,8 @@ func IntegrationDSN(t testing.TB) string {
 			if err != nil {
 				return err
 			}
-			for role := range current {
-				if !existing[role] {
+			for _, role := range fixtureRoles {
+				if current[role] && !existing[role] {
 					if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize()); err != nil {
 						return err
 					}
