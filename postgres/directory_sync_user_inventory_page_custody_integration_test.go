@@ -164,7 +164,7 @@ func TestNativeDirectoryUserInventoryPageCustodyRestartsRealPostgresReadOnly(t *
 // invoked here. Fixture key material is the existing local test key material.
 func directoryUserInventoryCustodyProcessOwner(t *testing.T, input directoryUserInventoryCustodyProcessInput) (*ssopg.DirectoryUserSyncService, *ssopg.DirectoryUserInventoryDriftPageCustody) {
 	t.Helper()
-	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
+	dsn := ssopg.IntegrationDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if dsn == "" || err != nil || !strings.HasPrefix(input.Database, "organization_test_") || parsed.Host != "127.0.0.1" {
 		t.Fatal("explicit disposable loopback organization fixture required")

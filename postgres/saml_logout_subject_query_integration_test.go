@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -138,10 +137,7 @@ func TestNativeSAMLLogoutSubjectQueryScale(t *testing.T) {
 
 func samlSubjectQueryDatabase(t *testing.T, ctx context.Context) *pgx.Conn {
 	t.Helper()
-	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated PostgreSQL fixture")
-	}
+	dsn := IntegrationDSN(t)
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatal("connect task-owned PostgreSQL fixture")

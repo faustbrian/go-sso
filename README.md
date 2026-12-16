@@ -364,7 +364,7 @@ qualification remain separate obligations. No full `sso`,
 
 Every Go run needs task-owned `GOCACHE`, `GOMODCACHE` and `GOTMPDIR`. Run tests
 inside the selected module; native tests require the explicitly task-owned
-`GOLIB_ORGANIZATION_TEST_POSTGRES_DSN` fixture and integration tag. Never point
+`TEST_DATABASE_URL` fixture and integration tag. Never point
 the fixture at an existing/shared database cluster.
 
 See [SECURITY.md](SECURITY.md), [the repository goal](docs/goal.md) and

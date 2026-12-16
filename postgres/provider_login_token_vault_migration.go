@@ -41,6 +41,7 @@ func (s ProviderLoginTokenVaultMigrationSource) Load(ctx context.Context) ([]mig
 // A callback creates exactly one immutable grant. Independent callbacks do not
 // overwrite it or manufacture a refresh generation. Exact seconds/nanoseconds
 // preserve TokenSet timestamps; PostgreSQL timestamptz would round to microseconds.
+// #nosec G101 -- SQL migration text; it holds no token.
 const providerLoginTokenVaultSQL = `SET LOCAL lock_timeout='5s';
 CREATE TABLE sso_providers.provider_login_token_sets (
  tenant_id identity.directory_id NOT NULL,

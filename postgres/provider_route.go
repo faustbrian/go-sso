@@ -357,6 +357,7 @@ func (r *ProviderRouter) routeBinding(ctx context.Context, row routeProviderReco
 	return sso.DomainRouteBinding{ProviderID: sso.ProviderID(row.id), ProviderVersion: version, CredentialGeneration: generation, Proof: sso.DomainProofCheckpoint{Key: organization.DomainProofKey(proof), ProofVersion: proof.ProofVersion}}, nil
 }
 
+// #nosec G101 -- SQL text that names credential columns; it holds no credential.
 const routeCurrentCredentialWhere = ` FROM sso_providers.providers p JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND p.metadata_version=$4::numeric AND p.enabled AND p.enablement_credential_generation=$5::numeric AND c.generation=p.enablement_credential_generation`
 const routeReadCredentialSQL = `SELECT c.provider_version::text,c.envelope,c.credential_context` + routeCurrentCredentialWhere
 const routeCurrentCredentialSQL = `SELECT EXISTS(SELECT 1` + routeCurrentCredentialWhere + `)`

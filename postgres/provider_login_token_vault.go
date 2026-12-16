@@ -24,7 +24,10 @@ import (
 // The finite native profiles retain access/refresh custody only. OIDC's ID
 // token has already supplied validated assertion evidence; retaining its raw
 // bytes would add a second recoverable protocol-evidence owner. OAuth has none.
+// #nosec G101 -- a format version header, not a token.
 const providerLoginTokenHeader = "sso-tokens-v1\x00"
+
+// #nosec G101 -- a stored-format version header, not a token.
 const providerLoginStoredTokenHeader = "sso-tokens-v2\x00"
 const providerLoginStoredTokenVersion = 2
 const providerLoginTokenMaximumBytes = 16 << 10 // identity/oauth.OIDCConfig token bound.
@@ -455,6 +458,7 @@ const providerLoginTokenOriginalSQL = `SELECT tenant_id,organization_id,provider
  WHERE tenant_id=$1 AND state_key_version=$2 AND state_digest=$3 AND protocol='oidc' AND completed_at IS NULL
  FOR SHARE`
 
+// #nosec G101 -- SQL text that names token columns; it holds no token.
 const providerLoginTokenInsertSQL = `INSERT INTO sso_providers.provider_login_token_sets(
  tenant_id,organization_id,provider_id,start_command_id,callback_command_id,callback_generation,
  user_id,account_id,account_provider,issuer,subject,account_version,social_link_version,
@@ -471,6 +475,7 @@ const providerLoginOAuth2TokenOriginalSQL = `SELECT tenant_id,organization_id,pr
  WHERE tenant_id=$1 AND state_key_version=$2 AND state_digest=$3 AND protocol='oauth2' AND completed_at IS NULL
  FOR SHARE`
 
+// #nosec G101 -- SQL text that names token columns; it holds no token.
 const providerLoginOAuth2TokenInsertSQL = `INSERT INTO sso_providers.provider_login_token_sets(
  tenant_id,organization_id,provider_id,start_command_id,callback_command_id,callback_generation,
  user_id,account_id,account_provider,issuer,subject,account_version,social_link_version,

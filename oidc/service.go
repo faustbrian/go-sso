@@ -250,11 +250,11 @@ func (s *Service) admittedAt(now time.Time) bool {
 func (s *Service) readCallback(ctx context.Context, callback sso.ProtocolCallback) (oauth.QueryCallback, error) {
 	// At the full caller budget there may be unread bytes; reject without
 	// reading an extra byte or authenticating a truncated prefix.
-	max := min(callback.MaximumBytes, uint64(3*s.cfg.Profile.MaxCodeBytes+16*1024+1))
+	max := min(callback.MaximumBytes, uint64(3*s.cfg.Profile.MaxCodeBytes+16*1024+1)) // #nosec G115 -- New validates MaxCodeBytes to 1..64 KiB through oauth.OIDCAuthorizationWithOptions, so the bound is positive and below 209 KiB.
 	if max == 0 {
 		return oauth.QueryCallback{}, sso.ErrInvalidInput
 	}
-	raw, err := io.ReadAll(io.LimitReader(callback.Payload, int64(max)))
+	raw, err := io.ReadAll(io.LimitReader(callback.Payload, int64(max))) // #nosec G115 -- max is at most 3*64 KiB+16 KiB+1, far below the int64 range.
 	defer clear(raw)
 	if ctx.Err() != nil {
 		return oauth.QueryCallback{}, ctx.Err()

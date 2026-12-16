@@ -36,10 +36,10 @@ func EncodeSAMLIDPSigningCertificates(certificates [][]byte) ([]byte, error) {
 	}
 
 	bundle := make([]byte, size)
-	bundle[0], bundle[1] = 1, byte(len(certificates))
+	bundle[0], bundle[1] = 1, byte(len(certificates)) // #nosec G115 -- certificates was checked to hold one through five entries.
 	offset := 2
 	for _, certificate := range certificates {
-		binary.BigEndian.PutUint32(bundle[offset:offset+4], uint32(len(certificate)))
+		binary.BigEndian.PutUint32(bundle[offset:offset+4], uint32(len(certificate))) // #nosec G115 -- each certificate was checked to fit the 24 KiB bundle.
 		offset += 4
 		copy(bundle[offset:], certificate)
 		offset += len(certificate)
@@ -69,7 +69,7 @@ func DecodeSAMLIDPSigningCertificates(bundle []byte) ([][]byte, error) {
 		}
 		length := binary.BigEndian.Uint32(bundle[offset : offset+4])
 		offset += 4
-		if length == 0 || length > uint32(len(bundle)-offset) {
+		if length == 0 || length > uint32(len(bundle)-offset) { // #nosec G115 -- the bundle is at most 24 KiB and offset never passes its end.
 			return nil, ErrInvalidInput
 		}
 		certificate := bundle[offset : offset+int(length)]

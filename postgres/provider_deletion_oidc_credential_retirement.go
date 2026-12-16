@@ -93,12 +93,15 @@ const selectProviderOIDCCredentialRetirementSQL = `SELECT c.trigger_event_id` + 
 
 const lockProviderOIDCCredentialRetirementSQL = selectProviderOIDCCredentialRetirementSQL + ` FOR UPDATE OF p FOR SHARE OF c,e,u`
 
+// #nosec G101 -- SQL text that names credential columns; it holds no credential.
 const lockInstalledProviderOIDCCredentialSQL = `SELECT sha256(envelope) FROM sso_providers.credentials
  WHERE (tenant_id,organization_id,provider_id)=($1,$2,$3) AND generation=1 AND provider_version=2 FOR UPDATE`
 
+// #nosec G101 -- SQL text that names credential columns; it holds no credential.
 const retireInstalledProviderOIDCCredentialSQL = `DELETE FROM sso_providers.credentials
  WHERE (tenant_id,organization_id,provider_id)=($1,$2,$3) AND generation=1 AND provider_version=2 AND sha256(envelope)=$4`
 
+// #nosec G101 -- SQL text that names credential columns; it holds no credential.
 const selectAnyInstalledProviderOIDCCredentialSQL = `SELECT EXISTS(SELECT 1 FROM sso_providers.credentials
  WHERE (tenant_id,organization_id,provider_id)=($1,$2,$3))`
 

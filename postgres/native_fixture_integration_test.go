@@ -7,8 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	ssopg "github.com/faustbrian/go-sso/postgres"
 	"io/fs"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -113,10 +113,7 @@ func newOrgFixture(t *testing.T, additions ...migrations.Source) *orgFixture {
 
 func newOrgFixtureWithIdentities(t *testing.T, tenants []identity.TenantID, users []identity.UserID, additions ...migrations.Source) *orgFixture {
 	t.Helper()
-	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated PostgreSQL fixture")
-	}
+	dsn := ssopg.IntegrationDSN(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	admin, e := pgx.Connect(ctx, dsn)

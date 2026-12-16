@@ -242,7 +242,7 @@ func directoryGroupInventoryCustodyProcessOwner(t *testing.T, input directoryGro
 	if len(input.Groups) == 0 {
 		t.Fatal("original mapped Group IDs required for restart")
 	}
-	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
+	dsn := ssopg.IntegrationDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if dsn == "" || err != nil || parsed.Host != "127.0.0.1" || !strings.HasPrefix(input.Database, "organization_test_") {
 		t.Fatal("explicit disposable loopback organization fixture required")

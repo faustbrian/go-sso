@@ -24,6 +24,7 @@ const (
 	maximumPOSTBase64Bytes = 4 << 20 // Reference saml.base64_bytes, before decoding.
 	maximumSAMLClockSkew   = 5 * time.Minute
 	samlStatusSuccess      = "urn:oasis:names:tc:SAML:2.0:status:Success"
+	// #nosec G101 -- a SAML subject confirmation method URN, not a credential.
 	samlBearerConfirmation = "urn:oasis:names:tc:SAML:2.0:cm:bearer"
 	samlPersistentNameID   = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"
 	samlEmailNameID        = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress"

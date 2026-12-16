@@ -51,10 +51,12 @@ func (s ProviderLoginTokenVaultProtocolMigrationSource) Load(ctx context.Context
 
 // One atomic ALTER prevents an unchecked write window. NOT VALID avoids a scan
 // under the expansion's exclusive lock while still checking every new write.
+// #nosec G101 -- SQL migration text; it holds no token.
 const providerLoginTokenVaultProtocolSQL = `SET LOCAL lock_timeout='5s';
 ALTER TABLE sso_providers.provider_login_token_sets
  DROP CONSTRAINT provider_login_token_sets_origin_operation_check,
  ADD CONSTRAINT provider_login_token_sets_origin_operation_check CHECK (origin_operation IN ('identity.sso.oidc-callback','identity.sso.oauth-callback')) NOT VALID;`
 
+// #nosec G101 -- SQL migration text; it holds no token.
 const providerLoginTokenVaultProtocolValidationSQL = `SET LOCAL lock_timeout='5s';
 ALTER TABLE sso_providers.provider_login_token_sets VALIDATE CONSTRAINT provider_login_token_sets_origin_operation_check;`

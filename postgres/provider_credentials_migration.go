@@ -30,6 +30,7 @@ func (s ProviderCredentialsMigrationSource) Load(ctx context.Context) ([]migrati
 	return []migrations.Migration{m}, nil
 }
 
+// #nosec G101 -- SQL migration text; it holds no credential.
 const providerCredentialsSQL = `SET LOCAL lock_timeout='5s';
 CREATE TABLE sso_providers.credentials (
  tenant_id text COLLATE "C" NOT NULL,

@@ -28,6 +28,7 @@ type AttributeSource string
 const (
 	// AttributeSourceOIDCIDToken identifies an already validated signed ID token.
 	// Selecting it does not validate a signature, issuer, audience or claim.
+	// #nosec G101 -- an attribute source label, not a credential.
 	AttributeSourceOIDCIDToken AttributeSource = "oidc-id-token"
 	// AttributeSourceOAuthIdentityEndpoint identifies evidence from a configured,
 	// authenticated OAuth identity endpoint, never an access token alone. This

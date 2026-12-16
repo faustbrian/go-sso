@@ -2090,7 +2090,7 @@ go test -race -tags=integration ./...
 go vet -tags=integration ./...
 ```
 
-`GOLIB_ORGANIZATION_TEST_POSTGRES_DSN` **must identify an isolated task-owned
+`TEST_DATABASE_URL` **must identify an isolated task-owned
 cluster**, not an existing/shared database. Tests create/drop their own databases
 and native audit roles. The query-scale test populates 100,001 synthetic
 challenge rows, captures actual pgx SQL/binding types and plans and measures
