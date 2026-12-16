@@ -145,3 +145,23 @@ func TestDropOwnedDatabaseSurvivesOpenConnectionsAndMissingRoles(t *testing.T) {
 		t.Fatal("an open connection leaked the owned database or its role", databases, roles, err)
 	}
 }
+
+func TestLoopbackFixtureRefusesFallbackHosts(t *testing.T) {
+	for dsn, want := range map[string]bool{
+		"postgres://postgres@127.0.0.1:5432/postgres":                 true,
+		"postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable": true,
+		"postgres://postgres@127.0.0.1:5432/postgres?sslmode=prefer":  true,
+		"postgres://postgres@127.0.0.1:5432,127.0.0.1:5433/postgres":  false,
+		"postgres://postgres@127.0.0.1:5432,db.example:5432/postgres": false,
+		"postgres://postgres@db.example:5432/postgres":                false,
+		"host=127.0.0.1,db.example port=5432 user=postgres":           false,
+	} {
+		config, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal(dsn, err)
+		}
+		if got := isLoopbackFixture(config); got != want {
+			t.Fatalf("%s: loopback fixture = %v, want %v", dsn, got, want)
+		}
+	}
+}

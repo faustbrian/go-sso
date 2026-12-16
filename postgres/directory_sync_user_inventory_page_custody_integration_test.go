@@ -166,7 +166,7 @@ func directoryUserInventoryCustodyProcessOwner(t *testing.T, input directoryUser
 	t.Helper()
 	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
 	parsed, err := pgx.ParseConfig(dsn)
-	if dsn == "" || err != nil || !strings.HasPrefix(input.Database, "organization_test_") || parsed.Host != "127.0.0.1" {
+	if dsn == "" || err != nil || !strings.HasPrefix(input.Database, "organization_test_") || !isLoopbackFixture(parsed) {
 		t.Fatal("explicit disposable loopback organization fixture required")
 	}
 	pool, err := database.Connect(t.Context(), database.Config{DSN: dsn, MaxConns: 2, Configure: func(config *database.PoolConfig) error {

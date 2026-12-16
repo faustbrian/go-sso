@@ -228,6 +228,34 @@ func installConcurrentMigrations(t *testing.T, ctx context.Context, backend *mig
 	}
 }
 
+// loopbackFixtureDSN returns the task-owned PostgreSQL fixture's URL. The
+// fixtures drop databases and cluster-wide roles, so the URL must name only a
+// loopback host: a fallback host would let pgx reach another cluster.
+func loopbackFixtureDSN(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
+	config, e := pgx.ParseConfig(dsn)
+	if dsn == "" || e != nil || !isLoopbackFixture(config) {
+		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated loopback PostgreSQL fixture")
+	}
+	return dsn
+}
+
+// isLoopbackFixture also checks pgx's fallbacks. pgx adds a same-host TLS
+// fallback when sslmode is unset, prefer or allow, so only a fallback to
+// another host or port is refused.
+func isLoopbackFixture(config *pgx.ConnConfig) bool {
+	if config.Host != "127.0.0.1" {
+		return false
+	}
+	for _, fallback := range config.Fallbacks {
+		if fallback.Host != config.Host || fallback.Port != config.Port {
+			return false
+		}
+	}
+	return true
+}
+
 // dropOwnedDatabase removes a task-owned database and the cluster-wide roles
 // its migrations created, even after the test failed, timed out or left
 // connections open. It uses a fresh connection and context, because the
@@ -260,10 +288,7 @@ func newOrgFixture(t *testing.T, additions ...migrations.Source) *orgFixture {
 
 func newOrgFixtureWithIdentities(t *testing.T, tenants []identity.TenantID, users []identity.UserID, additions ...migrations.Source) *orgFixture {
 	t.Helper()
-	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated PostgreSQL fixture")
-	}
+	dsn := loopbackFixtureDSN(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	admin, e := pgx.Connect(ctx, dsn)
