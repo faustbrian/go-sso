@@ -228,6 +228,32 @@ func installConcurrentMigrations(t *testing.T, ctx context.Context, backend *mig
 	}
 }
 
+// dropOwnedDatabase removes a task-owned database and the cluster-wide roles
+// its migrations created, even after the test failed, timed out or left
+// connections open. It uses a fresh connection and context, because the
+// test's own may be dead, and WITH (FORCE) terminates leftover backends, so a
+// pool that did not close cannot leak the database or the roles into the next
+// fixture.
+func dropOwnedDatabase(t *testing.T, dsn, name string, roles ...string) {
+	t.Helper()
+	cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	admin, e := pgx.Connect(cleanup, dsn)
+	if e != nil {
+		t.Error("owned database cleanup could not connect", e)
+		return
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+	if _, e := admin.Exec(cleanup, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); e != nil {
+		t.Error("owned database cleanup failed", e)
+	}
+	for _, role := range roles {
+		if _, e := admin.Exec(cleanup, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize()); e != nil {
+			t.Error("owned role cleanup failed", role, e)
+		}
+	}
+}
+
 func newOrgFixture(t *testing.T, additions ...migrations.Source) *orgFixture {
 	return newOrgFixtureWithIdentities(t, nil, nil, additions...)
 }
@@ -256,23 +282,13 @@ func newOrgFixtureWithIdentities(t *testing.T, tenants []identity.TenantID, user
 	name := "organization_test_" + strings.ReplaceAll(string(id), "-", "_")
 	quoted := pgx.Identifier{name}.Sanitize()
 	if _, e = admin.Exec(ctx, "CREATE DATABASE "+quoted); e != nil {
+		_ = admin.Close(ctx)
 		t.Fatal("isolated database creation failed")
 	}
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, e := admin.Exec(cleanup, "DROP DATABASE "+quoted); e != nil {
-			t.Error("owned database cleanup failed")
-		}
-		// The fixture requires a task-owned cluster: audit's fixed roles are
-		// cluster-wide, so remove them only after this fixture database is gone.
-		for _, role := range []string{"audit_writer", "audit_reader", "audit_retention"} {
-			if _, e := admin.Exec(cleanup, "DROP ROLE "+pgx.Identifier{role}.Sanitize()); e != nil {
-				t.Error("owned audit role cleanup failed")
-			}
-		}
-		_ = admin.Close(cleanup)
-	})
+	_ = admin.Close(ctx)
+	// The fixture requires a task-owned cluster: audit's fixed roles are
+	// cluster-wide, so remove them only after this fixture database is gone.
+	t.Cleanup(func() { dropOwnedDatabase(t, dsn, name, "audit_writer", "audit_reader", "audit_retention") })
 	config, e := pgx.ParseConfig(dsn)
 	if e != nil {
 		t.Fatal("invalid isolated DSN")

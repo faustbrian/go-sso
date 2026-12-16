@@ -3,9 +3,11 @@
 package postgres_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	capabilitypg "github.com/faustbrian/go-capability/postgres/identity"
 	riskpg "github.com/faustbrian/go-identity/risk/postgres"
 	migrations "github.com/faustbrian/go-migrations/v3"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestMigrationBundleRefusesNoTransactionMigration(t *testing.T) {
@@ -102,5 +105,43 @@ func TestNativeCapabilityConcurrentIndexInstallsValid(t *testing.T) {
  WHERE n.nspname = 'public' AND c.relname = 'capability_privacy_download_supersession_candidates'`).Scan(&valid)
 	if err != nil || !valid {
 		t.Fatal("the capability's concurrent index is missing or invalid", err)
+	}
+}
+
+func TestDropOwnedDatabaseSurvivesOpenConnectionsAndMissingRoles(t *testing.T) {
+	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated PostgreSQL fixture")
+	}
+	ctx := t.Context()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal("isolated PostgreSQL unavailable", err)
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+	suffix := strings.ToLower(strings.ReplaceAll(string(commandID(t)), "-", "_"))
+	name, role := "sso_drop_test_"+suffix, "sso_drop_role_"+suffix
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Database = name
+	leaked, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = leaked.Close(context.Background()) }()
+
+	dropOwnedDatabase(t, dsn, name, role, "sso_drop_role_never_created_"+suffix)
+
+	var databases, roles int
+	if err := admin.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_database WHERE datname=$1), (SELECT count(*) FROM pg_roles WHERE rolname=$2)`, name, role).Scan(&databases, &roles); err != nil || databases != 0 || roles != 0 {
+		t.Fatal("an open connection leaked the owned database or its role", databases, roles, err)
 	}
 }

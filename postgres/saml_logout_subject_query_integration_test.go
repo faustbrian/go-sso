@@ -166,9 +166,17 @@ func samlSubjectQueryDatabase(t *testing.T, ctx context.Context) *pgx.Conn {
 		t.Fatal("create disposable query database", err)
 	}
 	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		// A fresh connection and WITH (FORCE) keep a failed test's open
+		// connections from leaking the database into the next fixture.
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		if _, err := admin.Exec(cleanup, "DROP DATABASE "+quoted); err != nil {
+		owner, err := pgx.Connect(cleanup, dsn)
+		if err != nil {
+			t.Error("connect to drop disposable query database", err)
+			return
+		}
+		defer func() { _ = owner.Close(context.Background()) }()
+		if _, err := owner.Exec(cleanup, "DROP DATABASE IF EXISTS "+quoted+" WITH (FORCE)"); err != nil {
 			t.Error("drop disposable query database", err)
 		}
 	})
