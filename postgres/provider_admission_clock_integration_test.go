@@ -146,3 +146,18 @@ func TestNativeProviderCredentialsRotateToleratesTrailingDatabaseClock(t *testin
 		t.Fatal("a database clock trailing the application clock denied credential rotation in Work", err)
 	}
 }
+
+func TestNativeProviderEnableToleratesTrailingDatabaseClock(t *testing.T) {
+	app := appClockAhead{lag: 100 * time.Millisecond}
+	x := newProviderEnableFixtureWith(t, "org-test-basic", func(f *orgFixture, config *ssopg.ProviderServiceConfig) {
+		config.Clock, config.Sessions = app, trailingClockSessions(t, f, app)
+	})
+	binding, err := x.request.CredentialCheckpoint.Bindings()
+	if err != nil || binding.ExpiresAt.Sub(binding.ObservedAt) > 20*time.Second {
+		t.Fatal("the credential checkpoint exceeds its observation span", err)
+	}
+	enabled, err := x.service.ProviderEnable(x.f.ctx, x.request)
+	if err != nil || !enabled.Provider.Enabled {
+		t.Fatal("a database clock trailing the application clock denied provider enablement", err)
+	}
+}

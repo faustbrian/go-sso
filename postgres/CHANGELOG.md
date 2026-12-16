@@ -8,6 +8,10 @@
   against the application clock that stamped them; database time still bounds
   deadlines.
 
+- Fixed: provider enablement no longer rejects its credential checkpoint as
+  invalid input when the database clock trails the application clock. The
+  checkpoint's expiry is bounded on the database clock it was observed on.
+
 - Opt in to advancing and finishing a native SCIM directory source pass.
   Keep the original Users and Groups inventory, deadline and page ownership
   through restart, exact replay and cancellation. Ordinary mixed synchronization

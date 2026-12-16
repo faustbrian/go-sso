@@ -170,7 +170,7 @@ func withAuthenticatedProtocolProviderCredential(ctx context.Context, crypto *en
 
 func (p *ProviderContributor) prepareEnable(ctx context.Context) error {
 	s, e := p.service, p.enable
-	if p.admission.verified.Before(e.credential.ObservedAt) || p.admission.verified.Before(e.proof.ObservedAt) {
+	if !p.admission.enableObservationsOrdered(e.credential.ObservedAt, e.proof.ObservedAt) {
 		return sso.ErrForbidden
 	}
 	for _, until := range []time.Time{e.credential.ExpiresAt, e.proof.ExpiresAt} {

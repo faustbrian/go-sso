@@ -180,6 +180,30 @@ type providerAdmission struct {
 	clock clock.Clock
 }
 
+// credentialCheckpointWindow returns the observation window of a credential
+// checkpoint observed at a.verified, with cutoff as the latest expiry. The
+// checkpoint's span is measured from that database time, so its expiry is
+// bounded on the same clock: cutoff derives from the application clock and,
+// with a trailing database clock, would exceed the 20-second observation the
+// checkpoint permits.
+func (a providerAdmission) credentialCheckpointWindow(cutoff time.Time) (observed, expires time.Time) {
+	if bound := a.verified.Add(providerCredentialCheckpointSpan); bound.Before(cutoff) {
+		cutoff = bound
+	}
+	return a.verified, cutoff.UTC().Truncate(time.Microsecond)
+}
+
+// enableObservationsOrdered reports whether a credential checkpoint observed
+// at database time and a domain proof observed on the application clock both
+// precede this admission, each compared on the clock that stamped it.
+func (a providerAdmission) enableObservationsOrdered(credentialObserved, proofObserved time.Time) bool {
+	return a.clock != nil && !a.verified.Before(credentialObserved) && !a.clock.Now().Before(proofObserved)
+}
+
+// providerCredentialCheckpointSpan is the longest observation a credential
+// checkpoint may cover; sso.NewCredentialCheckpoint refuses a longer one.
+const providerCredentialCheckpointSpan = 20 * time.Second
+
 // sessionValid reports whether the admitted session is still valid now on the
 // application clock that accepted it.
 func (a providerAdmission) sessionValid() bool {
