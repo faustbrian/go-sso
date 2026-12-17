@@ -169,7 +169,7 @@ func (s *ProviderLoginService) requireProviderLoginBrowserForAction(flow session
 	// there before the flow committed. A consumer's clock, or database time,
 	// cannot order that stamp, so this check judges only the ExpiresAt
 	// deadline, within identity.MaximumStampLead of the stamp.
-	at, err := identity.DeadlineInstant(now, b.IssuedAt)
+	at, err := flow.DeadlineInstant(now)
 	if err != nil {
 		return identity.ForbiddenError{}
 	}

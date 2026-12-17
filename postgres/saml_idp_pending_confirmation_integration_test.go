@@ -103,3 +103,48 @@ FROM sso_providers.saml_idp_confirmations WHERE tenant_id=$1 AND confirmation_id
 		t.Fatal("expired attempt altered original pending custody", err)
 	}
 }
+
+// The application clock stamps a pending IdP-initiated arrival and may lead
+// the database clock. Insert, read and completion must all admit an arrival
+// stamped 100ms ahead of clock_timestamp(), and the stored completion must
+// not precede it.
+func TestNativeSAMLIDPPendingAdmitsAnArrivalStampedAheadOfTheDatabase(t *testing.T) {
+	x := newNativeSAMLIDPAdmissionFixture(t)
+	f := x.enable.f
+	installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationMigrationSource{Version: 394})
+	tenant, org, provider := string(x.enable.proof.TenantID), string(x.profile.OrganizationID), string(x.profile.ProviderID)
+	arrival := samlIDPMigrationCommandBytes(t, f, x.enable.proof.TenantID, "identity.sso.saml-idp-prepare")
+	completion := samlIDPMigrationCommandBytes(t, f, x.enable.proof.TenantID, "identity.sso.saml-idp-init")
+	var dbNow time.Time
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT clock_timestamp()`).Scan(&dbNow); err != nil {
+		t.Fatal(err)
+	}
+	issued := dbNow.Add(100 * time.Millisecond).UTC().Truncate(time.Microsecond)
+	expires := issued.Add(time.Minute)
+	sealed, browser, form := []byte{4}, [32]byte{1}, [32]byte{2}
+	args := []any{tenant, arrival, org, provider, "owner", sealed, int64(1), browser[:], form[:], issued, expires, completion}
+	if tag, err := f.pool.Raw().Exec(f.ctx, ssopg.SAMLIDPInsertPendingForTest, args[:11]...); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("insert denied an arrival stamped 100ms ahead of the database", err)
+	}
+	rows, err := f.pool.Raw().Query(f.ctx, ssopg.SAMLIDPReadPendingForTest, tenant, arrival)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for rows.Next() {
+		read++
+	}
+	rows.Close()
+	if rows.Err() != nil || read != 1 {
+		t.Fatal("confirmation read hid an arrival stamped 100ms ahead of the database", read, rows.Err())
+	}
+	tag, err := f.pool.Raw().Exec(f.ctx, ssopg.SAMLIDPCompletePendingForTest, args...)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("completion denied an arrival stamped 100ms ahead of the database", err)
+	}
+	var stored bool
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT completed_at>=issued_at AND completed_at<expires_at FROM sso_providers.saml_idp_confirmations WHERE tenant_id=$1 AND confirmation_id=$2`,
+		tenant, arrival).Scan(&stored); err != nil || !stored {
+		t.Fatal("completion stored a time before the arrival", err)
+	}
+}

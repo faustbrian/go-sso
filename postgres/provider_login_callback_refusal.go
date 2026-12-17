@@ -91,11 +91,7 @@ func (p *providerLoginCallbackPhase) restorePreparationRefusal(ctx context.Conte
 		clear(refused.Terminal)
 		return false, err
 	}
-	now := p.service.router.config.Clock.Now().UTC()
-	row := p.found.Row
-	if refused.ObservedAt.Before(row.IssuedAt) || refused.ObservedAt.After(p.found.ObservedAt) ||
-		!providerLoginStampsOrdered(refused.RefusedAt, refused.ObservedAt) || refused.RefusedAt.After(now) || !refused.RefusedAt.Before(refused.EvidenceUntil) ||
-		refused.EvidenceUntil.After(refused.ObservedAt.Add(20*time.Second)) || refused.EvidenceUntil.After(row.ExpiresAt) {
+	if !validProviderLoginRefusalTimes(refused, p.found, p.service.router.config.Clock.Now().UTC()) {
 		clear(refused.Terminal)
 		return false, identity.ForbiddenError{}
 	}
@@ -138,3 +134,14 @@ func (p *providerLoginCallbackPhase) cleanupPreparationRefusal(ctx context.Conte
 
 var _ kernel.SSOOIDCPreparationRefusalContributor = (*providerLoginCallbackPhase)(nil)
 var _ kernel.SSOOAuth2PreparationRefusalContributor = (*providerLoginCallbackPhase)(nil)
+
+// validProviderLoginRefusalTimes matches a restored refusal to its callback.
+// The database stamped ObservedAt and the transaction; the application clock
+// stamped RefusedAt and reads now. RefusedAt may therefore trail ObservedAt by
+// at most identity.MaximumStampLead; every other comparison stays on one clock.
+func validProviderLoginRefusalTimes(refused providerLoginCallbackRefusal, found providerLoginCallbackLookup, now time.Time) bool {
+	row := found.Row
+	return !refused.ObservedAt.Before(row.IssuedAt) && !refused.ObservedAt.After(found.ObservedAt) &&
+		providerLoginStampsOrdered(refused.RefusedAt, refused.ObservedAt) && !refused.RefusedAt.After(now) && refused.RefusedAt.Before(refused.EvidenceUntil) &&
+		!refused.EvidenceUntil.After(refused.ObservedAt.Add(20*time.Second)) && !refused.EvidenceUntil.After(row.ExpiresAt)
+}

@@ -182,7 +182,7 @@ func (v verifiedPOSTResponseData) signedAssertionIssuedAt() (time.Time, error) {
 // Unsolicited, encrypted, non-bearer, and failure response profiles are denied.
 func (p POSTResponseProfile) Validate(ctx context.Context, input POSTResponseInput) (VerifiedPOSTResponse, error) {
 	if ctx == nil || len(p.signing) == 0 || !validSAMLID(input.RequestID) || !validSAMLTime(input.IssuedAt) ||
-		!validSAMLTime(input.Now) || !validSAMLTime(input.ExpiresAt) || !requestLive(input.Now, input.IssuedAt, input.ExpiresAt) {
+		!validSAMLTime(input.Now) || !validSAMLTime(input.ExpiresAt) || !requestLiveAt(input.Now, input.IssuedAt, input.ExpiresAt) {
 		return VerifiedPOSTResponse{}, ErrInvalidInput
 	}
 	evidence, err := p.validatePOSTResponse(ctx, input.SAMLResponse, postResponseBinding{

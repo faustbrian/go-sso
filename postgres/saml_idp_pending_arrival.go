@@ -211,7 +211,7 @@ func classifySAMLIDPPendingArrivalRow(a samlIDPPendingArrival, row samlIDPPendin
 	var zeroCommand [16]byte
 	if err != nil || len(row.CompletionCommand) != 16 || bytes.Equal(row.CompletionCommand, zeroCommand[:]) || bytes.Equal(row.CompletionCommand, command) ||
 		!validSAMLReplayTime(*row.CompletedAt) || row.CompletedAt.Nanosecond()%1000 != 0 ||
-		!samlIDPPendingCompletedWithin(*row.CompletedAt, a) ||
+		row.CompletedAt.Before(a.IssuedAt) || !row.CompletedAt.Before(a.ExpiresAt) ||
 		row.Envelope != nil || row.KeyVersion != nil || row.BrowserDigest != nil || row.FormDigest != nil {
 		return kernel.RecoveryUnknown
 	}
@@ -223,13 +223,4 @@ func samlIDPPendingArrivalFailure(ctx context.Context) error {
 		return err
 	}
 	return identity.UnavailableError{}
-}
-
-// samlIDPPendingCompletedWithin reports whether a completion the database
-// clock stamped falls within a pending arrival the application clock stamped:
-// it may trail IssuedAt by at most identity.MaximumStampLead and must precede
-// ExpiresAt.
-func samlIDPPendingCompletedWithin(completed time.Time, a samlIDPPendingArrival) bool {
-	_, live := providerLoginLiveAt(completed, a.IssuedAt, a.ExpiresAt)
-	return live
 }

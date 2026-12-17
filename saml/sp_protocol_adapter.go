@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	identity "github.com/faustbrian/go-identity"
 	"github.com/faustbrian/go-sso"
 )
 
@@ -54,7 +55,7 @@ func NewSPProtocolAdapter(config SPProtocolAdapterConfig) (*SPProtocolAdapter, e
 	now := config.Clock.Now()
 	generation, err := config.Transaction.ValidateAt(now)
 	if err != nil || generation != config.CredentialGeneration || config.Transaction.Protocol != "saml" ||
-		!validSAMLTime(config.Request.IssuedAt) || !requestLive(now, config.Request.IssuedAt, config.CapabilityExpiresAt) {
+		!validSAMLTime(config.Request.IssuedAt) || !requestLiveAt(now, config.Request.IssuedAt, config.CapabilityExpiresAt) {
 		return nil, ErrInvalidInput
 	}
 	redirect, response, transaction := config.RedirectProfile, config.ResponseProfile, config.Transaction
@@ -190,7 +191,7 @@ func (a *SPProtocolAdapter) validAt(ctx context.Context, now time.Time) error {
 		return err
 	}
 	generation, err := a.config.Transaction.ValidateAt(now)
-	if err != nil || generation != a.config.CredentialGeneration || !requestLive(now, a.config.Request.IssuedAt, a.deadline) {
+	if err != nil || generation != a.config.CredentialGeneration || !requestLiveAt(now, a.config.Request.IssuedAt, a.deadline) {
 		return ErrInvalidInput
 	}
 	return nil
@@ -225,3 +226,12 @@ func (SPProtocolAdapter) LogValue() slog.Value {
 }
 func (SPProtocolAdapter) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
 func (SPProtocolAdapter) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
+
+// requestLiveAt judges an original request the coordinator stamped on another
+// clock, such as database time: IssuedAt may lead now by at most
+// identity.MaximumStampLead and deadline is judged at the later of the two.
+// It is per module: submodules pin the root module by pseudo-version.
+func requestLiveAt(now, issuedAt, deadline time.Time) bool {
+	at, err := identity.DeadlineInstant(now, issuedAt)
+	return err == nil && at.Before(deadline)
+}

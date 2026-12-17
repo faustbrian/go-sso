@@ -18,8 +18,12 @@ func exactSAMLIDPPendingConfirmationScope(feature kernel.FeatureRegistration, li
 // Read the clock only after locking the exact pending identity: UPDATE target
 // expressions alone can be evaluated before waiting for a row lock. One instant
 // then fences the original cutoff and stamps the retained completion. The
-// application clock stamped issued_at, so completeSAMLIDPPendingConfirmation
-// bounds that stamp's lead on database time before this statement runs.
+// application clock stamped issued_at, which database time may trail by up to
+// identity.MaximumStampLead (completeSAMLIDPPendingConfirmation bounds that
+// lead first). The completion is therefore stamped and fenced at
+// GREATEST(clock_timestamp(), issued_at): it is never stored before issued_at,
+// as the table's CHECK requires, and the expiry is never judged earlier than
+// database time.
 const completeSAMLIDPPendingConfirmationSQL = `WITH locked_pending AS MATERIALIZED (
  SELECT tenant_id,confirmation_id FROM sso_providers.saml_idp_confirmations
  WHERE tenant_id=$1 AND confirmation_id=$2 FOR UPDATE
@@ -27,7 +31,7 @@ const completeSAMLIDPPendingConfirmationSQL = `WITH locked_pending AS MATERIALIZ
  SELECT tenant_id,confirmation_id,clock_timestamp() AS completed_at FROM locked_pending
 )
 UPDATE sso_providers.saml_idp_confirmations AS pending
-SET completion_command_id=$12,completed_at=completion.completed_at,
+SET completion_command_id=$12,completed_at=GREATEST(completion.completed_at,pending.issued_at),
  binding_envelope=NULL,confirmation_key_version=NULL,browser_digest=NULL,form_digest=NULL
 FROM completion
 WHERE pending.tenant_id=completion.tenant_id AND pending.confirmation_id=completion.confirmation_id
@@ -35,7 +39,7 @@ WHERE pending.tenant_id=completion.tenant_id AND pending.confirmation_id=complet
  AND pending.binding_envelope=$6 AND pending.confirmation_key_version=$7 AND pending.browser_digest=$8 AND pending.form_digest=$9
  AND pending.issued_at=$10::timestamptz AND pending.expires_at=$11::timestamptz
  AND pending.completed_at IS NULL AND pending.completion_command_id IS NULL
- AND completion.completed_at<$11::timestamptz`
+ AND GREATEST(completion.completed_at,pending.issued_at)<$11::timestamptz`
 
 func completeSAMLIDPPendingConfirmation(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, command identity.Command, a samlIDPPendingArrival) error {
 	if err := w.RequireFeatureCommand(ctx, owner, command); err != nil {

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	identity "github.com/faustbrian/go-identity"
 	"github.com/faustbrian/go-identity/oauth"
 	"github.com/faustbrian/go-sso"
 )
@@ -139,7 +140,7 @@ func New(cfg Config) (*Service, error) {
 	var attempt *atomic.Bool
 	if cfg.Callback != nil {
 		c := *cfg.Callback
-		if cfg.KeySet == nil || c.UseSecrets == nil || c.AcceptTokens == nil || !callbackLive(now, c.ObservedAt, c.ValidUntil) || c.ValidUntil.After(c.ObservedAt.Add(20*time.Second)) ||
+		if cfg.KeySet == nil || c.UseSecrets == nil || c.AcceptTokens == nil || !callbackLiveAt(now, c.ObservedAt, c.ValidUntil) || c.ValidUntil.After(c.ObservedAt.Add(20*time.Second)) ||
 			c.ValidUntil.After(cfg.CapabilityExpiresAt) {
 			return nil, sso.ErrInvalidInput
 		}
@@ -247,7 +248,7 @@ func (s *Service) completeParsed(ctx context.Context, parsed oauth.QueryCallback
 }
 
 func (s *Service) admittedAt(now time.Time) bool {
-	return callbackLive(now, s.cfg.Callback.ObservedAt, s.cfg.Callback.ValidUntil)
+	return callbackLiveAt(now, s.cfg.Callback.ObservedAt, s.cfg.Callback.ValidUntil)
 }
 
 func (s *Service) readCallback(ctx context.Context, callback sso.ProtocolCallback) (oauth.QueryCallback, error) {
@@ -427,3 +428,12 @@ func (Service) Format(w fmt.State, _ rune)   { _, _ = io.WriteString(w, "sso/oid
 func (Service) LogValue() slog.Value         { return slog.StringValue("sso/oidc.Service(redacted)") }
 func (Service) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
 func (Service) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+
+// callbackLiveAt judges a callback the coordinator observed on another clock,
+// such as database time: ObservedAt may lead now by at most
+// identity.MaximumStampLead and ValidUntil is judged at the later of the two.
+// It is per module: submodules pin the root module by pseudo-version.
+func callbackLiveAt(now, observedAt, validUntil time.Time) bool {
+	at, err := identity.DeadlineInstant(now, observedAt)
+	return err == nil && at.Before(validUntil)
+}

@@ -67,9 +67,7 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallbackRateSource(ctx contex
 	}
 	// Restoring the protected original is read-only and cannot renew the
 	// callback lookup's bounded observation or the original transaction expiry.
-	// The database stamped found.ObservedAt; now is the application clock.
-	now := s.start.router.config.Clock.Now().UTC()
-	if _, live := providerLoginLiveAt(now, found.ObservedAt, earlierLoginTime(found.ObservedAt.Add(20*time.Second), original.Expires)); !live {
+	if !samlCallbackRateSourceTimely(s.start.router.config.Clock.Now().UTC(), found.ObservedAt, original.Expires) {
 		return out, sso.ErrForbidden
 	}
 	if err := ctx.Err(); err != nil {
@@ -79,4 +77,12 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallbackRateSource(ctx contex
 		ProviderID: request.ProviderID, FlowID: flowID, TransactionID: string(found.Binding.Metadata.CallbackCommand),
 		Lifetime: found.Row.ExpiresAt.Sub(found.Row.IssuedAt),
 	}, nil
+}
+
+// samlCallbackRateSourceTimely judges the callback lookup's bounded
+// observation and the original expiry on the application clock. The database
+// stamped observedAt, so now never orders it (providerLoginLiveAt).
+func samlCallbackRateSourceTimely(now, observedAt, originalExpires time.Time) bool {
+	_, live := providerLoginLiveAt(now, observedAt, earlierLoginTime(observedAt.Add(20*time.Second), originalExpires))
+	return live
 }

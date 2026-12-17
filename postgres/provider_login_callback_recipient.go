@@ -116,12 +116,10 @@ func (s *ProviderLoginService) readLinkedProviderRecipient(ctx context.Context, 
 		return providerLoginCallbackRecipient{}, err
 	}
 	now := s.router.config.Clock.Now().UTC()
-	// The database stamped original.Issued; now is the application clock.
-	at, live := providerLoginLiveAt(now, original.Issued, original.Expires)
 	if original.Command.TenantID != s.config.TenantID || original.Proof.TenantID != s.config.TenantID ||
 		original.Organization.TenantID != s.config.TenantID || original.Organization.OrganizationID != original.Proof.OrganizationID ||
 		original.Organization.Version == 0 || original.Organization.CredentialVersion == 0 ||
-		!live || subject == "" || !at.Before(proofExpires) {
+		!linkedProviderRecipientTimely(now, original, proofExpires) || subject == "" {
 		return providerLoginCallbackRecipient{}, sso.ErrForbidden
 	}
 	return s.router.readLinkedRecipient(ctx, s.directory, linkedRecipientRequest{
@@ -246,4 +244,14 @@ func (s *ProviderLoginService) checkLinkedProviderRecipientContext(ctx context.C
 		return sso.ErrForbidden
 	}
 	return ctx.Err()
+}
+
+// linkedProviderRecipientTimely judges the original transaction on the
+// application clock. The database stamped original.Issued, so now never
+// orders it: it may lead now by identity.MaximumStampLead, and both the
+// transaction expiry and the identity proof expiry are judged at the
+// returned instant.
+func linkedProviderRecipientTimely(now time.Time, original providerLoginStartInput, proofExpires time.Time) bool {
+	at, live := providerLoginLiveAt(now, original.Issued, original.Expires)
+	return live && at.Before(proofExpires)
 }

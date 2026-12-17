@@ -59,10 +59,8 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 	if found.ObservedAt.IsZero() {
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
-	deadline := earlierLoginTime(found.ObservedAt.Add(20*time.Second), found.Row.ExpiresAt)
-	// The database stamped found.ObservedAt; the application clock reads now.
 	now := s.router.config.Clock.Now().UTC()
-	at, live := providerLoginLiveAt(now, found.ObservedAt, deadline)
+	at, deadline, live := samlCallbackAdmissionWindow(now, found)
 	if !live {
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
@@ -258,4 +256,14 @@ func validSAMLResponseEvidence(e SAMLVerifiedResponse, now time.Time) bool {
 	}
 	_, err := samlReplayRetainUntil(now, e.AssertionExpiresAt)
 	return err == nil
+}
+
+// samlCallbackAdmissionWindow bounds a SAML callback by the lookup's 20s
+// observation window and the transaction expiry. The database stamped
+// found.ObservedAt while now is the application clock, so now never orders it
+// (providerLoginLiveAt); at is the instant the deadline was judged at.
+func samlCallbackAdmissionWindow(now time.Time, found providerLoginCallbackLookup) (at, deadline time.Time, live bool) {
+	deadline = earlierLoginTime(found.ObservedAt.Add(20*time.Second), found.Row.ExpiresAt)
+	at, live = providerLoginLiveAt(now, found.ObservedAt, deadline)
+	return at, deadline, live
 }

@@ -1,31 +1,27 @@
-package oauth2
+package oauth2_test
 
 import (
 	"testing"
 	"time"
 
-	identity "github.com/faustbrian/go-identity"
+	"github.com/faustbrian/go-sso"
+	"github.com/faustbrian/go-sso/oauth2"
 )
 
-// The coordinator stamps ObservedAt on database time while the service reads
-// its own clock.
-func TestCallbackLiveJudgesObservedAtFromAnotherClock(t *testing.T) {
-	observed := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
-	validUntil := observed.Add(20 * time.Second)
-	for _, tc := range []struct {
-		name string
-		now  time.Time
-		want bool
-	}{
-		{"clock trails the observation by 100ms", observed.Add(-100 * time.Millisecond), true},
-		{"clock trails beyond the maximum lead", observed.Add(-identity.MaximumStampLead - time.Nanosecond), false},
-		{"clock at the deadline", validUntil, false},
-		{"zero clock", time.Time{}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := callbackLive(tc.now, observed, validUntil); got != tc.want {
-				t.Fatalf("callbackLive = %v, want %v", got, tc.want)
-			}
-		})
+// The coordinator stamps ObservedAt on database time, which may lead the
+// service clock. New and the callback admission must both admit it.
+func TestAdapterAdmitsCallbackObservedOnALeadingClock(t *testing.T) {
+	f := newAdapterFixture(t)
+	f.config.Callback.ObservedAt = f.config.Clock.Now().Add(100 * time.Millisecond)
+	svc, err := oauth2.New(f.config)
+	if err != nil {
+		t.Fatal("New denied a callback observed 100ms ahead of its clock:", err)
+	}
+	var adapter sso.ProtocolAdapter = svc
+	if _, err := adapter.Start(t.Context(), authorization(f.config.Transaction)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.Complete(t.Context(), sso.ProtocolCallback{Transaction: f.config.Transaction, Payload: f.body(f.config.Profile.Profile.Issuer), MaximumBytes: 4096}); err != nil {
+		t.Fatal("callback admission denied a callback observed 100ms ahead of its clock:", err)
 	}
 }

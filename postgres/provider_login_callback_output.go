@@ -493,7 +493,7 @@ func (p *providerLoginCallbackPhase) checkRestoredSession(record session.Session
 	credential := account.Credential.Credential
 	if err != nil || spec.TenantID != p.found.Row.TenantID || spec.UserID != account.Account.UserID || spec.Audience != p.policy.Audience ||
 		spec.Authentication.ProofVersion != p.found.Row.ProviderVersion || spec.Authentication.CredentialID != string(credential.ID) || spec.Authentication.CredentialVersion != credential.Version ||
-		!providerLoginStampsOrdered(spec.IssuedAt, output.ObservedAt) || !spec.Authentication.Proof.ExpiresAt.Equal(output.ValidUntil) || output.ValidUntil.After(flow.Binding.ExpiresAt) {
+		!restoredProviderLoginSessionTimes(spec, output) || output.ValidUntil.After(flow.Binding.ExpiresAt) {
 		return identity.ForbiddenError{}
 	}
 	remember, err := spec.Remember.Bindings()
@@ -514,4 +514,12 @@ func (p *providerLoginCallbackPhase) checkRestoredSession(record session.Session
 		return identity.ForbiddenError{}
 	}
 	return nil
+}
+
+// restoredProviderLoginSessionTimes matches a restored session to its sealed
+// output. The application clock stamped the session's IssuedAt and the
+// database stamped the output's ObservedAt, so IssuedAt may trail it by at
+// most identity.MaximumStampLead.
+func restoredProviderLoginSessionTimes(spec session.SessionSpec, output providerLoginCallbackOutput) bool {
+	return providerLoginStampsOrdered(spec.IssuedAt, output.ObservedAt) && spec.Authentication.Proof.ExpiresAt.Equal(output.ValidUntil)
 }

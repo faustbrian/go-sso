@@ -6,16 +6,13 @@
   clock trails the database clock. The callback verifier, linked recipient
   read, SAML callback admission and rate source, restored session and
   refusal checks, and the token vault judge the database-stamped transaction
-  and callback observation through identity.DeadlineInstant. IdP-initiated
-  SAML arrivals stamped on the application clock are judged on database time
-  the same way when they are written, read and completed. The member-link
-  start and payload checks judge the original session's application stamps
-  on database time the same way.
-
-- Documented: ProviderLoginConfig.Capability.Crypto.Skew must be at least
-  identity.MaximumStampLead. The callback grant's NotBefore is the
-  database-stamped login transaction time and is verified on the
-  application clock.
+  and callback observation through identity.DeadlineInstant. IdP-initiated SAML
+  arrivals stamped on the application clock are judged on database time the
+  same way when they are written and read. A confirmation is completed at
+  GREATEST(database time, IssuedAt), so its stored completion never precedes
+  the arrival and its expiry is never judged before database time. The
+  member-link start and payload checks judge the original session through
+  session.Session.DeadlineInstant.
 
 - Fixed: SSO login start and callback no longer deny a valid browser when the
   database clock trails the clock that issued its pre-auth flow. The browser
