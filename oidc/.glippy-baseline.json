@@ -7,6 +7,13 @@
       "message_key": "missing-cases",
       "source_fingerprint": "37eaf917fba9ab1315febfd495d8993a8388c97c5767b35ba2bf9aa468a63c0d",
       "count": 2
+    },
+    {
+      "rule_id": "context/no-background",
+      "path": "service.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "d051c73981e48b0cb0fd42065956dd0d3fd4899e83f08d12da53cee3f84be32f",
+      "count": 1
     }
   ]
 }

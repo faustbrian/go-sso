@@ -6,7 +6,7 @@ require (
 	github.com/faustbrian/go-clock v1.2.0
 	github.com/faustbrian/go-sso v0.0.0-20261114033432-ed1db895fe45
 	github.com/miekg/dns v1.1.73
-	golang.org/x/net v0.60.0
+	golang.org/x/net v0.64.0
 )
 
 require (
@@ -21,7 +21,7 @@ require (
 	github.com/faustbrian/go-password/v2 v2.0.2-0.20261015050515-4eb0fefa60ff // indirect
 	github.com/faustbrian/go-rate-limit/v2 v2.0.1-0.20261015090634-0ebce3975fe1 // indirect
 	github.com/faustbrian/go-secret-envelope/v2 v2.0.1 // indirect
-	golang.org/x/crypto v0.57.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

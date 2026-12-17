@@ -100,10 +100,24 @@
       "count": 1
     },
     {
+      "rule_id": "context/no-stored-context",
+      "path": "response_xml.go",
+      "message_key": "nostoredcontext",
+      "source_fingerprint": "ebeea16e5b316f47ac27c2fbec5fb82ac39b1938a5096bf98c8690e0f6291aa9",
+      "count": 1
+    },
+    {
       "rule_id": "nil-context",
       "path": "response_xml_test.go",
       "message_key": "nil-context",
       "source_fingerprint": "a965ae53f6218e32d171b06708d93607b9846d9ede88b710b31bd4b8c0a9acb7",
+      "count": 1
+    },
+    {
+      "rule_id": "context/no-stored-context",
+      "path": "sp_protocol_adapter.go",
+      "message_key": "nostoredcontext",
+      "source_fingerprint": "fb4fae82b47b30cda8e74c84656a7d88e6c2f36e55afa6b1ac4757e840c4a646",
       "count": 1
     },
     {
