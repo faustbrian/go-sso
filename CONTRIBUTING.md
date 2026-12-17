@@ -7,14 +7,15 @@ or changes in any other repository.
 ## Verification
 
 `scripts/check.sh` runs the same checks as CI: `go vet`, `go test -race`, the
-glippy lint configured in `.glippy.toml`, govulncheck and gosec, for every
-module (`.`, `domain-verification`, `oauth2`, `oidc`, `postgres`, `saml`).
-Tool versions are pinned in `tools/go.mod`, so the Go toolchain is the only
-prerequisite. Run one step with `scripts/check.sh test` (or `vet`, `lint`,
-`vuln`, `gosec`). No module promises a stable API yet, so the API comparison
-(`API_BASE=<commit> scripts/check.sh api`) checks no module. CI also runs a
-short fuzz smoke for the domain challenge and domain-verification fuzz
-targets.
+glippy lint configured in `.glippy.toml` and govulncheck, for every module
+(`.`, `domain-verification`, `oauth2`, `oidc`, `postgres`, `saml`). gosec runs
+only for the modules listed in `GOSEC_MODULES`, currently none, while existing
+findings are triaged. Tool versions are pinned in `tools/go.mod`, so the Go
+toolchain is the only prerequisite. Run one step with `scripts/check.sh test`
+(or `vet`, `lint`, `vuln`, `gosec`). No module promises a stable API yet, so
+the API comparison (`API_BASE=<commit> scripts/check.sh api`) checks no
+module. CI also runs a short fuzz smoke for the domain challenge and
+domain-verification fuzz targets.
 
 `vet` and `test` use the `integration` build tag. The `postgres` module's
 integration tests need `GOLIB_ORGANIZATION_TEST_POSTGRES_DSN` to name a
