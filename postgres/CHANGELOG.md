@@ -3,6 +3,12 @@
 ## Unreleased
 
 - Fixed: SSO login start and callback no longer deny a valid browser when the
+  database clock trails the clock that issued its pre-auth flow. The browser
+  check judged the flow's IssuedAt on database time; it now decides only the
+  flow's ExpiresAt deadline there, and issuance keeps the not-before check
+  on the issuing clock.
+
+- Fixed: SSO login start and callback no longer deny a valid browser when the
   application and database clocks differ by a few milliseconds in either
   direction. Each not-before check compares a time with the clock that stamped
   it, and emergency enforcement disable checks the recovery session on database

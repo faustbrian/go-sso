@@ -165,9 +165,14 @@ func (s *ProviderLoginService) requireProviderLoginBrowserForAction(flow session
 	if err != nil {
 		return identity.ForbiddenError{}
 	}
+	// The issuer stamped IssuedAt on its own application clock and checked it
+	// there before the flow committed. A consumer's clock, or database time,
+	// cannot order that stamp, so this check judges only the ExpiresAt
+	// deadline: until now reaches IssuedAt, ExpiresAt cannot have passed.
+	at := flowDeadlineInstant(now, b.IssuedAt)
 	for _, key := range c.FlowKeys {
 		digest, err := token.PreAuthDigest(key, b)
-		if err == nil && flow.Check(now, b, digest) == nil {
+		if err == nil && flow.Check(at, b, digest) == nil {
 			return nil
 		}
 	}
@@ -460,4 +465,14 @@ func earlierLoginTime(a, b time.Time) time.Time {
 		return b
 	}
 	return a
+}
+
+// flowDeadlineInstant returns the instant at which a consumer judges a
+// pre-auth flow that another clock stamped. Judging at a later instant than
+// now can only deny more, never admit a flow past its ExpiresAt deadline.
+func flowDeadlineInstant(now, issued time.Time) time.Time {
+	if now.Before(issued) {
+		return issued
+	}
+	return now
 }
