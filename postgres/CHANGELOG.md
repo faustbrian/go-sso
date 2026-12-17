@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed: SSO login start and callback no longer deny a valid browser when the
+  application and database clocks differ by a few milliseconds in either
+  direction. Each not-before check compares a time with the clock that stamped
+  it, and emergency enforcement disable checks the recovery session on database
+  time; deadlines keep database time.
+
 - Fixed: provider and SSO enforcement administration no longer deny an
   accepted session when the database clock trails the application clock. The
   session's acceptance time and the admission's evaluation time are checked
