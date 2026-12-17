@@ -67,8 +67,9 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallbackRateSource(ctx contex
 	}
 	// Restoring the protected original is read-only and cannot renew the
 	// callback lookup's bounded observation or the original transaction expiry.
+	// The database stamped found.ObservedAt; now is the application clock.
 	now := s.start.router.config.Clock.Now().UTC()
-	if now.Before(found.ObservedAt) || !now.Before(found.ObservedAt.Add(20*time.Second)) || !now.Before(original.Expires) {
+	if _, live := providerLoginLiveAt(now, found.ObservedAt, earlierLoginTime(found.ObservedAt.Add(20*time.Second), original.Expires)); !live {
 		return out, sso.ErrForbidden
 	}
 	if err := ctx.Err(); err != nil {

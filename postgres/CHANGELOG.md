@@ -2,11 +2,26 @@
 
 ## Unreleased
 
+- Fixed: SSO callbacks no longer deny a valid sign-in when the application
+  clock trails the database clock. The callback verifier, linked recipient
+  read, SAML callback admission and rate source, restored session and
+  refusal checks, and the token vault judge the database-stamped transaction
+  and callback observation through identity.DeadlineInstant. IdP-initiated
+  SAML arrivals stamped on the application clock are judged on database time
+  the same way when they are written, read and completed. The member-link
+  start and payload checks judge the original session's application stamps
+  on database time the same way.
+
+- Documented: ProviderLoginConfig.Capability.Crypto.Skew must be at least
+  identity.MaximumStampLead. The callback grant's NotBefore is the
+  database-stamped login transaction time and is verified on the
+  application clock.
+
 - Fixed: SSO login start and callback no longer deny a valid browser when the
   database clock trails the clock that issued its pre-auth flow. The browser
   check judged the flow's IssuedAt on database time; it now decides only the
-  flow's ExpiresAt deadline there through session.DeadlineInstant, refusing
-  a stamp more than session.MaximumStampLead ahead, and issuance keeps the
+  flow's ExpiresAt deadline there through identity.DeadlineInstant, refusing
+  a stamp more than identity.MaximumStampLead ahead, and issuance keeps the
   not-before check on the issuing clock.
 
 - Fixed: SSO login start and callback no longer deny a valid browser when the

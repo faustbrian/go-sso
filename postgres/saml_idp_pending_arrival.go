@@ -77,12 +77,14 @@ func (a samlIDPPendingArrival) recoveryBindings() ([]any, bool, error) {
 
 // SAMLIDPConfirmationMigrationSource fixes the five-minute original lifetime.
 // Check the SQL clock in Apply so time spent awaiting Work cannot renew it.
+// The application clock stamped issued_at, so the database clock judges only
+// the expires_at deadline; insertSAMLIDPPendingArrival bounds the stamp's lead.
 // A conflict must abort this command; there is no upsert or partial success.
 const insertSAMLIDPPendingArrivalSQL = `INSERT INTO sso_providers.saml_idp_confirmations
  (tenant_id,confirmation_id,organization_id,provider_id,user_id,binding_envelope,
  confirmation_key_version,browser_digest,form_digest,issued_at,expires_at)
 SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz,$11::timestamptz
-WHERE clock_timestamp()>=$10::timestamptz AND clock_timestamp()<$11::timestamptz`
+WHERE clock_timestamp()<$11::timestamptz`
 
 func insertSAMLIDPPendingArrival(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, command identity.Command, a samlIDPPendingArrival) error {
 	if err := w.RequireFeatureCommand(ctx, owner, command); err != nil {
@@ -90,6 +92,15 @@ func insertSAMLIDPPendingArrival(ctx context.Context, w kernel.Work, owner kerne
 	}
 	binding, feature, lifecycle, err := w.FeatureScope(owner)
 	if err != nil || binding != a.Binding || !exactSAMLIDPPendingArrivalScope(feature, lifecycle) {
+		return identity.ForbiddenError{}
+	}
+	// The application clock stamped IssuedAt; database time may trail it by
+	// at most identity.MaximumStampLead.
+	now, err := w.DatabaseTime(ctx)
+	if err != nil {
+		return err
+	}
+	if !providerLoginStampsOrdered(now, a.IssuedAt) {
 		return identity.ForbiddenError{}
 	}
 	return writeSAMLIDPPendingArrival(ctx, w.Exec, a)
@@ -200,7 +211,7 @@ func classifySAMLIDPPendingArrivalRow(a samlIDPPendingArrival, row samlIDPPendin
 	var zeroCommand [16]byte
 	if err != nil || len(row.CompletionCommand) != 16 || bytes.Equal(row.CompletionCommand, zeroCommand[:]) || bytes.Equal(row.CompletionCommand, command) ||
 		!validSAMLReplayTime(*row.CompletedAt) || row.CompletedAt.Nanosecond()%1000 != 0 ||
-		row.CompletedAt.Before(a.IssuedAt) || !row.CompletedAt.Before(a.ExpiresAt) ||
+		!samlIDPPendingCompletedWithin(*row.CompletedAt, a) ||
 		row.Envelope != nil || row.KeyVersion != nil || row.BrowserDigest != nil || row.FormDigest != nil {
 		return kernel.RecoveryUnknown
 	}
@@ -212,4 +223,13 @@ func samlIDPPendingArrivalFailure(ctx context.Context) error {
 		return err
 	}
 	return identity.UnavailableError{}
+}
+
+// samlIDPPendingCompletedWithin reports whether a completion the database
+// clock stamped falls within a pending arrival the application clock stamped:
+// it may trail IssuedAt by at most identity.MaximumStampLead and must precede
+// ExpiresAt.
+func samlIDPPendingCompletedWithin(completed time.Time, a samlIDPPendingArrival) bool {
+	_, live := providerLoginLiveAt(completed, a.IssuedAt, a.ExpiresAt)
+	return live
 }

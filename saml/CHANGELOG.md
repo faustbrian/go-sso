@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed: SP response validation and the SP protocol adapter no longer deny an
+  original request whose IssuedAt another clock stamped, such as database
+  time, when Now trails it. IssuedAt may lead Now by at most
+  identity.MaximumStampLead, and the request deadline is judged at the later
+  of the two.
+
 - Accept multiple signed audience values and audience restrictions in both
   login profiles when every restriction permits the exact configured SP
   entity ID. Preserve the existing signature, XML, binding and expiry checks.

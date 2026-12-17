@@ -493,7 +493,7 @@ func (p *providerLoginCallbackPhase) checkRestoredSession(record session.Session
 	credential := account.Credential.Credential
 	if err != nil || spec.TenantID != p.found.Row.TenantID || spec.UserID != account.Account.UserID || spec.Audience != p.policy.Audience ||
 		spec.Authentication.ProofVersion != p.found.Row.ProviderVersion || spec.Authentication.CredentialID != string(credential.ID) || spec.Authentication.CredentialVersion != credential.Version ||
-		spec.IssuedAt.Before(output.ObservedAt) || !spec.Authentication.Proof.ExpiresAt.Equal(output.ValidUntil) || output.ValidUntil.After(flow.Binding.ExpiresAt) {
+		!providerLoginStampsOrdered(spec.IssuedAt, output.ObservedAt) || !spec.Authentication.Proof.ExpiresAt.Equal(output.ValidUntil) || output.ValidUntil.After(flow.Binding.ExpiresAt) {
 		return identity.ForbiddenError{}
 	}
 	remember, err := spec.Remember.Bindings()

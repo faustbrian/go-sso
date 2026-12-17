@@ -143,7 +143,8 @@ func (c *ProviderLinkConfig) possesses(bearer authentication.BearerCredential, o
 	if err != nil {
 		return false
 	}
-	life, err := original.Lifetime(now)
+	// now may be database time; the application clock stamped the session.
+	life, err := providerLoginSessionLifetime(original, now)
 	if err != nil || !life.Fresh {
 		return false
 	}

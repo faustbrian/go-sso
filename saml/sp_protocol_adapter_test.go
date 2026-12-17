@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	identity "github.com/faustbrian/go-identity"
 	"github.com/faustbrian/go-identity/session"
 	"github.com/faustbrian/go-sso"
 )
@@ -238,7 +239,9 @@ func TestSPProtocolAdapterRejectsMismatchedConfigurationScope(t *testing.T) {
 		{"zero cutoff", func(c *SPProtocolAdapterConfig) { c.CapabilityExpiresAt = time.Time{} }},
 		{"cutoff reached", func(c *SPProtocolAdapterConfig) { c.CapabilityExpiresAt = c.Clock.Now() }},
 		{"invalid original request", func(c *SPProtocolAdapterConfig) { c.Request.ID = "" }},
-		{"future original request", func(c *SPProtocolAdapterConfig) { c.Request.IssuedAt = c.Clock.Now().Add(time.Second) }},
+		{"original request beyond the maximum stamp lead", func(c *SPProtocolAdapterConfig) {
+			c.Request.IssuedAt = c.Clock.Now().Add(identity.MaximumStampLead + time.Second)
+		}},
 		{"zero original issue time", func(c *SPProtocolAdapterConfig) { c.Request.IssuedAt = time.Time{} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -286,7 +289,7 @@ func TestSPProtocolAdapterDoesNotRenewOrReadOutsideOriginalScope(t *testing.T) {
 	if _, err := withoutSigner.Start(t.Context(), sso.ProtocolStartCommand{Transaction: config.Transaction, Provider: provider}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal("completion-only adapter unexpectedly allowed Start without signer", err)
 	}
-	for _, now := range []time.Time{config.Request.IssuedAt.Add(-time.Nanosecond), config.CapabilityExpiresAt, config.Transaction.ExpiresAt} {
+	for _, now := range []time.Time{config.Request.IssuedAt.Add(-identity.MaximumStampLead - time.Nanosecond), config.CapabilityExpiresAt, config.Transaction.ExpiresAt} {
 		config.Clock.(*spAdapterClock).now = now
 		payload := &spAdapterPayload{Reader: spAdapterForbiddenRead{t: t}}
 		if _, err := adapter.Complete(t.Context(), sso.ProtocolCallback{Transaction: config.Transaction, Payload: payload, MaximumBytes: uint64(len(encoded) + 1)}); err == nil || payload.closes != 1 {

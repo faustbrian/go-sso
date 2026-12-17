@@ -94,7 +94,7 @@ func (p *providerLoginCallbackPhase) restorePreparationRefusal(ctx context.Conte
 	now := p.service.router.config.Clock.Now().UTC()
 	row := p.found.Row
 	if refused.ObservedAt.Before(row.IssuedAt) || refused.ObservedAt.After(p.found.ObservedAt) ||
-		refused.RefusedAt.Before(refused.ObservedAt) || refused.RefusedAt.After(now) || !refused.RefusedAt.Before(refused.EvidenceUntil) ||
+		!providerLoginStampsOrdered(refused.RefusedAt, refused.ObservedAt) || refused.RefusedAt.After(now) || !refused.RefusedAt.Before(refused.EvidenceUntil) ||
 		refused.EvidenceUntil.After(refused.ObservedAt.Add(20*time.Second)) || refused.EvidenceUntil.After(row.ExpiresAt) {
 		clear(refused.Terminal)
 		return false, identity.ForbiddenError{}

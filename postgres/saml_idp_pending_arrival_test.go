@@ -166,7 +166,10 @@ func TestSAMLIDPPendingArrivalRetainsCommitEvidenceAfterTerminalErasure(t *testi
 	}
 	for _, change := range []func(*samlIDPPendingArrivalRow){
 		func(r *samlIDPPendingArrivalRow) { v := a.ExpiresAt; r.CompletedAt = &v },
-		func(r *samlIDPPendingArrivalRow) { v := a.IssuedAt.Add(-time.Microsecond); r.CompletedAt = &v },
+		func(r *samlIDPPendingArrivalRow) {
+			v := a.IssuedAt.Add(-identity.MaximumStampLead - time.Microsecond)
+			r.CompletedAt = &v
+		},
 		func(r *samlIDPPendingArrivalRow) { r.CompletionCommand = []byte("arrival-command1") },
 		func(r *samlIDPPendingArrivalRow) { r.CompletionCommand = make([]byte, 16) },
 		func(r *samlIDPPendingArrivalRow) { r.Envelope = []byte("retained-secret") },

@@ -54,7 +54,7 @@ func NewSPProtocolAdapter(config SPProtocolAdapterConfig) (*SPProtocolAdapter, e
 	now := config.Clock.Now()
 	generation, err := config.Transaction.ValidateAt(now)
 	if err != nil || generation != config.CredentialGeneration || config.Transaction.Protocol != "saml" ||
-		!validSAMLTime(config.Request.IssuedAt) || now.Before(config.Request.IssuedAt) || !now.Before(config.CapabilityExpiresAt) {
+		!validSAMLTime(config.Request.IssuedAt) || !requestLive(now, config.Request.IssuedAt, config.CapabilityExpiresAt) {
 		return nil, ErrInvalidInput
 	}
 	redirect, response, transaction := config.RedirectProfile, config.ResponseProfile, config.Transaction
@@ -190,7 +190,7 @@ func (a *SPProtocolAdapter) validAt(ctx context.Context, now time.Time) error {
 		return err
 	}
 	generation, err := a.config.Transaction.ValidateAt(now)
-	if err != nil || generation != a.config.CredentialGeneration || now.Before(a.config.Request.IssuedAt) || !now.Before(a.deadline) {
+	if err != nil || generation != a.config.CredentialGeneration || !requestLive(now, a.config.Request.IssuedAt, a.deadline) {
 		return ErrInvalidInput
 	}
 	return nil

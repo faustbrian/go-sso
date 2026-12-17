@@ -56,14 +56,20 @@ type ProviderLoginConfig struct {
 	Risk                                risk.AuthenticationAdmissionCustodyConfig
 	Coordinator                         kernel.CoordinatorConfig
 	RequestKeys                         kernel.RequestKeyConfig
-	Capability                          capabilitypg.IssuerConfig
-	CapabilityPreparation               capabilitypg.IssuancePreparationConfig
-	Envelope                            *envelope.Service
-	KeyReference                        string
-	StateKeys, PKCEKeys                 map[uint32][32]byte
-	CurrentStateKey, CurrentPKCEKey     uint32
-	AuditRetentionPolicyVersion         uint64
-	StateLifetime                       time.Duration
+
+	// Capability issues and verifies the callback grant. The grant's
+	// NotBefore is the login transaction's database-stamped IssuedAt, while
+	// Capability.Crypto's clock is the application clock, so Crypto.Skew must
+	// be at least identity.MaximumStampLead.
+	Capability capabilitypg.IssuerConfig
+
+	CapabilityPreparation           capabilitypg.IssuancePreparationConfig
+	Envelope                        *envelope.Service
+	KeyReference                    string
+	StateKeys, PKCEKeys             map[uint32][32]byte
+	CurrentStateKey, CurrentPKCEKey uint32
+	AuditRetentionPolicyVersion     uint64
+	StateLifetime                   time.Duration
 
 	// RestorableOAuth2Vault selects independently restorable new OAuth2 token
 	// deposits. Upgrade every callback worker to a v2-capable reader before

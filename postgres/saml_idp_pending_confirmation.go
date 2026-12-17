@@ -17,7 +17,9 @@ func exactSAMLIDPPendingConfirmationScope(feature kernel.FeatureRegistration, li
 
 // Read the clock only after locking the exact pending identity: UPDATE target
 // expressions alone can be evaluated before waiting for a row lock. One instant
-// then fences both the original cutoff and the retained completion timestamp.
+// then fences the original cutoff and stamps the retained completion. The
+// application clock stamped issued_at, so completeSAMLIDPPendingConfirmation
+// bounds that stamp's lead on database time before this statement runs.
 const completeSAMLIDPPendingConfirmationSQL = `WITH locked_pending AS MATERIALIZED (
  SELECT tenant_id,confirmation_id FROM sso_providers.saml_idp_confirmations
  WHERE tenant_id=$1 AND confirmation_id=$2 FOR UPDATE
@@ -33,7 +35,7 @@ WHERE pending.tenant_id=completion.tenant_id AND pending.confirmation_id=complet
  AND pending.binding_envelope=$6 AND pending.confirmation_key_version=$7 AND pending.browser_digest=$8 AND pending.form_digest=$9
  AND pending.issued_at=$10::timestamptz AND pending.expires_at=$11::timestamptz
  AND pending.completed_at IS NULL AND pending.completion_command_id IS NULL
- AND completion.completed_at>=$10::timestamptz AND completion.completed_at<$11::timestamptz`
+ AND completion.completed_at<$11::timestamptz`
 
 func completeSAMLIDPPendingConfirmation(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, command identity.Command, a samlIDPPendingArrival) error {
 	if err := w.RequireFeatureCommand(ctx, owner, command); err != nil {
@@ -45,6 +47,15 @@ func completeSAMLIDPPendingConfirmation(ctx context.Context, w kernel.Work, owne
 	}
 	consumed, err := w.SSOSAMLIDPConfirmationConsumption(owner)
 	if err != nil || consumed.Command != binding {
+		return identity.ForbiddenError{}
+	}
+	// Database time read now precedes the completion instant the statement
+	// stamps, so bounding the IssuedAt lead here bounds it for completed_at.
+	now, err := w.DatabaseTime(ctx)
+	if err != nil {
+		return err
+	}
+	if !providerLoginStampsOrdered(now, a.IssuedAt) {
 		return identity.ForbiddenError{}
 	}
 	return writeSAMLIDPPendingConfirmation(ctx, w.Exec, binding, a)

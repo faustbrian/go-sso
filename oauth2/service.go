@@ -44,6 +44,10 @@ type CallbackEvidence struct {
 // reserved the original one-use callback. A new Service cannot reserve a new
 // attempt. Both collaborators must be synchronous and honor cancellation.
 type CallbackCustody struct {
+	// ObservedAt is when the coordinator observed the callback, which it may
+	// stamp on another clock than Clock, such as database time. The service
+	// admits it up to identity.MaximumStampLead ahead of Clock and judges
+	// ValidUntil at the later of the two (identity.DeadlineInstant).
 	ObservedAt, ValidUntil time.Time
 	// UseSecrets borrows the exact installed client secret and retained PKCE
 	// verifier for this generation. Invoke use once before returning. The
@@ -118,8 +122,8 @@ func New(cfg Config) (*Service, error) {
 	var attempt *atomic.Bool
 	if cfg.Callback != nil {
 		callback := *cfg.Callback
-		if callback.UseSecrets == nil || callback.AcceptTokens == nil || callback.ObservedAt.IsZero() || now.Before(callback.ObservedAt) ||
-			!now.Before(callback.ValidUntil) || callback.ValidUntil.After(callback.ObservedAt.Add(20*time.Second)) || callback.ValidUntil.After(cfg.CapabilityExpiresAt) {
+		if callback.UseSecrets == nil || callback.AcceptTokens == nil || !callbackLive(now, callback.ObservedAt, callback.ValidUntil) ||
+			callback.ValidUntil.After(callback.ObservedAt.Add(20*time.Second)) || callback.ValidUntil.After(cfg.CapabilityExpiresAt) {
 			return nil, sso.ErrInvalidInput
 		}
 		cfg.Callback = &callback
@@ -230,7 +234,7 @@ func (s *Service) Complete(ctx context.Context, callback sso.ProtocolCallback) (
 }
 
 func (s *Service) admittedAt(now time.Time) bool {
-	return !now.IsZero() && !now.Before(s.config.Callback.ObservedAt) && now.Before(s.config.Callback.ValidUntil)
+	return callbackLive(now, s.config.Callback.ObservedAt, s.config.Callback.ValidUntil)
 }
 
 func (s *Service) readCallback(ctx context.Context, callback sso.ProtocolCallback) (oauth.QueryCallback, error) {

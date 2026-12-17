@@ -136,8 +136,9 @@ func (s *ProviderLoginService) validateProviderLoginTokenMetadata(p providerLogi
 			return identity.ForbiddenError{}
 		}
 	}
-	if !providerLoginTokenTime(p.ReceivedAt) || !providerLoginTokenTime(p.AccessExpiresAt) ||
-		p.ReceivedAt.Before(p.Input.IssuedAt) || !p.ReceivedAt.Before(p.Input.ExpiresAt) ||
+	// The application clock stamped ReceivedAt; the database stamped IssuedAt.
+	_, received := providerLoginLiveAt(p.ReceivedAt, p.Input.IssuedAt, p.Input.ExpiresAt)
+	if !providerLoginTokenTime(p.ReceivedAt) || !providerLoginTokenTime(p.AccessExpiresAt) || !received ||
 		!p.AccessExpiresAt.After(p.ReceivedAt) || p.AccessExpiresAt.Sub(p.ReceivedAt) > 365*24*time.Hour ||
 		p.AccessExpiresAt.Nanosecond() != p.ReceivedAt.Nanosecond() {
 		return identity.ForbiddenError{}

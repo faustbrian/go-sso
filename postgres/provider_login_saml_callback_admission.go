@@ -60,11 +60,13 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
 	deadline := earlierLoginTime(found.ObservedAt.Add(20*time.Second), found.Row.ExpiresAt)
+	// The database stamped found.ObservedAt; the application clock reads now.
 	now := s.router.config.Clock.Now().UTC()
-	if now.Before(found.ObservedAt) || !now.Before(deadline) {
+	at, live := providerLoginLiveAt(now, found.ObservedAt, deadline)
+	if !live {
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
-	ctx, cancel := context.WithTimeout(ctx, min(s.config.Coordinator.MaximumDuration, deadline.Sub(now)))
+	ctx, cancel := context.WithTimeout(ctx, min(s.config.Coordinator.MaximumDuration, deadline.Sub(at)))
 	defer cancel()
 	flow, err := s.authenticateSAMLCallbackBrowser(ctx, found, r.Browser, acs)
 	if err != nil {

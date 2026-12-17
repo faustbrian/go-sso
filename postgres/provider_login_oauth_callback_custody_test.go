@@ -126,8 +126,8 @@ func TestProviderOAuth2CallbackCustodyBorrowsOnlyOriginalUnexpiredVerifier(t *te
 		"retired key": func(m *providerLoginBindingMetadata, _ *time.Time, _ []byte) { m.PKCEKey++ },
 		"ciphertext":  func(_ *providerLoginBindingMetadata, _ *time.Time, wire []byte) { wire[len(wire)-1] ^= 1 },
 		"expiry":      func(m *providerLoginBindingMetadata, now *time.Time, _ []byte) { *now = m.Input.ExpiresAt },
-		"before issuance": func(m *providerLoginBindingMetadata, now *time.Time, _ []byte) {
-			*now = m.Input.IssuedAt.Add(-time.Nanosecond)
+		"issued beyond the maximum stamp lead": func(m *providerLoginBindingMetadata, now *time.Time, _ []byte) {
+			*now = m.Input.IssuedAt.Add(-identity.MaximumStampLead - time.Nanosecond)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

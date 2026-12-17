@@ -27,7 +27,9 @@ func (c providerLoginPayloadConfig) withOAuth2CallbackVerifier(ctx context.Conte
 
 func (c providerLoginPayloadConfig) withProtocolCallbackVerifier(ctx context.Context, metadata providerLoginBindingMetadata, now time.Time, wire []byte, use func(context.Context, []byte) error, discriminator string) error {
 	protocol, _ := providerLoginCryptoProtocol(discriminator)
-	if protocol == "" || ctx == nil || c.Envelope == nil || use == nil || metadata.Input.Protocol != discriminator || now.IsZero() || now.Before(metadata.Input.IssuedAt) || !now.Before(metadata.Input.ExpiresAt) {
+	// The database stamped IssuedAt; now is the application clock.
+	_, live := providerLoginLiveAt(now, metadata.Input.IssuedAt, metadata.Input.ExpiresAt)
+	if protocol == "" || ctx == nil || c.Envelope == nil || use == nil || metadata.Input.Protocol != discriminator || !live {
 		return identity.ForbiddenError{}
 	}
 	if err := ctx.Err(); err != nil {

@@ -298,7 +298,9 @@ func (i providerLoginMemberIntent) validate(binding identity.CommandBinding, iss
 	}
 	// The grant's second-aligned time can precede a real session issued earlier
 	// in the same second. Check the authenticated original consent instant.
-	lifetime, err := original.Lifetime(i.ConsentedAt)
+	// The database stamped ConsentedAt; the application clock stamped the
+	// original session.
+	lifetime, err := providerLoginSessionLifetime(original, i.ConsentedAt)
 	if err != nil || !lifetime.Fresh || expiresAt.After(lifetime.ExpiresAt) {
 		return identity.ForbiddenError{}
 	}

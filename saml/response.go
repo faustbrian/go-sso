@@ -109,6 +109,9 @@ func usableSAMLSigningCertificate(cert *x509.Certificate) bool {
 // value is still Base64). RequestID, IssuedAt and ExpiresAt must be taken from
 // the admitted original transaction, with Now supplied by its trusted clock;
 // the caller must enforce the form, browser correlation, route and RelayState.
+// IssuedAt may come from another clock than Now, such as database time: it may
+// lead Now by at most identity.MaximumStampLead, and ExpiresAt is judged at the
+// later of the two.
 type POSTResponseInput struct {
 	SAMLResponse string
 	RequestID    string
@@ -179,7 +182,7 @@ func (v verifiedPOSTResponseData) signedAssertionIssuedAt() (time.Time, error) {
 // Unsolicited, encrypted, non-bearer, and failure response profiles are denied.
 func (p POSTResponseProfile) Validate(ctx context.Context, input POSTResponseInput) (VerifiedPOSTResponse, error) {
 	if ctx == nil || len(p.signing) == 0 || !validSAMLID(input.RequestID) || !validSAMLTime(input.IssuedAt) ||
-		!validSAMLTime(input.Now) || !validSAMLTime(input.ExpiresAt) || input.Now.Before(input.IssuedAt) || !input.Now.Before(input.ExpiresAt) {
+		!validSAMLTime(input.Now) || !validSAMLTime(input.ExpiresAt) || !requestLive(input.Now, input.IssuedAt, input.ExpiresAt) {
 		return VerifiedPOSTResponse{}, ErrInvalidInput
 	}
 	evidence, err := p.validatePOSTResponse(ctx, input.SAMLResponse, postResponseBinding{

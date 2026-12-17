@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"time"
 
 	auth "github.com/faustbrian/go-authentication/v2"
 	"github.com/faustbrian/go-authorization/v3"
@@ -47,9 +48,11 @@ func (SAMLIDPConfirmationRequest) MarshalText() ([]byte, error) {
 
 // This observation authenticates original custody but takes no durable lock.
 // The protected Work must match and clear that exact pending row at Apply.
-const readSAMLIDPPendingConfirmationSQL = `SELECT organization_id,provider_id,user_id,binding_envelope,confirmation_key_version,browser_digest,form_digest,issued_at,expires_at
+// The application clock stamped issued_at, so database time judges only the
+// expires_at deadline here and the caller bounds the stamp's lead.
+const readSAMLIDPPendingConfirmationSQL = `SELECT organization_id,provider_id,user_id,binding_envelope,confirmation_key_version,browser_digest,form_digest,issued_at,expires_at,statement_timestamp()
 FROM sso_providers.saml_idp_confirmations WHERE tenant_id=$1 AND confirmation_id=$2 AND completed_at IS NULL
- AND issued_at<=statement_timestamp() AND expires_at>statement_timestamp()`
+ AND expires_at>statement_timestamp()`
 
 func (s *ProviderSAMLIDPArrivalService) readPendingConfirmation(ctx context.Context, req SAMLIDPConfirmationRequest) (pending samlIDPPendingArrival, original samlIDPArrivalOrigin, err error) {
 	if ctx == nil || s == nil || s.admission == nil {
@@ -69,8 +72,9 @@ func (s *ProviderSAMLIDPArrivalService) readPendingConfirmation(ctx context.Cont
 	}
 	var row samlIDPPendingArrivalRow
 	var version *int64 // retired custody has no key and cannot admit confirmation
+	var observed time.Time
 	err = s.admission.router.pool.Raw().QueryRow(ctx, readSAMLIDPPendingConfirmationSQL, string(req.TenantID), key).
-		Scan(&row.Organization, &row.Provider, &row.User, &row.Envelope, &version, &row.BrowserDigest, &row.FormDigest, &row.IssuedAt, &row.ExpiresAt)
+		Scan(&row.Organization, &row.Provider, &row.User, &row.Envelope, &version, &row.BrowserDigest, &row.FormDigest, &row.IssuedAt, &row.ExpiresAt, &observed)
 	defer func() {
 		if err != nil {
 			clear(row.Envelope)
@@ -86,7 +90,8 @@ func (s *ProviderSAMLIDPArrivalService) readPendingConfirmation(ctx context.Cont
 	}
 	if row.Provider != string(req.ProviderID) || row.Organization != string(selected.profile.Provider.OrganizationID) ||
 		row.User == "" || version == nil || *version <= 0 || *version > math.MaxUint32 || len(row.BrowserDigest) != 32 || len(row.FormDigest) != 32 ||
-		!validSAMLReplayTime(row.IssuedAt) || !validSAMLReplayTime(row.ExpiresAt) || !row.IssuedAt.Before(row.ExpiresAt) {
+		!validSAMLReplayTime(row.IssuedAt) || !validSAMLReplayTime(row.ExpiresAt) || !row.IssuedAt.Before(row.ExpiresAt) ||
+		!samlIDPPendingObservedWithin(observed, row.IssuedAt, row.ExpiresAt) {
 		return pending, original, sso.ErrForbidden
 	}
 	pending = samlIDPPendingArrival{Binding: identity.CommandBinding{TenantID: req.TenantID, UserID: identity.UserID(row.User), CommandID: id},
@@ -160,4 +165,13 @@ func authenticateSAMLIDPBrowserPair(pending samlIDPPendingArrival, key [32]byte,
 	return (subtle.ConstantTimeCompare(browserDigest[:], pending.BrowserDigest[:]) &
 		subtle.ConstantTimeCompare(formDigest[:], pending.FormDigest[:]) &
 		(1 ^ subtle.ConstantTimeCompare(b[:], f[:]))) == 1
+}
+
+// samlIDPPendingObservedWithin reports whether a pending arrival the
+// application clock stamped is live at an observation the database clock
+// read: database time may trail IssuedAt by at most identity.MaximumStampLead
+// and ExpiresAt is judged no earlier than database time.
+func samlIDPPendingObservedWithin(observed, issued, expires time.Time) bool {
+	_, live := providerLoginLiveAt(observed, issued, expires)
+	return live
 }

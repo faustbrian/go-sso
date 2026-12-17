@@ -60,8 +60,8 @@ func TestProviderLoginCallbackVerifierBorrowsOnlyMatchingOriginalSecret(t *testi
 		"retired key":         func(m *providerLoginBindingMetadata, _ *time.Time, _ []byte) { m.PKCEKey++ },
 		"ciphertext invalid":  func(_ *providerLoginBindingMetadata, _ *time.Time, wire []byte) { wire[len(wire)-1] ^= 1 },
 		"exclusive expiry":    func(m *providerLoginBindingMetadata, clock *time.Time, _ []byte) { *clock = m.Input.ExpiresAt },
-		"before issuance": func(m *providerLoginBindingMetadata, clock *time.Time, _ []byte) {
-			*clock = m.Input.IssuedAt.Add(-time.Microsecond)
+		"issued beyond the maximum stamp lead": func(m *providerLoginBindingMetadata, clock *time.Time, _ []byte) {
+			*clock = m.Input.IssuedAt.Add(-identity.MaximumStampLead - time.Microsecond)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

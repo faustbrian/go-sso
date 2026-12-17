@@ -47,6 +47,10 @@ type CallbackEvidence struct {
 // of the original one-use reservation. Hooks are synchronous, must honor
 // cancellation, and must not retain the borrowed material.
 type CallbackCustody struct {
+	// ObservedAt is when the coordinator observed the callback, which it may
+	// stamp on another clock than Clock, such as database time. The service
+	// admits it up to identity.MaximumStampLead ahead of Clock and judges
+	// ValidUntil at the later of the two (identity.DeadlineInstant).
 	ObservedAt, ValidUntil time.Time
 	// UseSecrets validates current admission and borrows the exact installed
 	// client secret and decrypted PKCE verifier once for this generation.
@@ -135,8 +139,7 @@ func New(cfg Config) (*Service, error) {
 	var attempt *atomic.Bool
 	if cfg.Callback != nil {
 		c := *cfg.Callback
-		if cfg.KeySet == nil || c.UseSecrets == nil || c.AcceptTokens == nil || c.ObservedAt.IsZero() ||
-			now.Before(c.ObservedAt) || !now.Before(c.ValidUntil) || c.ValidUntil.After(c.ObservedAt.Add(20*time.Second)) ||
+		if cfg.KeySet == nil || c.UseSecrets == nil || c.AcceptTokens == nil || !callbackLive(now, c.ObservedAt, c.ValidUntil) || c.ValidUntil.After(c.ObservedAt.Add(20*time.Second)) ||
 			c.ValidUntil.After(cfg.CapabilityExpiresAt) {
 			return nil, sso.ErrInvalidInput
 		}
@@ -244,7 +247,7 @@ func (s *Service) completeParsed(ctx context.Context, parsed oauth.QueryCallback
 }
 
 func (s *Service) admittedAt(now time.Time) bool {
-	return !now.IsZero() && !now.Before(s.cfg.Callback.ObservedAt) && now.Before(s.cfg.Callback.ValidUntil)
+	return callbackLive(now, s.cfg.Callback.ObservedAt, s.cfg.Callback.ValidUntil)
 }
 
 func (s *Service) readCallback(ctx context.Context, callback sso.ProtocolCallback) (oauth.QueryCallback, error) {

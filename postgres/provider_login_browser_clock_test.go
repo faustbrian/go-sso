@@ -7,6 +7,7 @@ import (
 	"time"
 
 	authentication "github.com/faustbrian/go-authentication/v2"
+	identity "github.com/faustbrian/go-identity"
 	"github.com/faustbrian/go-identity/session"
 )
 
@@ -14,7 +15,7 @@ import (
 // judges the browser on database time must not deny the flow because the
 // database clock trails that stamp, and must still deny it once ExpiresAt has
 // passed on the clock it judges with. A stamp more than
-// session.MaximumStampLead ahead is refused.
+// identity.MaximumStampLead ahead is refused.
 func TestProviderLoginBrowserJudgesOnlyTheFlowDeadline(t *testing.T) {
 	const origin, callback = "https://app.example.test", "https://app.example.test/sso/complete"
 	remember, err := session.NewRememberPolicy(session.RememberPolicySpec{
@@ -57,7 +58,7 @@ func TestProviderLoginBrowserJudgesOnlyTheFlowDeadline(t *testing.T) {
 		admitted bool
 	}{
 		{"database trails the issuer stamp", issued.Add(-100 * time.Millisecond), true},
-		{"database trails beyond the maximum lead", issued.Add(-session.MaximumStampLead - time.Nanosecond), false},
+		{"database trails beyond the maximum lead", issued.Add(-identity.MaximumStampLead - time.Nanosecond), false},
 		{"database at the issuer stamp", issued, true},
 		{"database just before expiry", binding.ExpiresAt.Add(-time.Nanosecond), true},
 		{"database at expiry", binding.ExpiresAt, false},

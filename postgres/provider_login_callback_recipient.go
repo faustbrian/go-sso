@@ -116,11 +116,12 @@ func (s *ProviderLoginService) readLinkedProviderRecipient(ctx context.Context, 
 		return providerLoginCallbackRecipient{}, err
 	}
 	now := s.router.config.Clock.Now().UTC()
+	// The database stamped original.Issued; now is the application clock.
+	at, live := providerLoginLiveAt(now, original.Issued, original.Expires)
 	if original.Command.TenantID != s.config.TenantID || original.Proof.TenantID != s.config.TenantID ||
 		original.Organization.TenantID != s.config.TenantID || original.Organization.OrganizationID != original.Proof.OrganizationID ||
 		original.Organization.Version == 0 || original.Organization.CredentialVersion == 0 ||
-		original.Issued.IsZero() || now.Before(original.Issued) || !now.Before(original.Expires) ||
-		subject == "" || !now.Before(proofExpires) {
+		!live || subject == "" || !at.Before(proofExpires) {
 		return providerLoginCallbackRecipient{}, sso.ErrForbidden
 	}
 	return s.router.readLinkedRecipient(ctx, s.directory, linkedRecipientRequest{

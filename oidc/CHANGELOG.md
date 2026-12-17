@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed: a callback no longer fails when the coordinator stamps
+  CallbackCustody.ObservedAt on database time and the configured clock trails
+  it. ObservedAt may lead the clock by at most identity.MaximumStampLead, and
+  ValidUntil is judged at the later of the two.
+
 - Add trusted configured authorization prompt and login hint through the
   released Golib OAuth renderer. Validate and snapshot options at construction,
   preserving zero-option redirect bytes, configured scopes, original callback,
