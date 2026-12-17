@@ -31,8 +31,21 @@ func TestNativeDirectorySourcePassSettleAtomicCheckpointAndFrontier(t *testing.T
 	}
 	j := newDirectoryMixedJourney(t, migrationList(history[len(history)-1:]))
 	installRetainedMixedCustody(t, j)
-	installDirectorySourcePassFinishFixtureSchema(t, j)
 	x, f := j.fixture, j.fixture.provider.f
+	// The two-write participant runs after a legacy settlement write. The
+	// selected-hold guard refuses legacy progress once a frontier exists, so
+	// install only the frontier guard, as the ordinary recovery plan test does.
+	install, err := f.pool.Raw().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := install.Exec(f.ctx, ssopg.DirectorySourcePassFrontierSQLForTest); err != nil {
+		_ = install.Rollback(f.ctx)
+		t.Fatal("install native frontier guard in the owned fixture", err)
+	}
+	if err := install.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	users := j.request
 	users.Deltas = users.Deltas[:2]
 	admitted, err := retainedPendingMixedWorker(t, j, j.scope, j.config).ApplyGeneration(f.ctx, users)
