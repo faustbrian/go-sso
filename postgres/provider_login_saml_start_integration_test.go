@@ -267,7 +267,8 @@ func installSAMLStartHistory(t *testing.T, f *orgFixture) {
 		}
 		history = append(history, loaded...)
 	}
-	history = append(history, migrationBundle(t, 336, "native_saml_login_capability", capabilitypg.Migrations(), ""))
+	capabilityBundle, concurrent := capabilityMigrations(t, 336, "native_saml_login_capability")
+	history = append(history, capabilityBundle)
 	accounts := kernel.AccountMigrationSource{Base: history, Version: 337}
 	link := kernel.AccountLinkPreparationMigrationSource{Base: accounts, Version: 338}
 	rpErasure := kernel.OAuthRPPreparationErasureMigrationSource{Base: link, Version: 339}
@@ -307,6 +308,7 @@ func installSAMLStartHistory(t *testing.T, f *orgFixture) {
 			t.Fatal("install or replay complete selected SAML start history", err)
 		}
 	}
+	installConcurrentMigrations(t, f.ctx, backend, concurrent)
 	f.history = append(migrationList(nil), complete...)
 }
 

@@ -114,6 +114,18 @@ func (e *enforcementAdminEvidence) validAt(now time.Time) bool {
 	return e.organization.Validate(q, now) == nil
 }
 
+// validAtDatabase revalidates the evidence inside Work. The session and the
+// evaluation were stamped by the admitting application clock, so they are
+// checked against that clock, never against database time: a database clock
+// that trails the application clock would otherwise make the evidence look
+// not yet evaluated. Database time still bounds the deadline.
+func (e *enforcementAdminEvidence) validAtDatabase(databaseNow time.Time) bool {
+	if e == nil || e.owner == nil || e.owner.clock == nil {
+		return false
+	}
+	return e.validAt(e.owner.clock.Now()) && databaseNow.Before(e.until)
+}
+
 // Actor returns the authenticated actor at observation, or empty on zero.
 // A nonempty result does not establish current permission.
 func (a EnforcementAdminAdmission) Actor() identity.UserID {

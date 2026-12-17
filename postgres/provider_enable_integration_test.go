@@ -135,8 +135,23 @@ func newProviderEnableFixture(t *testing.T) providerEnableFixture {
 
 func newProviderEnableFixtureForTenant(t *testing.T, tenant identity.TenantID, extra ...migrations.Source) providerEnableFixture {
 	t.Helper()
+	return newProviderEnableFixtureWith(t, tenant, nil, extra...)
+}
+
+// newProviderEnableFixtureWith builds the enable fixture; configure, when set,
+// replaces the provider service's configuration before registration.
+func newProviderEnableFixtureWith(t *testing.T, tenant identity.TenantID, configure func(*orgFixture, *ssopg.ProviderServiceConfig), extra ...migrations.Source) providerEnableFixture {
+	t.Helper()
 	sources := append([]migrations.Source{organizationpg.DomainClaimMigrationSource{Version: 316}, organizationpg.DomainEvidenceMigrationSource{Version: 317}}, extra...)
 	f, base, config := newProviderFixtureForTenant(t, tenant, false, sources...)
+	if configure != nil {
+		configure(f, &config)
+		service, err := ssopg.NewProviderService(f.pool, config, f.auth(string(tenant), "owner"), "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		base = withProviderUpdateOwner(t, service)
+	}
 	f.domains = organization.DomainConfig{Version: 1, MaximumClaims: 5, EvidenceMaximumAge: time.Hour}
 	var err error
 	f.domainEvidence, err = organizationpg.NewDomainEvidenceSource(enableProofObserver{}, [32]byte{0x43})

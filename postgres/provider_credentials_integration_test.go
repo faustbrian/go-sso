@@ -94,6 +94,13 @@ func nativeCredentialRequestForTenant(t *testing.T, f *orgFixture, tenant identi
 	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
 		t.Fatal(err)
 	}
+	return nativeCredentialRequestIssuedAt(t, f, tenant, config, provider, version, generation, at)
+}
+
+// nativeCredentialRequestIssuedAt seals a credential reference issued at at,
+// as a caller does on its own clock.
+func nativeCredentialRequestIssuedAt(t *testing.T, f *orgFixture, tenant identity.TenantID, config ssopg.ProviderServiceConfig, provider string, version, generation uint64, at time.Time) sso.ProviderCredentialsRotateRequest {
+	t.Helper()
 	at = at.UTC().Truncate(time.Microsecond)
 	binding := sso.CredentialReferenceContext{TenantID: string(tenant), OrganizationID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", ProviderID: provider, Protocol: "oidc", Purpose: "client-secret", Generation: generation, ProviderVersion: version, Audience: "identity.sso.provider.credentials-rotate", EnvelopeKeyID: config.KeyReference, IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
 	aad, err := binding.EncryptionContext()

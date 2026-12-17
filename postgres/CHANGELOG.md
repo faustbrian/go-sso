@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Fixed: provider and SSO enforcement administration no longer deny an
+  accepted session when the database clock trails the application clock. The
+  session's acceptance time and the admission's evaluation time are checked
+  against the application clock that stamped them; database time still bounds
+  deadlines.
+
+- Fixed: provider enablement no longer rejects its credential checkpoint as
+  invalid input when the database clock trails the application clock. The
+  checkpoint's expiry is bounded on the database clock it was observed on, and
+  ProviderEnable no longer forbids a domain proof observed inside that clock
+  skew: the proof is compared with the application clock that observed it.
+
+- Fixed: provider credential rotation no longer forbids a credential reference
+  that the caller issued on its application clock when the database clock
+  trails it. The reference is validated on the application clock; database time
+  still bounds the work.
+
 - Add an explicit native SourcePass profile that checks bounded retained ordinary
   Group contributions after positive inventory, withdraws only an exactly
   attributed absent direct edge for a still-active mapped User, and retains

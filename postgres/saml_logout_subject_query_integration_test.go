@@ -139,8 +139,11 @@ func TestNativeSAMLLogoutSubjectQueryScale(t *testing.T) {
 func samlSubjectQueryDatabase(t *testing.T, ctx context.Context) *pgx.Conn {
 	t.Helper()
 	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated PostgreSQL fixture")
+	// The fixture drops a database, so a fallback host must not let pgx reach
+	// another cluster.
+	parsed, err := pgx.ParseConfig(dsn)
+	if dsn == "" || err != nil || !loopbackQueryFixture(parsed) {
+		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated loopback PostgreSQL fixture")
 	}
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -166,9 +169,17 @@ func samlSubjectQueryDatabase(t *testing.T, ctx context.Context) *pgx.Conn {
 		t.Fatal("create disposable query database", err)
 	}
 	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		// A fresh connection and WITH (FORCE) keep a failed test's open
+		// connections from leaking the database into the next fixture.
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		if _, err := admin.Exec(cleanup, "DROP DATABASE "+quoted); err != nil {
+		owner, err := pgx.Connect(cleanup, dsn)
+		if err != nil {
+			t.Error("connect to drop disposable query database", err)
+			return
+		}
+		defer func() { _ = owner.Close(context.Background()) }()
+		if _, err := owner.Exec(cleanup, "DROP DATABASE IF EXISTS "+quoted+" WITH (FORCE)"); err != nil {
 			t.Error("drop disposable query database", err)
 		}
 	})
@@ -316,4 +327,19 @@ func measureSAMLSubjectStatement(t *testing.T, ctx context.Context, tx pgx.Tx, n
 	}
 	slices.Sort(elapsed)
 	t.Logf("query=%s SQL=%s Go-types=%v native-OIDs=%v formats=%v; 5 warmed client statement executions after one warmup: min=%s median=%s max=%s; per-statement database timeout=1s; excludes setup, EXPLAIN, rollback, pool acquisition, coordinator and commit", name, sql, types, oids, formats, elapsed[0], elapsed[2], elapsed[4])
+}
+
+// loopbackQueryFixture accepts only a 127.0.0.1 fixture. pgx adds a same-host
+// TLS fallback when sslmode is unset, prefer or allow, so only a fallback to
+// another host or port is refused.
+func loopbackQueryFixture(config *pgx.ConnConfig) bool {
+	if config.Host != "127.0.0.1" {
+		return false
+	}
+	for _, fallback := range config.Fallbacks {
+		if fallback.Host != config.Host || fallback.Port != config.Port {
+			return false
+		}
+	}
+	return true
 }

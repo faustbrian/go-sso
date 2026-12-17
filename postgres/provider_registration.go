@@ -769,7 +769,7 @@ func requireProviderAdminSessionDeadline(ctx context.Context, w kernel.Work, a p
 	if err != nil {
 		return err
 	}
-	if a.session.ValidateAt(at) != nil || at.Before(a.verified) || !at.Before(a.until) {
+	if !a.sessionValid() || at.Before(a.verified) || !at.Before(a.until) {
 		return identity.ForbiddenError{}
 	}
 	if fresh {

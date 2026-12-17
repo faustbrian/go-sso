@@ -45,7 +45,8 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 	seedSAMLIDPLinkedRecipient(t, x)
 	f, tenant := x.enable.f, x.enable.proof.TenantID
 	installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationMigrationSource{Version: 392})
-	installSAMLIDPStorage(t, f, migrationList{migrationBundle(t, 393, "native_saml_idp_capability", capabilitypg.Migrations(), "")})
+	capabilityBundle, concurrent := capabilityMigrations(t, 393, "native_saml_idp_capability")
+	installSAMLIDPStorage(t, f, append(migrationList{capabilityBundle}, concurrent...))
 	issuance, err := (sessionpg.IssueMigrationSource{Base: sessionpg.RevocationMigrationSource{
 		Base: sessionpg.MigrationSource{Schema: "organization_sessions", Version: 20}, Version: 394,
 	}, Version: 395}).Load(f.ctx)

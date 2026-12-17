@@ -10,7 +10,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"time"
 
 	authentication "github.com/faustbrian/go-authentication/v2"
 	identity "github.com/faustbrian/go-identity"
@@ -307,9 +306,10 @@ func (p *ProviderContributor) newProviderEnableBrowserCheckpoint(current provide
 	if protocol == providerProtocolSAML && current.signerExpiresAt.Before(cutoff) {
 		cutoff = current.signerExpiresAt
 	}
+	observed, expires := p.admission.credentialCheckpointWindow(cutoff)
 	return providerEnableBrowserCredentialCheckpoint(protocol, sso.CredentialCheckpointBinding{
 		TenantID: s.authentication.TenantID, OrganizationID: organization.ID(s.updateOrganization), ProviderID: r.ProviderID,
-		ProviderVersion: r.ExpectedVersion, Generation: current.credentialGeneration, ObservedAt: p.admission.verified, ExpiresAt: cutoff.UTC().Truncate(time.Microsecond),
+		ProviderVersion: r.ExpectedVersion, Generation: current.credentialGeneration, ObservedAt: observed, ExpiresAt: expires,
 	})
 }
 

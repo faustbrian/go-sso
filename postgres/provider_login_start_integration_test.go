@@ -218,7 +218,8 @@ func installProviderLoginStartMigrations(t *testing.T, f *orgFixture) {
 		}
 		history = append(history, loaded...)
 	}
-	history = append(history, migrationBundle(t, 327, "native_sso_login_capability", capabilitypg.Migrations(), ""))
+	capabilityBundle, concurrent := capabilityMigrations(t, 327, "native_sso_login_capability")
+	history = append(history, capabilityBundle)
 	accounts := kernel.AccountMigrationSource{Base: history, Version: 328}
 	preparedLink := kernel.AccountLinkPreparationMigrationSource{Base: accounts, Version: 329}
 	rpErasure := kernel.OAuthRPPreparationErasureMigrationSource{Base: preparedLink, Version: 330}
@@ -240,6 +241,7 @@ func installProviderLoginStartMigrations(t *testing.T, f *orgFixture) {
 			t.Fatal("install or replay ordered native login migrations", err)
 		}
 	}
+	installConcurrentMigrations(t, f.ctx, backend, concurrent)
 	f.history = append(migrationList(nil), complete...)
 }
 

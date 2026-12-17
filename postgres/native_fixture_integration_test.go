@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	proofauthentication "github.com/faustbrian/go-authentication/v3"
 	"github.com/faustbrian/go-authorization/v3"
 	authority "github.com/faustbrian/go-authorization/v3/postgres"
+	capabilitypg "github.com/faustbrian/go-capability/postgres/identity"
 	"github.com/faustbrian/go-clock"
 	identity "github.com/faustbrian/go-identity"
 	passwordpg "github.com/faustbrian/go-identity/password/postgres"
@@ -83,28 +85,200 @@ type orgFixture struct {
 
 func migrationBundle(t *testing.T, version migrations.Version, name string, files fs.FS, prefix string) migrations.Migration {
 	t.Helper()
-	entries, e := fs.ReadDir(files, ".")
+	loaded, e := loadNativeMigrations(files)
 	if e != nil {
 		t.Fatal(e)
 	}
-	var sql strings.Builder
-	sql.WriteString(prefix)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
-			t.Fatal("unexpected native migration entry")
-		}
-		wire, e := fs.ReadFile(files, entry.Name())
-		if e != nil {
-			t.Fatal(e)
-		}
-		sql.WriteString("\n")
-		sql.WriteString(strings.Split(string(wire), "-- +migrations Down")[0])
+	sql, e := bundleSQL(loaded, prefix)
+	if e != nil {
+		t.Fatal(e)
 	}
-	m, e := migrations.NewMigration(version, name, migrations.TransactionModeDefault, sql.String(), "")
+	m, e := migrations.NewMigration(version, name, migrations.TransactionModeDefault, sql, "")
 	if e != nil {
 		t.Fatal(e)
 	}
 	return m
+}
+
+// errNoTransactionInBundle reports a NoTransaction migration offered to a
+// transactional bundle. PostgreSQL rejects statements such as CREATE INDEX
+// CONCURRENTLY inside a transaction block, so splitNoTransaction must separate
+// them first.
+var errNoTransactionInBundle = errors.New("a transactional bundle cannot wrap a NoTransaction migration")
+
+// loadNativeMigrations parses a native migration directory with the
+// go-migrations source parser, so directives are read exactly as the runner
+// reads them.
+func loadNativeMigrations(files fs.FS) ([]migrations.Migration, error) {
+	source, e := migrations.NewFSSource(nativeSourceFS{files: files}, ".")
+	if e != nil {
+		return nil, e
+	}
+	return source.Load(context.Background())
+}
+
+// bundleSQL concatenates the Up SQL of transactional migrations after prefix.
+func bundleSQL(loaded []migrations.Migration, prefix string) (string, error) {
+	var sql strings.Builder
+	sql.WriteString(prefix)
+	for _, m := range loaded {
+		if m.TransactionMode() != migrations.TransactionModeDefault {
+			return "", fmt.Errorf("%w: %d_%s", errNoTransactionInBundle, m.Version(), m.Name())
+		}
+		sql.WriteString("\n")
+		sql.WriteString(m.UpSQL())
+	}
+	return sql.String(), nil
+}
+
+// splitNoTransaction separates parsed migrations into transactional ones and
+// NoTransaction ones, such as CREATE INDEX CONCURRENTLY, which keep their
+// versions for a separate ledger namespace.
+func splitNoTransaction(loaded []migrations.Migration) (transactional, concurrent migrationList) {
+	for _, m := range loaded {
+		if m.TransactionMode() == migrations.TransactionModeNone {
+			concurrent = append(concurrent, m)
+			continue
+		}
+		transactional = append(transactional, m)
+	}
+	return transactional, concurrent
+}
+
+// nativeSourceFS adapts an embedded, immutable migration directory to the
+// bounded source interface go-migrations parses.
+type nativeSourceFS struct{ files fs.FS }
+
+func (n nativeSourceFS) ReadDir(ctx context.Context, root string, limits migrations.SourceDirectoryLimits) ([]migrations.SourceEntry, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	entries, e := fs.ReadDir(n.files, root)
+	if e != nil {
+		return nil, e
+	}
+	if len(entries) > limits.MaxEntries {
+		return nil, migrations.ErrSourceLimit
+	}
+	out, total := make([]migrations.SourceEntry, 0, len(entries)), 0
+	for _, entry := range entries {
+		total += len(entry.Name())
+		if len(entry.Name()) > limits.MaxNameBytes || total > limits.MaxTotalNameBytes {
+			return nil, migrations.ErrSourceLimit
+		}
+		out = append(out, migrations.SourceEntry{Name: entry.Name(), Directory: entry.IsDir()})
+	}
+	return out, nil
+}
+
+func (n nativeSourceFS) ReadFile(ctx context.Context, name string, maxBytes int) ([]byte, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	wire, e := fs.ReadFile(n.files, name)
+	if e != nil {
+		return nil, e
+	}
+	if len(wire) > maxBytes {
+		return nil, migrations.ErrInvalidEncoding
+	}
+	return wire, nil
+}
+
+// capabilityConcurrentNamespace owns the ledger of the capability store's
+// NoTransaction migrations, apart from the fixture's transactional history.
+const capabilityConcurrentNamespace = "sso_test_capability_concurrent"
+
+// capabilityMigrations returns the native capability store's transactional
+// migrations as one bundle and its NoTransaction migrations separately.
+func capabilityMigrations(t *testing.T, version migrations.Version, name string) (migrations.Migration, migrationList) {
+	t.Helper()
+	loaded, e := loadNativeMigrations(capabilitypg.Migrations())
+	if e != nil {
+		t.Fatal(e)
+	}
+	transactional, concurrent := splitNoTransaction(loaded)
+	sql, e := bundleSQL(transactional, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	bundle, e := migrations.NewMigration(version, name, migrations.TransactionModeDefault, sql, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return bundle, concurrent
+}
+
+// installConcurrentMigrations installs and replays NoTransaction migrations in
+// their own ledger namespace, after the transactional history they extend.
+func installConcurrentMigrations(t *testing.T, ctx context.Context, backend *migrationpg.Backend, concurrent migrationList) {
+	t.Helper()
+	owned, e := backend.ForNamespace(capabilityConcurrentNamespace)
+	if e != nil {
+		t.Fatal(e)
+	}
+	runner, e := migrations.NewRunner(concurrent, owned)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for range 2 {
+		if _, e := runner.Up(ctx); e != nil {
+			t.Fatal("install or replay NoTransaction capability migrations", e)
+		}
+	}
+}
+
+// loopbackFixtureDSN returns the task-owned PostgreSQL fixture's URL. The
+// fixtures drop databases and cluster-wide roles, so the URL must name only a
+// loopback host: a fallback host would let pgx reach another cluster.
+func loopbackFixtureDSN(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
+	config, e := pgx.ParseConfig(dsn)
+	if dsn == "" || e != nil || !isLoopbackFixture(config) {
+		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated loopback PostgreSQL fixture")
+	}
+	return dsn
+}
+
+// isLoopbackFixture also checks pgx's fallbacks. pgx adds a same-host TLS
+// fallback when sslmode is unset, prefer or allow, so only a fallback to
+// another host or port is refused.
+func isLoopbackFixture(config *pgx.ConnConfig) bool {
+	if config.Host != "127.0.0.1" {
+		return false
+	}
+	for _, fallback := range config.Fallbacks {
+		if fallback.Host != config.Host || fallback.Port != config.Port {
+			return false
+		}
+	}
+	return true
+}
+
+// dropOwnedDatabase removes a task-owned database and the cluster-wide roles
+// its migrations created when the test's cleanup runs, even if the test failed
+// or its pool did not close. It uses a fresh connection and context, and WITH
+// (FORCE) terminates leftover backends. A test process killed before cleanup
+// still leaves both behind; the next fixture then refuses to start.
+func dropOwnedDatabase(t *testing.T, dsn, name string, roles ...string) {
+	t.Helper()
+	cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	admin, e := pgx.Connect(cleanup, dsn)
+	if e != nil {
+		t.Error("owned database cleanup could not connect", e)
+		return
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+	if _, e := admin.Exec(cleanup, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); e != nil {
+		t.Error("owned database cleanup failed", e)
+	}
+	for _, role := range roles {
+		if _, e := admin.Exec(cleanup, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize()); e != nil {
+			t.Error("owned role cleanup failed", role, e)
+		}
+	}
 }
 
 func newOrgFixture(t *testing.T, additions ...migrations.Source) *orgFixture {
@@ -113,10 +287,7 @@ func newOrgFixture(t *testing.T, additions ...migrations.Source) *orgFixture {
 
 func newOrgFixtureWithIdentities(t *testing.T, tenants []identity.TenantID, users []identity.UserID, additions ...migrations.Source) *orgFixture {
 	t.Helper()
-	dsn := os.Getenv("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Fatal("GOLIB_ORGANIZATION_TEST_POSTGRES_DSN must identify the task-owned isolated PostgreSQL fixture")
-	}
+	dsn := loopbackFixtureDSN(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	t.Cleanup(cancel)
 	admin, e := pgx.Connect(ctx, dsn)
@@ -135,23 +306,13 @@ func newOrgFixtureWithIdentities(t *testing.T, tenants []identity.TenantID, user
 	name := "organization_test_" + strings.ReplaceAll(string(id), "-", "_")
 	quoted := pgx.Identifier{name}.Sanitize()
 	if _, e = admin.Exec(ctx, "CREATE DATABASE "+quoted); e != nil {
+		_ = admin.Close(ctx)
 		t.Fatal("isolated database creation failed")
 	}
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, e := admin.Exec(cleanup, "DROP DATABASE "+quoted); e != nil {
-			t.Error("owned database cleanup failed")
-		}
-		// The fixture requires a task-owned cluster: audit's fixed roles are
-		// cluster-wide, so remove them only after this fixture database is gone.
-		for _, role := range []string{"audit_writer", "audit_reader", "audit_retention"} {
-			if _, e := admin.Exec(cleanup, "DROP ROLE "+pgx.Identifier{role}.Sanitize()); e != nil {
-				t.Error("owned audit role cleanup failed")
-			}
-		}
-		_ = admin.Close(cleanup)
-	})
+	_ = admin.Close(ctx)
+	// The fixture requires a task-owned cluster: audit's fixed roles are
+	// cluster-wide, so remove them only after this fixture database is gone.
+	t.Cleanup(func() { dropOwnedDatabase(t, dsn, name, "audit_writer", "audit_reader", "audit_retention") })
 	config, e := pgx.ParseConfig(dsn)
 	if e != nil {
 		t.Fatal("invalid isolated DSN")

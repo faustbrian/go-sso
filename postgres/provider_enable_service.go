@@ -158,7 +158,8 @@ func (s *ProviderService) observeProviderCredentialCheckpoint(ctx context.Contex
 	if !s.config.Clock.Now().Before(cutoff) {
 		return sso.CredentialCheckpoint{}, sso.ErrForbidden
 	}
-	binding := sso.CredentialCheckpointBinding{TenantID: s.authentication.TenantID, OrganizationID: organization.ID(s.updateOrganization), ProviderID: provider, ProviderVersion: version, Generation: current.credentialGeneration, ObservedAt: a.verified, ExpiresAt: cutoff.UTC().Truncate(time.Microsecond)}
+	observed, expires := a.credentialCheckpointWindow(cutoff)
+	binding := sso.CredentialCheckpointBinding{TenantID: s.authentication.TenantID, OrganizationID: organization.ID(s.updateOrganization), ProviderID: provider, ProviderVersion: version, Generation: current.credentialGeneration, ObservedAt: observed, ExpiresAt: expires}
 	switch protocol {
 	case providerProtocolOAuth2:
 		return sso.NewOAuth2CredentialCheckpoint(binding)

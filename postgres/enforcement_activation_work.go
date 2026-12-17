@@ -2,10 +2,13 @@ package postgres
 
 import (
 	"context"
+	"time"
 
+	"github.com/faustbrian/go-clock"
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	"github.com/faustbrian/go-identity/session"
+	organization "github.com/faustbrian/go-organization"
 	"github.com/faustbrian/go-sso"
 )
 
@@ -101,8 +104,8 @@ func (p *enforcementActivationPhase) requireUsableSuccessor(ctx context.Context,
 		return err
 	}
 	route, err := p.route.authority.route.Bindings()
-	if err != nil || !p.admission.state.validAt(now) || !p.recovery.issue.state.validAt(now) || now.Before(route.ObservedAt) ||
-		!now.Before(providerLoginDeadline(route, p.route.authority.organization)) {
+	if err != nil || p.route.owner == nil ||
+		!enforcementActivationTimely(p.admission.state, p.recovery.issue.state, p.route.owner.config.Clock, route, p.route.authority.organization, now) {
 		return identity.ForbiddenError{}
 	}
 	return nil
@@ -112,4 +115,13 @@ func (p *enforcementActivationPhase) requireUsableSuccessor(ctx context.Context,
 // receipt either commit in this same transaction or remain uncommitted.
 func (*enforcementActivationPhase) RecoverParticipant(context.Context, kernel.RecoveryWork) (kernel.RecoveryStatus, error) {
 	return kernel.RecoveryNotCommitted, nil
+}
+
+// enforcementActivationTimely revalidates activation inside Work. The
+// admissions and the route observation were stamped by application clocks, so
+// they are checked against those clocks; database time bounds the deadlines.
+func enforcementActivationTimely(admission, issue *enforcementAdminEvidence, routeClock clock.Clock, route sso.DomainRouteBinding,
+	owner organization.CredentialAuthorityObservation, databaseNow time.Time) bool {
+	return routeClock != nil && admission.validAtDatabase(databaseNow) && issue.validAtDatabase(databaseNow) &&
+		!routeClock.Now().Before(route.ObservedAt) && databaseNow.Before(providerLoginDeadline(route, owner))
 }
