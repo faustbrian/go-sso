@@ -4,12 +4,14 @@ package postgres_test
 
 import (
 	"bytes"
+	"errors"
 	"strconv"
 	"testing"
 
 	scim "github.com/faustbrian/go-scim"
 	scimpostgres "github.com/faustbrian/go-scim/postgres"
 	ssopg "github.com/faustbrian/go-sso/postgres"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Storage-only proof: real original receipts and sealed selected original, no
@@ -53,6 +55,17 @@ func TestNativeDirectorySourcePassCanceledStopClearsOnlyExactSelectedOriginal(t 
 	if _, err := tx.Exec(f.ctx, ssopg.DirectorySourcePassCanceledMigrationSQLForTest); err != nil {
 		t.Fatal(err)
 	}
+	held := j.generation
+	held.State, held.Version = ssopg.DirectorySyncReconciling, g.Version+3
+	marker, ciphertext, _ := ssopg.DirectorySourcePassSelectedGuardFixtureForTest(t, held, j.batch, bindings, page.Epoch.Revision, j.config.AuthorityNamespace, result)
+	defer clear(ciphertext)
+	// Restore the original predecessor's progress before the frontier exists:
+	// once a source pass starts, the guard refuses progress without custody.
+	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET checkpoint=$2,
+ read_count=$3::numeric,applied_count=$4::numeric,rejected_count=$5::numeric WHERE generation_id=$1`, string(g.ID), held.Checkpoint[:],
+		strconv.FormatUint(held.ReadCount, 10), strconv.FormatUint(held.AppliedCount, 10), strconv.FormatUint(held.RejectedCount, 10)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET version=version+1,
  source_pass_connection_version=$2::numeric,source_pass_epoch=$3::numeric,source_pass_valid_until=$4,source_pass_phase='users'
  WHERE generation_id=$1`, string(g.ID), strconv.FormatUint(bindings.ConnectionVersion, 10), strconv.FormatUint(page.Epoch.Revision, 10), bindings.ValidUntil); err != nil {
@@ -62,20 +75,25 @@ func TestNativeDirectorySourcePassCanceledStopClearsOnlyExactSelectedOriginal(t 
  source_pass_phase='groups-start',source_pass_terminal=$2 WHERE generation_id=$1`, string(g.ID), []byte("trigger-only predecessor terminal")); err != nil {
 		t.Fatal(err)
 	}
-	held := j.generation
-	held.State, held.Version = ssopg.DirectorySyncReconciling, g.Version+3
-	marker, ciphertext, _ := ssopg.DirectorySourcePassSelectedGuardFixtureForTest(t, held, j.batch, bindings, page.Epoch.Revision, j.config.AuthorityNamespace, result)
-	defer clear(ciphertext)
-	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET checkpoint=$2,
- read_count=$3::numeric,applied_count=$4::numeric,rejected_count=$5::numeric WHERE generation_id=$1`, string(g.ID), held.Checkpoint[:],
-		strconv.FormatUint(held.ReadCount, 10), strconv.FormatUint(held.AppliedCount, 10), strconv.FormatUint(held.RejectedCount, 10)); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := tx.Exec(f.ctx, "SAVEPOINT unselected_cancel_control"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET state='reconciling',version=$2::numeric,pending_batch=$3,pending_original=$4 WHERE generation_id=$1`, string(g.ID), strconv.FormatUint(held.Version, 10), marker, ciphertext); err != nil {
+	// Ordinary pending bytes cannot reach selected cancellation: the guard
+	// refuses to hold them on a source-pass generation without page custody.
+	_, err = tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET state='reconciling',version=$2::numeric,pending_batch=$3,pending_original=$4 WHERE generation_id=$1`, string(g.ID), strconv.FormatUint(held.Version, 10), marker, ciphertext)
+	if refused, ok := errors.AsType[*pgconn.PgError](err); !ok || refused.Code != "23514" || refused.Message != "directory source pass requires selected page custody" {
+		t.Fatal("ordinary pending bytes were held without selected page custody", err)
+	}
+	if _, err := tx.Exec(f.ctx, "ROLLBACK TO SAVEPOINT unselected_cancel_control"); err != nil {
 		t.Fatal(err)
+	}
+	// Pin the canceled CAS predicate on its own: with the guard disabled inside
+	// this savepoint, an unselected pending hold still must not close.
+	if _, err := tx.Exec(f.ctx, `ALTER TABLE sso_providers.directory_sync_generations DISABLE TRIGGER sso_directory_source_pass_frontier_guard`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET state='reconciling',version=$2::numeric,pending_batch=$3,pending_original=$4 WHERE generation_id=$1`, string(g.ID), strconv.FormatUint(held.Version, 10), marker, ciphertext); err != nil {
+		t.Fatal("stage unselected pending hold with the guard disabled", err)
 	}
 	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET state='canceling',version=version+1 WHERE generation_id=$1`, string(g.ID)); err != nil {
 		t.Fatal(err)

@@ -106,8 +106,12 @@ func TestNativeDirectorySourcePassFrontierScopedQueryCost(t *testing.T) {
 	}
 	var ordinary providerQuery
 	for _, query := range queries {
+		// Native settlement uses raw pgx.Tx and its Go-argument query tracer;
+		// explicit wire OIDs belong to Work's separate ExecParams path. Keep the
+		// real traced native statement even without that Work-only metadata.
 		if strings.HasPrefix(query.sql, "UPDATE sso_providers.directory_sync_generations") &&
-			strings.Contains(query.sql, "SET state=CASE state WHEN 'canceling'") && len(query.oids) > len(ordinary.oids) {
+			strings.Contains(query.sql, "SET state=CASE state WHEN 'canceling'") &&
+			(ordinary.sql == "" || len(query.oids) > len(ordinary.oids)) {
 			ordinary = query
 		}
 	}

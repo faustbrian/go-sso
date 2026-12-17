@@ -31,8 +31,24 @@ func TestNativeDirectorySourcePassSettleAtomicCheckpointAndFrontier(t *testing.T
 	}
 	j := newDirectoryMixedJourney(t, migrationList(history[len(history)-1:]))
 	installRetainedMixedCustody(t, j)
-	installDirectorySourcePassFinishFixtureSchema(t, j)
 	x, f := j.fixture, j.fixture.provider.f
+	// advanceDirectorySourcePassSettledPage cannot succeed on the shipped
+	// migration: frontier_migration.go:27 installs the frontier and the
+	// selected-hold guard together, and the selected-hold guard refuses its
+	// legacy settlement write once a frontier exists. This test proves only the
+	// isolated two-write participant against the frontier trigger.
+	// DEVELOP-7883 owns deleting or rewiring the participant.
+	install, err := f.pool.Raw().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := install.Exec(f.ctx, ssopg.DirectorySourcePassFrontierSQLForTest); err != nil {
+		_ = install.Rollback(f.ctx)
+		t.Fatal("install native frontier guard in the owned fixture", err)
+	}
+	if err := install.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	users := j.request
 	users.Deltas = users.Deltas[:2]
 	admitted, err := retainedPendingMixedWorker(t, j, j.scope, j.config).ApplyGeneration(f.ctx, users)

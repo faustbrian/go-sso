@@ -25,6 +25,18 @@ func TestNativeDirectorySourcePassGroupSelectionUsesActualTerminalPageAndOrigina
 	if result, err := worker.ApplyGeneration(f.ctx, users); err != nil || len(result.ChildOutcomes) != 2 {
 		t.Fatal("settle only genuine native User prerequisites", err)
 	}
+	// The base fixture's unrelated Group references a third, unmapped User, so
+	// the positive selector must refuse any page that carries its edge. Retire
+	// only that Group through native CRUD before observing the original epoch.
+	baseline, err := j.fixture.groups.Execute(f.ctx, scim.Request{Operation: scim.GroupGet,
+		Credential: j.fixture.bearer, ResourceID: j.fixture.groupID})
+	if err != nil || baseline.Status != 200 || baseline.ETag == "" {
+		t.Fatal("read the inherited baseline Group with its actual deletion precondition", err)
+	}
+	if deleted, err := j.fixture.groups.Execute(f.ctx, scim.Request{Operation: scim.GroupDelete,
+		Credential: j.fixture.bearer, ResourceID: j.fixture.groupID, IfMatch: baseline.ETag}); err != nil || deleted.Status != 204 {
+		t.Fatal("retire only the inherited unrelated Group through native CRUD", err)
+	}
 	generation, err := j.fixture.sync.Status(f.ctx, j.generation.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -49,8 +61,22 @@ func TestNativeDirectorySourcePassGroupSelectionUsesActualTerminalPageAndOrigina
 	}
 	defer clear(sealed)
 	page, reads, err := j.config.Source.ContinueSealedDirectoryUserInventoryToGroupsWithPreviewReads(f.ctx, sealed, groupBudget)
-	if err != nil || !page.Complete || len(page.Groups) != 2 || page.Next != (scimpostgres.DirectoryGroupInventoryPageCursor{}) {
+	if err != nil || !page.Complete || page.Next != (scimpostgres.DirectoryGroupInventoryPageCursor{}) {
 		t.Fatal("select complete original Group page without substituting a successor", err)
+	}
+	// The retired Group stays on the page as an explicit tombstone.
+	var live []scimpostgres.DirectoryGroupInventoryEntry
+	for _, group := range page.Groups {
+		if group.Deleted {
+			if group.ResourceID != j.fixture.groupID || len(group.Members) != 0 {
+				t.Fatal("tombstone was not the retired baseline Group")
+			}
+			continue
+		}
+		live = append(live, group)
+	}
+	if len(page.Groups) != 3 || len(live) != 2 {
+		t.Fatal("original Group page did not hold both mapped Groups and the retired tombstone", len(page.Groups), len(live))
 	}
 	budget := ssopg.DirectoryGroupInventoryDriftPageBudget{GroupBudget: groupBudget, UserBudget: scim.SnapshotBudget{Resources: 2, Bytes: 1 << 20}, MaximumEdges: 2}
 	before := captureDirectoryMixedDriftState(t, j)
@@ -60,7 +86,7 @@ func TestNativeDirectorySourcePassGroupSelectionUsesActualTerminalPageAndOrigina
 	}
 	for i, delta := range deltas {
 		member, err := delta.GroupMembership()
-		if err != nil || member.GroupID != page.Groups[i].ResourceID || member.MemberID != page.Groups[i].Members[0].ResourceID {
+		if err != nil || member.GroupID != live[i].ResourceID || member.MemberID != live[i].Members[0].ResourceID {
 			t.Fatal("selection changed actual native Group/direct-member order", err)
 		}
 	}
