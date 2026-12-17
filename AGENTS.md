@@ -15,7 +15,7 @@ requirements/evidence, not an alternate execution workflow or proof of completio
 This self-contained workflow is identical in every repository's `AGENTS.md`.
 Repository additions MAY define concrete domain contracts and named risks, not
 another lifecycle, gate sequence, review count or evidence framework. This
-user-approved Golib workflow replaces conflicting inherited procedural defaults,
+user-approved workflow replaces conflicting inherited procedural defaults,
 not correctness, security or mandatory CI. Explicit user authority and higher-
 priority system/developer instructions remain controlling.
 
@@ -57,12 +57,9 @@ priority system/developer instructions remain controlling.
 
 ### Commands, review and evidence
 
-- Choose actual commands from `CONTRIBUTING.md`, the Makefile and CI; run native
-  focused tests in the affected module. Use the bounded local target where
-  provided. `make check`/`make ci` MUST NOT be assumed cheap or made universal
-  full qualification. Local/CI executions of the same selected gate preserve
-  its scripts/thresholds. Missing prerequisites fail only an applicable gate.
-  NilAway remains advisory with visible findings; mandatory failures stay fatal.
+- Choose actual commands from `CONTRIBUTING.md`, `scripts/check.sh` and CI; run
+  native focused tests in the affected module. Local and CI runs of the same
+  check use the same script. Mandatory failures stay fatal.
 - One independent complete-final-diff review is the default for meaningful
   Tier C/D work; more reviews require a distinct named high-risk domain. Fix
   material findings, rerun affected checks and review the changed final diff,
@@ -107,8 +104,6 @@ priority system/developer instructions remain controlling.
   `internal/`; root automation MUST live under `scripts/`.
 - Public module paths MUST match their repository-relative directories beneath
   the module path declared by the root `go.mod`.
-- Every module MUST be declared in `modules.json`, and every package MUST be
-  declared in `packages.json`.
 - Independently releasable modules MUST retain independent `go.mod` files.
   Root-module tags use `v<version>`; nested-module tags use
   `<module-directory>/v<version>`.

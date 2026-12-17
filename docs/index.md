@@ -1,6 +1,6 @@
 # go-sso documentation map
 
-[Repository README](../README.md) · [Current Golib portal](https://github.com/faustbrian/go-library-tools/blob/main/docs/ecosystem/README.md) · [Published ecosystem snapshot](https://github.com/faustbrian/go-library-tools/blob/v1.8.4/docs/ecosystem/README.md)
+[Repository README](../README.md)
 
 **Status: experimental DNS profile; broader SSO scope remains planned.** The
 root README describes the selected runtime. Planning goals are requirements,
