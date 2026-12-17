@@ -1,0 +1,226 @@
+# Lint configuration for this repository, run by scripts/check.sh with the
+# glippy version pinned in tools/go.mod. Each module may keep a
+# .glippy-baseline.json of accepted existing findings; new findings fail.
+# Regenerate a module's baseline from its directory with:
+#   GOWORK=off go tool -modfile=<repo>/tools/go.mod glippy lint --config=<repo>/.glippy.toml --generate-baseline=.glippy-baseline.json ./...
+
+version = 1
+
+[analysis]
+# One target, so a baseline written on any machine matches CI.
+goos = "linux"
+goarch = "amd64"
+cgo-enabled = false
+
+[lint]
+presets = ["correctness", "suspicious"]
+
+[lint.suppressions]
+# A //glippy:ignore directive must give its reason, as the former floor
+# required of //nolint.
+require-reason = true
+
+[lint.baseline]
+path = ".glippy-baseline.json"
+report-stale = false
+
+[lint.rules]
+# exhaustive, for switches and map literals, where a default is not enough.
+missing-enum-switch-case = "error"
+missing-enum-map-key = "error"
+# gochecksumtype, where a default is not enough.
+missing-sum-type-case = "error"
+# errorlint: %w wrapping, type assertions and comparisons on errors.
+unwrapped-error-format = "error"
+error-type-assertion = "error"
+sentinel-error-comparison = "error"
+# noctx.
+call-without-context = "error"
+database-call-without-context-variant = "error"
+# contextcheck.
+callee-drops-context = "error"
+# ineffassign.
+ineffective-assignment = "error"
+# NilAway.
+nil-flow = "error"
+# unused.
+unused-identifier = "error"
+# Context and process lifecycle. A library should take its caller's context
+# and return errors. These report context.Background, context.TODO and
+# context.WithoutCancel; struct fields that hold a context; the builtin
+# panic, os.Exit and the log.Fatal variants; http.DefaultClient and
+# http.DefaultTransport; and http.Client values built without a positive
+# Timeout. The floor has no entrypoint list, so main and cmd packages are
+# checked too, and each approved site, including a documented Must... panic,
+# carries its own //glippy:ignore with a reason. "warn" still fails under the
+# floor's default fail-on, so existing findings live in the module baseline
+# and new ones fail.
+"context/no-background" = "warn"
+"context/no-stored-context" = "warn"
+"lifecycle/no-process-control" = "warn"
+"http/no-default-client" = "warn"
+"http/client-timeout" = "warn"
+# Staticcheck's default checks, as glippy's staticcheck parity mapping
+# selects them.
+append-no-values = "error"
+benchmark-n-assignment = "error"
+buffer-string-conversion = "error"
+busy-select-loop = "error"
+compare-for-equal = "error"
+constant-negative-zero = "error"
+context-key = "error"
+dangerous-remove-all = "error"
+default-case-position = "error"
+defer-before-error-check = "error"
+defer-in-infinite-loop = "error"
+defer-in-loop = "error"
+deferred-function-not-called = "error"
+deferred-lock = "error"
+deprecated-identifier-use = "error"
+discarded-pure-result = "error"
+dot-import = "error"
+double-negation = "error"
+duplicate-build-constraint = "error"
+duplicate-condition = "error"
+duplicate-cutset-character = "error"
+duplicate-import = "error"
+duration-unit-suffix = "error"
+elaborate-sleep = "error"
+empty-critical-section = "error"
+empty-spin-loop = "error"
+encoding-tag-option = "error"
+error-not-last-result = "error"
+error-string-format = "error"
+error-variable-prefix = "error"
+errors-is-arguments = "error"
+errors-new-sprintf = "error"
+escaped-regexp-literal = "error"
+exec-command-shell-string = "error"
+failed-type-assertion-value = "error"
+finalizer-captures-object = "error"
+for-true-loop = "error"
+generic-receiver-name = "error"
+goroutine-test-termination = "error"
+http-canonical-header-key = "error"
+http-response-before-error = "error"
+http-status-literal = "error"
+identical-operands = "error"
+if-return-condition = "error"
+ignored-append-result = "error"
+impossible-comparison = "error"
+impossible-interface-nil-comparison = "error"
+impossible-platform-comparison = "error"
+impossible-type-assertion = "error"
+index-for-contains = "error"
+ineffective-bitwise-operation = "error"
+ineffective-break = "error"
+ineffective-copy = "error"
+ineffective-sort-conversion = "error"
+ineffective-url-query-mutation = "error"
+ineffective-value-receiver-assignment = "error"
+inefficient-io-string-write = "error"
+inefficient-string-comparison = "error"
+infinite-recursion = "error"
+integer-division-before-conversion = "error"
+invalid-binary-write = "error"
+invalid-directive = "error"
+invalid-listen-address = "error"
+invalid-random-bound = "error"
+invalid-regexp = "error"
+invalid-strconv-argument = "error"
+invalid-struct-tag = "error"
+invalid-template = "error"
+invalid-time-parse-layout = "error"
+invalid-unmarshal-target = "error"
+invalid-url = "error"
+invalid-utf8-cutset = "error"
+invisible-character-literal = "error"
+literal-division-truncates-to-zero = "error"
+loop-condition-unchanged = "error"
+manual-append-loop = "error"
+manual-copy-loop = "error"
+manual-slide-loop = "error"
+manual-trim = "error"
+map-key-conversion-not-inlined = "error"
+marshal-without-exported-fields = "error"
+misaligned-atomic-field = "error"
+modulo-by-one = "error"
+nan-comparison = "error"
+needless-blank-identifier = "error"
+net-ip-bytes-equal = "error"
+nil-context = "error"
+nil-function-comparison = "error"
+nil-map-write = "error"
+nilness = "error"
+non-octal-file-mode = "error"
+non-slice-sort = "error"
+odd-pair-argument = "error"
+overlapping-encoder-slices = "error"
+oversized-shift = "error"
+overwritten-error = "error"
+overwritten-parameter = "error"
+partially-typed-const-group = "error"
+pointless-integer-rounding = "error"
+print-of-sprintf = "error"
+printf-arguments = "error"
+redundant-assertion-nil-check = "error"
+redundant-bool-comparison = "error"
+redundant-canonical-header-key = "error"
+redundant-delete-guard = "error"
+redundant-jump = "error"
+redundant-make-argument = "error"
+redundant-map-access-guard = "error"
+redundant-nil-check = "error"
+redundant-range-guard = "error"
+redundant-slice-length = "error"
+redundant-type-assertion = "error"
+regexp-compile-in-loop = "error"
+self-assignment = "error"
+single-case-select = "error"
+single-iteration-loop = "error"
+sort-wrapper-call = "error"
+split-declaration-assignment = "error"
+sprintf-of-stringer = "error"
+string-range-rune-conversion = "error"
+struct-literal-conversion = "error"
+swapped-seek-arguments = "error"
+sync-pool-non-pointer = "error"
+tautological-comparison = "error"
+time-duration-unit = "error"
+time-since = "error"
+time-until = "error"
+timer-reset-result = "error"
+type-switch-reassertion = "error"
+unbuffered-signal-channel = "error"
+uncatchable-signal = "error"
+unnecessary-format = "error"
+unnecessary-sprintf = "error"
+unreachable-type-case = "error"
+unsupported-marshal = "error"
+waitgroup-misuse = "error"
+writer-modifies-buffer = "error"
+yoda-condition = "error"
+zero-regexp-match-limit = "error"
+zero-replace-count = "error"
+
+[lint.rule-options."nil-flow"]
+# NilAway reported test files and plain map reads too.
+discarded-errors-in-tests = true
+map-reads = true
+
+[lint.rule-options."sentinel-error-comparison"]
+report-non-sentinel-comparisons = true
+
+[lint.rule-options."call-without-context"]
+include-tests = true
+
+[lint.rule-options."nil-context"]
+# SA1012 checks test files too.
+include-tests = true
+
+# The former floor did not apply bodyclose to tests.
+[[lint.overrides]]
+paths = ["**/*_test.go"]
+
+[lint.overrides.rules]
+http-response-body-not-closed = "off"

@@ -1,0 +1,25 @@
+# Secret-scan rules for this repository, run in CI with the gitleaks version
+# pinned in tools/go.mod. Reviewed false positives go in .gitleaksignore as
+# exact fingerprints; print them with:
+#   GOWORK=off go tool -modfile=tools/go.mod gitleaks git --config=.gitleaks.toml --report-format=json --report-path=- | jq -r '.[].Fingerprint'
+title = "secret scanning"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "generic-api-key does not run on Markdown or test fixtures; provider-specific detectors still scan them."
+targetRules = ["generic-api-key"]
+paths = [
+  '''\.md$''',
+  '''_test\.go$''',
+  '''(?:^|/)testdata/''',
+]
+
+[[allowlists]]
+description = "Historical apidiff pseudo-versions in retired tool-version files are public module identities."
+condition = "AND"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^v0\.0\.0-[0-9]{14}-[0-9a-f]{12}$''']
+paths = ['''^(?:\.golib/versions\.env|\.golib/package\.mk|verification/package\.mk|tools/versions\.env|Makefile)$''']

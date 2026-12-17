@@ -2,7 +2,7 @@
 
 This optional adapter supports static OIDC metadata with an exact shared HTTPS
 callback, authorization code, query response, nonce, and S256. It uses the
-Golib signed ID-token validator with a trusted configured signing-key set.
+go-identity signed ID-token validator with a trusted configured signing-key set.
 
 1. After committing the original login transaction, construct the adapter with
    its provider profile, generation, original state, nonce, challenge, and
@@ -22,7 +22,7 @@ Golib signed ID-token validator with a trusted configured signing-key set.
    its code again, including by constructing a second adapter.
 
 `Config.AuthorizationOptions` optionally supplies trusted configured `prompt`
-and `login_hint` through the released Golib OAuth renderer. Populate it only
+and `login_hint` through the released go-identity OAuth renderer. Populate it only
 from the coordinator's selected immutable provider configuration, bound to the
 original transaction and provider version; never copy values from a browser,
 start command or callback. `New` rejects invalid options before retaining the
