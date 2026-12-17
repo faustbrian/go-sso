@@ -200,7 +200,7 @@ func (p *providerLoginPhase) linkRequestIntent() (identity.RequestIntent, error)
 
 func (p *providerLoginPhase) freezeMember(ctx context.Context, input *providerLoginStartInput, now time.Time) error {
 	s, member := p.service, p.member
-	if member.observed.ValidateAt(now) != nil {
+	if !p.memberSessionValid() {
 		return identity.ForbiddenError{}
 	}
 	record := member.observed.Session
@@ -265,6 +265,14 @@ func (p *providerLoginPhase) originalMember(input *providerLoginStartInput, now 
 	return record, nil
 }
 
+// memberSessionValid reports whether the member's session is still valid on
+// the router's application clock, which accepted it in readOriginalBrowser.
+// Database time would make a session accepted moments ago look not yet
+// accepted when the database clock trails the application clock.
+func (p *providerLoginPhase) memberSessionValid() bool {
+	return p.member != nil && p.member.observed.ValidateAt(p.service.router.config.Clock.Now().UTC()) == nil
+}
+
 func (p *providerLoginPhase) requireStartBrowser(input *providerLoginStartInput, now time.Time) error {
 	if p.member == nil {
 		return p.requireBrowser(p.flow, now)
@@ -273,7 +281,7 @@ func (p *providerLoginPhase) requireStartBrowser(input *providerLoginStartInput,
 		_, err := p.originalMember(input, now)
 		return err
 	}
-	if p.member.observed.ValidateAt(now) != nil ||
+	if !p.memberSessionValid() ||
 		!p.service.link.possesses(p.member.browser.Session, p.member.observed.Session, now) ||
 		!p.service.link.validCSRF(p.member.browser.CSRF, p.member.observed.Session) {
 		return identity.ForbiddenError{}

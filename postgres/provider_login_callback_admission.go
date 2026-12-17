@@ -69,12 +69,31 @@ func (p *providerLoginCallbackInvocation) riskScope() (risk.Context, risk.Subjec
 		risk.Subject{Network: p.browser.Network.String(), Device: p.browser.Device, IdentifierDigest: hex.EncodeToString(bucket[:])}
 }
 
+// checkOriginal rechecks the callback's original authority at now on the
+// router's application clock, outside Work.
 func (p *providerLoginCallbackInvocation) checkOriginal(now time.Time) error {
-	if p == nil || p.service == nil || !validProviderLoginCallbackMaterialInput(p.found, p.original, p.authority, now) {
+	return p.checkOriginalAt(now, time.Time{})
+}
+
+// checkOriginalInWork rechecks the callback's original authority inside Work
+// at database time, comparing application-clock stamps with the router clock.
+func (p *providerLoginCallbackInvocation) checkOriginalInWork(databaseNow time.Time) error {
+	if p == nil || p.service == nil {
 		return identity.ForbiddenError{}
 	}
+	return p.checkOriginalAt(p.service.router.config.Clock.Now().UTC(), databaseNow)
+}
+
+func (p *providerLoginCallbackInvocation) checkOriginalAt(appNow, databaseNow time.Time) error {
+	if p == nil || p.service == nil || !validProviderLoginCallbackMaterialInputAt(p.found, p.original, p.authority, appNow, databaseNow) {
+		return identity.ForbiddenError{}
+	}
+	now := appNow
+	if !databaseNow.IsZero() {
+		now = databaseNow
+	}
 	if p.member != nil {
-		return p.checkOriginalMember(now)
+		return p.checkOriginalMember(appNow, now)
 	}
 	remember, err := session.NewRememberPolicy(p.found.Binding.Metadata.Input.Remember)
 	if err != nil {
@@ -111,7 +130,7 @@ func (p *providerLoginCallbackInvocation) admitPrimary(ctx context.Context, w ke
 	if err != nil {
 		return err
 	}
-	if err := p.checkOriginal(now.UTC()); err != nil {
+	if err := p.checkOriginalInWork(now.UTC()); err != nil {
 		return err
 	}
 	p.authenticatedAt = now.UTC()
