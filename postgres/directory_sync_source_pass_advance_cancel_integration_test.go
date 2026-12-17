@@ -87,6 +87,26 @@ func TestNativeDirectorySourcePassCanceledStopClearsOnlyExactSelectedOriginal(t 
 	if _, err := tx.Exec(f.ctx, "ROLLBACK TO SAVEPOINT unselected_cancel_control"); err != nil {
 		t.Fatal(err)
 	}
+	// Pin the canceled CAS predicate on its own: with the guard disabled inside
+	// this savepoint, an unselected pending hold still must not close.
+	if _, err := tx.Exec(f.ctx, `ALTER TABLE sso_providers.directory_sync_generations DISABLE TRIGGER sso_directory_source_pass_frontier_guard`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET state='reconciling',version=$2::numeric,pending_batch=$3,pending_original=$4 WHERE generation_id=$1`, string(g.ID), strconv.FormatUint(held.Version, 10), marker, ciphertext); err != nil {
+		t.Fatal("stage unselected pending hold with the guard disabled", err)
+	}
+	if _, err := tx.Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET state='canceling',version=version+1 WHERE generation_id=$1`, string(g.ID)); err != nil {
+		t.Fatal(err)
+	}
+	unselected := held
+	unselected.State, unselected.Version = ssopg.DirectorySyncCanceling, held.Version+1
+	unselectedQuery, unselectedArgs := ssopg.DirectorySourcePassCanceledStatementForTest(t, unselected, j.batch, bindings, page.Epoch.Revision, marker, ciphertext, nil)
+	if tag, err := tx.Exec(f.ctx, unselectedQuery, unselectedArgs...); err != nil || tag.RowsAffected() != 0 {
+		t.Fatal("ordinary pending bytes acquired selected cancellation authority", err)
+	}
+	if _, err := tx.Exec(f.ctx, "ROLLBACK TO SAVEPOINT unselected_cancel_control"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(f.ctx, "RELEASE SAVEPOINT unselected_cancel_control"); err != nil {
 		t.Fatal(err)
 	}

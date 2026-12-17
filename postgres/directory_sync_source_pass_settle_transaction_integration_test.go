@@ -32,9 +32,12 @@ func TestNativeDirectorySourcePassSettleAtomicCheckpointAndFrontier(t *testing.T
 	j := newDirectoryMixedJourney(t, migrationList(history[len(history)-1:]))
 	installRetainedMixedCustody(t, j)
 	x, f := j.fixture, j.fixture.provider.f
-	// The two-write participant runs after a legacy settlement write. The
-	// selected-hold guard refuses legacy progress once a frontier exists, so
-	// install only the frontier guard, as the ordinary recovery plan test does.
+	// advanceDirectorySourcePassSettledPage cannot succeed on the shipped
+	// migration: frontier_migration.go:27 installs the frontier and the
+	// selected-hold guard together, and the selected-hold guard refuses its
+	// legacy settlement write once a frontier exists. This test proves only the
+	// isolated two-write participant against the frontier trigger.
+	// DEVELOP-7883 owns deleting or rewiring the participant.
 	install, err := f.pool.Raw().Begin(f.ctx)
 	if err != nil {
 		t.Fatal(err)
