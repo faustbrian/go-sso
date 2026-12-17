@@ -73,6 +73,9 @@ for module in "${modules[@]}"; do
         (cd "$module" && go test ${tags[@]+"${tags[@]}"} ${race[@]+"${race[@]}"} ${count[@]+"${count[@]}"} ./...) ;;
       lint)
         echo "== $module: glippy"
+        # glippy loads packages with GOPROXY=off, so download the module's own
+        # pinned dependencies first; the go.work build may have selected others.
+        (cd "$module" && GOWORK=off go list -deps -test ./... >/dev/null)
         # glippy reads contract files relative to the module, so a module's
         # .glippy-contracts.toml is added to its copy of the config.
         config="$root/.glippy.toml"
