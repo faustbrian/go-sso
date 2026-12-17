@@ -72,7 +72,10 @@ func (p *providerLoginCallbackInvocation) riskScope() (risk.Context, risk.Subjec
 // checkOriginal rechecks the callback's original authority at now on the
 // router's application clock, outside Work.
 func (p *providerLoginCallbackInvocation) checkOriginal(now time.Time) error {
-	return p.checkOriginalAt(now, time.Time{})
+	if p == nil || p.service == nil || !validProviderLoginCallbackMaterialInput(p.found, p.original, p.authority, now) {
+		return identity.ForbiddenError{}
+	}
+	return p.checkOriginalBrowser(now, now)
 }
 
 // checkOriginalInWork rechecks the callback's original authority inside Work
@@ -81,17 +84,16 @@ func (p *providerLoginCallbackInvocation) checkOriginalInWork(databaseNow time.T
 	if p == nil || p.service == nil {
 		return identity.ForbiddenError{}
 	}
-	return p.checkOriginalAt(p.service.router.config.Clock.Now().UTC(), databaseNow)
-}
-
-func (p *providerLoginCallbackInvocation) checkOriginalAt(appNow, databaseNow time.Time) error {
-	if p == nil || p.service == nil || !validProviderLoginCallbackMaterialInputAt(p.found, p.original, p.authority, appNow, databaseNow) {
+	appNow := p.service.router.config.Clock.Now().UTC()
+	if !validProviderLoginCallbackMaterialInputInWork(p.found, p.original, p.authority, appNow, databaseNow) {
 		return identity.ForbiddenError{}
 	}
-	now := appNow
-	if !databaseNow.IsZero() {
-		now = databaseNow
-	}
+	return p.checkOriginalBrowser(appNow, databaseNow)
+}
+
+// checkOriginalBrowser rechecks the member or browser authority: stamps from
+// the application clock at appNow, the rest at now.
+func (p *providerLoginCallbackInvocation) checkOriginalBrowser(appNow, now time.Time) error {
 	if p.member != nil {
 		return p.checkOriginalMember(appNow, now)
 	}

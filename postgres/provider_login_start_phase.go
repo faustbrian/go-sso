@@ -306,7 +306,9 @@ func (a providerLoginAdmission) Check(ctx context.Context) error {
 // providerLoginStartTimely checks a login start at now on the router's
 // application clock. Started is database time, so the not-before check uses
 // the route observation, which the router stamped on this application clock
-// earlier in the same start; the deadlines are minutes away and tolerate skew.
+// earlier in the same start. RouteValidUntil, Organization.ValidUntil and
+// MemberReadUntil are application-clock deadlines about 20 seconds out; only
+// Expires is database time, minutes away, so skew does not reach it.
 func providerLoginStartTimely(input providerLoginStartInput, member bool, now time.Time) bool {
 	return !input.RouteObservedAt.IsZero() && !now.Before(input.RouteObservedAt) && now.Before(input.Expires) &&
 		now.Before(earlierLoginTime(input.RouteValidUntil, input.Organization.ValidUntil)) && (!member || now.Before(input.MemberReadUntil))

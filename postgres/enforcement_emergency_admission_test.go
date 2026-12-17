@@ -80,9 +80,9 @@ func TestEmergencyDisableNeedsOriginalRecoveryCredentialAndSynchronizer(t *testi
 	if err := requireEmergencyRecoveryCredential(now.Add(time.Minute), valid, record, lookup, key); err == nil {
 		t.Fatal("expired original recovery proof admitted emergency disable")
 	}
-	// Break-glass consume stamped IssuedAt with database time. Admission checks
-	// it on database time: database time just after consume is valid, while an
-	// application clock trailing the database would refuse a fresh recovery.
+	// This pins the time semantics, not the admission's call site: a recovery
+	// session issued at database time is valid just after that time and not
+	// before it, which is why admission reads database time.
 	if err := requireEmergencyRecoveryCredential(now.Add(time.Millisecond), valid, record, lookup, key); err != nil {
 		t.Fatal("database time just after consume denied emergency disable", err)
 	}

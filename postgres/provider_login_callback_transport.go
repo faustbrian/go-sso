@@ -97,7 +97,9 @@ func (c providerLoginPayloadConfig) exchangeProviderLoginOIDC(ctx context.Contex
 
 func (p providerLoginOIDCExchangeInput) authorizesExchangeAt(now time.Time) bool {
 	input := p.original.Input
-	if now.IsZero() || p.observedAt.IsZero() || p.observedAt.Before(input.IssuedAt) || now.Before(p.observedAt) || !now.Before(p.deadline) ||
+	// observedAt is database time; now is the router's application clock, so
+	// no not-before check compares them. The deadline bounds the exchange.
+	if now.IsZero() || p.observedAt.IsZero() || p.observedAt.Before(input.IssuedAt) || !now.Before(p.deadline) ||
 		p.deadline.After(p.observedAt.Add(20*time.Second)) || p.deadline.After(input.ExpiresAt) {
 		return false
 	}

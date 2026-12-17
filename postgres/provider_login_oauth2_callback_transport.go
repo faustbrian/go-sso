@@ -68,6 +68,20 @@ type providerLoginOAuth2ExchangeInput struct {
 	beforePost           func(context.Context, time.Time) error
 }
 
+// authorizesExchangeAt checks the OAuth2 exchange's original input at now on
+// the router's application clock. observedAt is database time, so no check
+// orders it against now; the deadline bounds the exchange.
+func (request providerLoginOAuth2ExchangeInput) authorizesExchangeAt(now time.Time) bool {
+	input := request.binding.Input
+	return request.original.Protocol == providerProtocolOAuth2 && input.Protocol == providerProtocolOAuth2 && request.original.Link == nil && input.Link == nil &&
+		request.binding.Public.Nonce == "" && !now.IsZero() && !request.observedAt.IsZero() && !request.observedAt.Before(input.IssuedAt) &&
+		now.Before(request.deadline) && !request.deadline.After(request.observedAt.Add(20*time.Second)) && !request.deadline.After(input.ExpiresAt) &&
+		string(request.original.ProviderID) == input.ProviderID && string(request.original.Proof.OrganizationID) == input.OrganizationID &&
+		request.original.Issuer == input.Issuer && request.original.ClientID == input.ClientID && request.original.ProtocolRedirectURI == input.RedirectURI &&
+		request.original.ProviderVersion == input.ProviderVersion && request.original.Generation == input.CredentialGeneration && request.original.MappingVersion == input.MappingVersion &&
+		request.material.credentialVersion >= 2 && request.material.credentialVersion <= input.ProviderVersion
+}
+
 func (c providerLoginPayloadConfig) exchangeProviderLoginOAuth2(ctx context.Context, request providerLoginOAuth2ExchangeInput) (oauth.ExchangeResult, error) {
 	if ctx == nil || request.clock == nil || request.beforePost == nil {
 		return oauth.ExchangeResult{}, sso.ErrInvalidInput
@@ -77,13 +91,7 @@ func (c providerLoginPayloadConfig) exchangeProviderLoginOAuth2(ctx context.Cont
 	}
 	now := request.clock.Now().UTC()
 	input := request.binding.Input
-	if request.original.Protocol != providerProtocolOAuth2 || input.Protocol != providerProtocolOAuth2 || request.original.Link != nil || input.Link != nil ||
-		request.binding.Public.Nonce != "" || now.IsZero() || request.observedAt.IsZero() || request.observedAt.Before(input.IssuedAt) || now.Before(request.observedAt) ||
-		!now.Before(request.deadline) || request.deadline.After(request.observedAt.Add(20*time.Second)) || request.deadline.After(input.ExpiresAt) ||
-		string(request.original.ProviderID) != input.ProviderID || string(request.original.Proof.OrganizationID) != input.OrganizationID ||
-		request.original.Issuer != input.Issuer || request.original.ClientID != input.ClientID || request.original.ProtocolRedirectURI != input.RedirectURI ||
-		request.original.ProviderVersion != input.ProviderVersion || request.original.Generation != input.CredentialGeneration || request.original.MappingVersion != input.MappingVersion ||
-		request.material.credentialVersion < 2 || request.material.credentialVersion > input.ProviderVersion {
+	if !request.authorizesExchangeAt(now) {
 		return oauth.ExchangeResult{}, sso.ErrForbidden
 	}
 	if err := validateProviderOAuth2ExchangeProfile(request.original, request.selected, request.transport, request.material.configuration); err != nil {

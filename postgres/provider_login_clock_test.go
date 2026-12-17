@@ -64,7 +64,7 @@ func TestProviderLoginCallbackMaterialInputComparesEachOnItsOwnClock(t *testing.
 	if !validProviderLoginCallbackMaterialInput(found, original, authority, appBehind) {
 		t.Fatal("an application clock trailing the database refused the callback outside Work")
 	}
-	if !validProviderLoginCallbackMaterialInputAt(found, original, authority, appBehind, observed.Add(time.Millisecond)) {
+	if !validProviderLoginCallbackMaterialInputInWork(found, original, authority, appBehind, observed.Add(time.Millisecond)) {
 		t.Fatal("an application clock trailing the database refused the callback in Work")
 	}
 
@@ -72,18 +72,25 @@ func TestProviderLoginCallbackMaterialInputComparesEachOnItsOwnClock(t *testing.
 	// stamped on the application clock, is ahead of database time.
 	appAhead := observed.Add(loginClockSkew)
 	found, authority = inputs(appAhead.Add(-time.Millisecond))
-	if !validProviderLoginCallbackMaterialInputAt(found, original, authority, appAhead, observed.Add(time.Millisecond)) {
+	if !validProviderLoginCallbackMaterialInputInWork(found, original, authority, appAhead, observed.Add(time.Millisecond)) {
 		t.Fatal("a database clock trailing the application clock refused the callback in Work")
 	}
 
-	if validProviderLoginCallbackMaterialInputAt(found, original, authority, appAhead, observed.Add(-time.Microsecond)) {
+	if validProviderLoginCallbackMaterialInputInWork(found, original, authority, appAhead, observed.Add(-time.Microsecond)) {
 		t.Fatal("database time before the callback lookup was accepted")
 	}
-	if validProviderLoginCallbackMaterialInputAt(found, original, authority, authority.organization.VerifiedAt.Add(-time.Microsecond), observed) {
+	if validProviderLoginCallbackMaterialInputInWork(found, original, authority, authority.organization.VerifiedAt.Add(-time.Microsecond), observed) {
 		t.Fatal("an organization observation after the application clock was accepted")
 	}
-	if validProviderLoginCallbackMaterialInputAt(found, original, authority, appAhead, authority.deadline) {
+	if validProviderLoginCallbackMaterialInputInWork(found, original, authority, appAhead, authority.deadline) {
 		t.Fatal("database time at the callback deadline was accepted")
+	}
+	// Outside Work there is no database time, so the database ObservedAt is
+	// deliberately not ordered against the application clock.
+	earlyApp := observed.Add(-time.Second)
+	found, authority = inputs(earlyApp.Add(-time.Millisecond))
+	if !validProviderLoginCallbackMaterialInput(found, original, authority, earlyApp) {
+		t.Fatal("the outside-Work check ordered the database ObservedAt against the application clock")
 	}
 }
 
