@@ -131,10 +131,30 @@ func (s *ProviderLoginService) readProviderLoginCallbackMaterial(ctx context.Con
 		credential: stored.credential, credentialContext: stored.credentialContext, credentialVersion: installed, verifier: verifier}, nil
 }
 
+// validProviderLoginCallbackMaterialInput checks the callback's original input
+// at now on the router's application clock, outside Work. The lookup's
+// ObservedAt is database time, so no check here orders it against now: an
+// application clock trailing the database would otherwise refuse every
+// callback. Work repeats the check on database time with
+// validProviderLoginCallbackMaterialInputInWork.
 func validProviderLoginCallbackMaterialInput(found providerLoginCallbackLookup, original providerLoginStartInput, authority providerLoginCallbackAuthority, now time.Time) bool {
+	return validProviderLoginCallbackMaterial(found, original, authority, now, now)
+}
+
+// validProviderLoginCallbackMaterialInputInWork checks the callback's original
+// input inside Work: the lookup's database ObservedAt and the deadline against
+// databaseNow, and the organization observation, stamped on the application
+// clock, against appNow.
+func validProviderLoginCallbackMaterialInputInWork(found providerLoginCallbackLookup, original providerLoginStartInput, authority providerLoginCallbackAuthority, appNow, databaseNow time.Time) bool {
+	return !databaseNow.Before(found.ObservedAt) && validProviderLoginCallbackMaterial(found, original, authority, appNow, databaseNow)
+}
+
+// validProviderLoginCallbackMaterial checks everything both callers share:
+// the deadline at deadlineNow and the organization observation at appNow.
+func validProviderLoginCallbackMaterial(found providerLoginCallbackLookup, original providerLoginStartInput, authority providerLoginCallbackAuthority, appNow, deadlineNow time.Time) bool {
 	input := found.Binding.Metadata.Input
 	if input.validate() != nil || found.CompletedAt != nil || found.Row != input.rowIdentity() || found.ObservedAt.IsZero() ||
-		found.ObservedAt.Before(found.Row.IssuedAt) || now.Before(found.ObservedAt) || !now.Before(authority.deadline) {
+		found.ObservedAt.Before(found.Row.IssuedAt) || deadlineNow.IsZero() || !deadlineNow.Before(authority.deadline) {
 		return false
 	}
 	if !equalProviderLoginPayloadInput(original.payload(), input) || original.Proof.TenantID != found.Row.TenantID || original.Proof.Domain == "" || original.AuthorizationEndpoint == "" {
@@ -144,7 +164,7 @@ func validProviderLoginCallbackMaterialInput(found providerLoginCallbackLookup, 
 		return false
 	}
 	query := organization.CredentialAuthorityQuery{TenantID: original.Proof.TenantID, OrganizationID: original.Proof.OrganizationID}
-	return authority.organization.Validate(query, now) == nil
+	return authority.organization.Validate(query, appNow) == nil
 }
 
 func validateProviderLoginCallbackCredential(original providerLoginStartInput, installed uint64, wire, contextWire []byte) error {

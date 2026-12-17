@@ -143,6 +143,14 @@ func TestProviderOAuth2CallbackTransportBindsOriginalCustodyBeforeTLSExchange(t 
 	request := providerLoginOAuth2ExchangeInput{original: original, binding: retained.Metadata, observedAt: *now, deadline: now.Add(20 * time.Second), selected: selected, transport: transport,
 		material: providerOAuth2CallbackMaterial{configuration: stored, credential: wire, credentialContext: credentialContext, credentialVersion: input.ProviderVersion, verifier: verifier},
 		callback: callback(public.State), clock: providerLoginVaultClock{now.Add(time.Second)}, beforePost: func(context.Context, time.Time) error { return nil }}
+	// observedAt is the callback lookup's database time. An application clock
+	// trailing the database reads earlier than it and must still be admitted.
+	if !request.authorizesExchangeAt(now.Add(-50 * time.Millisecond)) {
+		t.Fatal("an application clock trailing the database refused the OAuth2 exchange")
+	}
+	if request.authorizesExchangeAt(request.deadline) {
+		t.Fatal("the OAuth2 exchange was admitted at its deadline")
+	}
 	for name, change := range map[string]func(*providerLoginOAuth2ExchangeInput){
 		"token endpoint": func(p *providerLoginOAuth2ExchangeInput) { p.transport.Profile.Profile.TokenEndpoint += "/substituted" },
 		"identity endpoint": func(p *providerLoginOAuth2ExchangeInput) {

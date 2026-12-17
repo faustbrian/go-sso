@@ -141,6 +141,14 @@ func TestProviderLoginCallbackTransportUsesExactOriginalExchange(t *testing.T) {
 		keys: &coreoidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}, client: server.Client(), clock: providerLoginVaultClock{now.Add(time.Second)},
 		beforePost: func(context.Context, time.Time) error { return nil },
 	}
+	// observedAt is the callback lookup's database time. An application clock
+	// trailing the database reads earlier than it and must still be admitted.
+	if !request.authorizesExchangeAt(now.Add(-50 * time.Millisecond)) {
+		t.Fatal("an application clock trailing the database refused the OIDC exchange")
+	}
+	if request.authorizesExchangeAt(request.deadline) {
+		t.Fatal("the OIDC exchange was admitted at its deadline")
+	}
 	otherState := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	for _, tc := range []struct {
 		name   string

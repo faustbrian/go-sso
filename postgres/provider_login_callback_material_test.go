@@ -64,7 +64,7 @@ func TestProviderLoginCallbackMaterialCannotRenewOrSubstituteOriginalStart(t *te
 		t.Run(name, func(t *testing.T) {
 			f, i, a, clock := found, original, authority, *now
 			change(&f, &i, &a, &clock)
-			if validProviderLoginCallbackMaterialInput(f, i, a, clock) {
+			if validProviderLoginCallbackMaterialInputInWork(f, i, a, clock, clock) {
 				t.Fatal("substituted start or renewed authority admitted callback exchange material")
 			}
 		})

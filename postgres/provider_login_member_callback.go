@@ -255,14 +255,23 @@ func (s *ProviderLoginService) authenticateProviderLoginMemberCallbackCookie(ctx
 	return got, frozen, nil
 }
 
-func (p *providerLoginCallbackInvocation) checkOriginalMember(now time.Time) error {
+// checkOriginalMember rechecks the member's admission and membership, which
+// were stamped on the router's application clock, at appNow; possession keeps
+// the caller's time.
+func (p *providerLoginCallbackInvocation) checkOriginalMember(appNow, now time.Time) error {
 	m := p.member
-	if m == nil || p.service.link == nil || m.admission.ValidateAt(now) != nil || !p.service.link.possesses(m.cookie, m.original, now) ||
-		m.membership.Validate(organization.CredentialAuthorityQuery{TenantID: p.found.Row.TenantID,
-			OrganizationID: p.original.Proof.OrganizationID, ActorID: p.original.Command.UserID}, now) != nil {
+	query := organization.CredentialAuthorityQuery{TenantID: p.found.Row.TenantID, OrganizationID: p.original.Proof.OrganizationID, ActorID: p.original.Command.UserID}
+	if m == nil || p.service.link == nil || !memberCallbackStampsValid(m.admission, m.membership, query, appNow) || !p.service.link.possesses(m.cookie, m.original, now) {
 		return identity.ForbiddenError{}
 	}
 	return nil
+}
+
+// memberCallbackStampsValid checks the member's session admission and
+// membership observation, both stamped on the router's application clock, at
+// appNow on that clock.
+func memberCallbackStampsValid(admission session.GetResult, membership organization.CredentialAuthorityObservation, query organization.CredentialAuthorityQuery, appNow time.Time) bool {
+	return admission.ValidateAt(appNow) == nil && membership.Validate(query, appNow) == nil
 }
 
 // Check the actual native authorities under locks. Once Apply advances the

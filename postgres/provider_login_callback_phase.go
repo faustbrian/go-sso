@@ -327,10 +327,17 @@ func (p *providerLoginCallbackPhase) checkExecutionAt(ctx context.Context, work 
 	if !now.Before(p.execution.validUntil) {
 		return identity.ForbiddenError{}
 	}
-	if err := p.checkOriginal(now); err != nil {
+	if err := p.checkOriginalInWork(now); err != nil {
 		return err
 	}
-	return p.execution.admission.CheckAt(ctx, now)
+	return p.execution.admission.CheckAt(ctx, p.riskAdmissionTime())
+}
+
+// riskAdmissionTime is the time at which Work rechecks the callback's risk
+// admission. The risk evaluator stamped the admission on the router's
+// application clock, so it is rechecked on that clock, not on database time.
+func (p *providerLoginCallbackPhase) riskAdmissionTime() time.Time {
+	return p.service.router.config.Clock.Now().UTC()
 }
 
 func (p *providerLoginCallbackPhase) checkProviderCurrent(ctx context.Context, work kernel.Work) error {

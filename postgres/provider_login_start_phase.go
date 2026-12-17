@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/faustbrian/go-audit"
 	identity "github.com/faustbrian/go-identity"
@@ -296,12 +297,21 @@ type providerLoginAdmission struct {
 
 func (a providerLoginAdmission) Check(ctx context.Context) error {
 	now := a.phase.service.router.config.Clock.Now().UTC()
-	input := a.phase.input
-	if now.Before(input.Started) || !now.Before(input.Expires) ||
-		!now.Before(earlierLoginTime(input.RouteValidUntil, input.Organization.ValidUntil)) || a.phase.member != nil && !now.Before(input.MemberReadUntil) {
+	if a.phase.input == nil || !providerLoginStartTimely(*a.phase.input, a.phase.member != nil, now) {
 		return identity.ForbiddenError{}
 	}
 	return a.admission.CheckAt(ctx, now)
+}
+
+// providerLoginStartTimely checks a login start at now on the router's
+// application clock. Started is database time, so the not-before check uses
+// the route observation, which the router stamped on this application clock
+// earlier in the same start. RouteValidUntil, Organization.ValidUntil and
+// MemberReadUntil are application-clock deadlines about 20 seconds out; only
+// Expires is database time, minutes away, so skew does not reach it.
+func providerLoginStartTimely(input providerLoginStartInput, member bool, now time.Time) bool {
+	return !input.RouteObservedAt.IsZero() && !now.Before(input.RouteObservedAt) && now.Before(input.Expires) &&
+		now.Before(earlierLoginTime(input.RouteValidUntil, input.Organization.ValidUntil)) && (!member || now.Before(input.MemberReadUntil))
 }
 
 func (a providerLoginAdmission) Generate(ctx context.Context, generation uint64) ([]byte, error) {

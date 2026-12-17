@@ -64,7 +64,14 @@ func (s *BreakGlassConsumeService) observeEmergencyDisable(ctx context.Context, 
 	if err != nil {
 		return emergencyDisableAdmission{}, providerError(ctx, err)
 	}
-	if err := requireEmergencyRecoveryCredential(s.config.Coordinator.QueryPolicy.Clock.Now(), req, original, s.config.RecoveryLookupKey, s.config.RecoveryCSRFKey); err != nil {
+	// Break-glass consume stamped the recovery session's IssuedAt with database
+	// time, so its validity is checked on database time, not the application
+	// clock, which may trail the database.
+	var now time.Time
+	if err := s.pool.Raw().QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return emergencyDisableAdmission{}, providerError(ctx, err)
+	}
+	if err := requireEmergencyRecoveryCredential(now.UTC(), req, original, s.config.RecoveryLookupKey, s.config.RecoveryCSRFKey); err != nil {
 		return emergencyDisableAdmission{}, err
 	}
 	record, err := original.Bindings()

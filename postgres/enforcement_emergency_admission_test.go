@@ -80,4 +80,13 @@ func TestEmergencyDisableNeedsOriginalRecoveryCredentialAndSynchronizer(t *testi
 	if err := requireEmergencyRecoveryCredential(now.Add(time.Minute), valid, record, lookup, key); err == nil {
 		t.Fatal("expired original recovery proof admitted emergency disable")
 	}
+	// This pins the time semantics, not the admission's call site: a recovery
+	// session issued at database time is valid just after that time and not
+	// before it, which is why admission reads database time.
+	if err := requireEmergencyRecoveryCredential(now.Add(time.Millisecond), valid, record, lookup, key); err != nil {
+		t.Fatal("database time just after consume denied emergency disable", err)
+	}
+	if err := requireEmergencyRecoveryCredential(now.Add(-50*time.Millisecond), valid, record, lookup, key); err == nil {
+		t.Fatal("a time before the database-stamped consume admitted emergency disable")
+	}
 }
