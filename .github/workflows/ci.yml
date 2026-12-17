@@ -5,109 +5,151 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  required:
-    name: Required
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.4-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     env:
-      GOENV: 'off'
-      GOWORK: 'off'
-      GOTOOLCHAIN: local
-      GOMAXPROCS: '2'
-      GOFLAGS: -p=1
-      GOPROXY: https://proxy.golang.org
-      GOSUMDB: sum.golang.org
-      GOPRIVATE: ''
-      GONOPROXY: ''
-      GONOSUMDB: ''
+      # The postgres module's integration tests create and drop their own
+      # databases and roles on this loopback fixture.
+      GOLIB_ORGANIZATION_TEST_POSTGRES_DSN: postgres://test:test@127.0.0.1:5432/test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - run: scripts/check.sh
+      - name: Fuzz smoke
+        run: |
+          go test -run='^$' -fuzz='^FuzzChallengeDigest$' -fuzztime=3s -timeout=60s .
+          (cd domain-verification && go test -run='^$' -fuzz='^FuzzCanonicalDomain$' -fuzztime=3s -timeout=60s .)
+          (cd domain-verification && go test -run='^$' -fuzz='^FuzzDNSResponse$' -fuzztime=3s -timeout=60s .)
+          (cd domain-verification && go test -run='^$' -fuzz='^FuzzHTTPSBody$' -fuzztime=3s -timeout=60s .)
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate immutable change range
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          [[ "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "${HEAD_SHA}"
-          case "${EVENT_NAME}" in
-            pull_request|push)
-              [[ "${BASE_SHA}" =~ ^[0-9a-f]{40}$ ]]
-              [[ "${BASE_SHA}" != 0000000000000000000000000000000000000000 ]]
-              git cat-file -e "${BASE_SHA}^{commit}"
-              git merge-base --is-ancestor "${BASE_SHA}" "${HEAD_SHA}"
-              ;;
-            schedule|workflow_dispatch) ;;
-            *) echo 'unsupported planning event' >&2; exit 1 ;;
-          esac
-      - name: Initialize private verification resources
-        run: |
-          set -euo pipefail
-          task="$(mktemp -d "${RUNNER_TEMP}/golib-planning.XXXXXX")"
-          {
-            echo "PLANNING_TASK=${task}"
-            echo "GOCACHE=${task}/cache"
-            echo "GOMODCACHE=${task}/mod"
-            echo "GOTMPDIR=${task}/tmp"
-            echo "TMPDIR=${task}/tmp"
-            echo "XDG_CACHE_HOME=${task}/xdg"
-          } >>"${GITHUB_ENV}"
-          mkdir -p "${task}/cache" "${task}/mod" "${task}/tmp" "${task}/xdg"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: .go-version
-          cache: false
-      - uses: faustbrian/go-library-tools/.github/actions/setup-golib@2a13bb7ec37513fa95a68448a2be6eca2c6811cc # v2.9.0
-        with:
-          source_bootstrap: false
-      - name: Validate local planning contracts
-        run: make planning-check
-      - name: Scan secrets unconditionally
+      - name: gitleaks
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GOWORK: 'off'
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
         run: |
-          set -euo pipefail
-          case "${EVENT_NAME}" in
-            pull_request|push)
-              timeout --signal=TERM --kill-after=5s 75s golib secrets check --base-sha "${BASE_SHA}"
-              ;;
-            schedule|workflow_dispatch) golib secrets check ;;
-            *) echo 'unsupported planning event' >&2; exit 1 ;;
-          esac
-      - name: Refresh authoritative specification sources
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: golib specification check --online
-      - name: Remove task-owned verification resources
-        if: always()
-        run: |
-          set -euo pipefail
-          if [[ -n "${PLANNING_TASK:-}" ]]; then
-            case "${PLANNING_TASK}" in
-              "${RUNNER_TEMP}"/golib-planning.*) ;;
-              *) echo 'unexpected planning workspace' >&2; exit 1 ;;
-            esac
-            if [[ -d "${PLANNING_TASK}" ]]; then
-              chmod -R u+w "${PLANNING_TASK}"
-              find "${PLANNING_TASK}" -depth -delete
-            fi
-            test ! -e "${PLANNING_TASK}"
+          # Scan only the new commits when the base is known and reachable;
+          # otherwise scan the full history.
+          range=()
+          if [[ -n "$BASE" && "$BASE" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            range=(--log-opts="$BASE..HEAD")
           fi
-          for target in "${RUNNER_TEMP}/golib-v2.9.0" "${RUNNER_TEMP}/golib-bin"; do
-            if [[ -d "${target}" ]]; then
-              chmod -R u+w "${target}"
-              find "${target}" -depth -delete
+          go tool -modfile=tools/go.mod gitleaks git --config=.gitleaks.toml --redact --no-banner "${range[@]}" .
+
+  api:
+    # A pull request whose title marks a breaking change (for example
+    # "feat!: ...") skips the comparison, for a planned major version. The
+    # title is read when CI runs, so set it before pushing; editing it later
+    # takes effect on the next push.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - env:
+          API_BASE: ${{ github.event.pull_request.base.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "$TITLE" =~ ^[a-z]+(\([^\)]*\))?!: ]]; then
+            echo "breaking change declared in the title; skipping the API comparison"
+            exit 0
+          fi
+          scripts/check.sh api
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: low
+          license-check: true
+          vulnerability-check: true
+
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        with:
+          languages: go
+          build-mode: manual
+          queries: security-extended,security-and-quality
+      - run: scripts/check.sh build
+      - uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+
+  # The branch ruleset requires this one check, so jobs can change without
+  # touching the ruleset. Skipped jobs (api and dependency-review outside pull
+  # requests) count as passing.
+  required:
+    name: Required
+    if: always()
+    needs: [check, secrets, api, dependency-review, codeql]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [[ "$result" != success && "$result" != skipped ]]; then
+              echo "a required job finished as $result" >&2
+              exit 1
             fi
-            test ! -e "${target}"
           done

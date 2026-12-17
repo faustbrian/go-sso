@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Run CI with this repository's own `scripts/check.sh` and standard tools
+  pinned in `tools/go.mod`: `go vet`, race-enabled tests including the
+  PostgreSQL integration tests, glippy, govulncheck, gosec, gitleaks and a
+  fuzz smoke, with PostgreSQL as a service container. The repository no longer
+  depends on go-library-tools; `.golib.yaml`, `modules.json`, `packages.json`,
+  the Makefile and the cspell setup are removed.
+
 - Validate explicit static SAML registration configuration before command
   admission, without changing direct registration or native DER validation.
 

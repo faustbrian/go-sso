@@ -367,5 +367,8 @@ inside the selected module; native tests require the explicitly task-owned
 `GOLIB_ORGANIZATION_TEST_POSTGRES_DSN` fixture and integration tag. Never point
 the fixture at an existing/shared database cluster.
 
+`scripts/check.sh` runs the same checks as CI; CI provides the PostgreSQL
+fixture. See [CONTRIBUTING.md](CONTRIBUTING.md#verification).
+
 See [SECURITY.md](SECURITY.md), [the repository goal](docs/goal.md) and
 [CHANGELOG.md](CHANGELOG.md). Existing planning goals retain the broader scope.
