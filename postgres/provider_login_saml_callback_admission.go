@@ -118,8 +118,9 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
 	input := SAMLResponseVerificationInput{SPEntityID: profile.spEntityID,
-		NameIDPolicy:             profile.configured.NameIDPolicy,
-		IdentityProviderEntityID: profile.configuration.EntityID, AssertionConsumerURL: acs,
+		NameIDPolicy:                  profile.configured.NameIDPolicy,
+		RequiredAuthenticationContext: profile.configured.RequiredAuthenticationContext,
+		IdentityProviderEntityID:      profile.configuration.EntityID, AssertionConsumerURL: acs,
 		SigningCertificates: certificates, SAMLResponse: r.SAMLResponse, RequestID: "_" + string(original.Command.CommandID),
 		IssuedAt: original.Issued, ExpiresAt: original.Expires, Now: now}
 	var evidence SAMLVerifiedResponse
@@ -137,10 +138,13 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 	if ctx.Err() != nil {
 		return samlCallbackAdmission{}, ctx.Err()
 	}
-	if err != nil || !profile.configured.NameIDPolicy.Allows(evidence.SubjectFormat) || !validSAMLCallbackEvidence(evidence, now, original.Expires) {
+	if err != nil || !matchesSAMLAuthenticationContext(profile.configured.RequiredAuthenticationContext, evidence) || !profile.configured.NameIDPolicy.Allows(evidence.SubjectFormat) || !validSAMLCallbackEvidence(evidence, now, original.Expires) {
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
 	validatedAt := now
+	if profile.configured.RequiredAuthenticationContext == "" {
+		evidence.AuthenticationContextClassRef = ""
+	}
 	deadline = earlierLoginTime(authority.deadline, evidence.ValidUntil)
 	deadline = earlierLoginTime(deadline, grant.ExpiresAt)
 	recipient, err := s.readLinkedProviderRecipient(ctx, original, evidence.ProviderSubject, deadline, policy.PolicyNamespace)

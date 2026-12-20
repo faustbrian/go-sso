@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Compose optional exact signed SAML authentication-context selection through
+  original SP intent, callback verification and IdP confirmation custody.
+  Missing or foreign observations deny; unselected defaults stay unchanged.
+
 - Retain the complete original inbound IdP logout session set in typed errors,
   preserving each exact local revocation outcome and existing cause identity.
   Keep the signed target snapshot, atomic owner and replay behavior unchanged.

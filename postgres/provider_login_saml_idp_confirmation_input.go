@@ -121,6 +121,7 @@ func (s *ProviderSAMLIDPArrivalService) matchesSAMLIDPConfirmationOrigin(pending
 		return false
 	}
 	if original.ExternalOrigin != profile.TrustedOrigin || route.ProviderID != pending.Provider || route.ProofKey.TenantID != b.TenantID || route.ProofKey.OrganizationID != pending.Organization ||
+		original.RequiredAuthenticationContext != profile.RequiredAuthenticationContext || !matchesSAMLAuthenticationContext(profile.RequiredAuthenticationContext, SAMLVerifiedResponse(original.Evidence)) ||
 		route.ProofKey.Domain != profile.Domain || route.ProofVersion == 0 || route.ProofKey.ProofVersion != route.ProofVersion || route.ProofKey.Revoked ||
 		route.ProviderVersion != profile.ProviderVersion || route.CredentialGeneration != profile.CredentialGeneration || original.MappingVersion != profile.MappingVersion ||
 		pending.ExpiresAt.After(route.ValidUntil) || pending.ExpiresAt.After(route.ProofKey.ExpiresAt) || pending.ExpiresAt.After(original.Evidence.ValidUntil) ||

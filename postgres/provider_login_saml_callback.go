@@ -31,6 +31,7 @@ type SAMLSigninCallbackRequest struct {
 // AuthnRequest. The verifier borrows certificate bytes during the call and
 // must not retain them, log the response or perform network I/O.
 type SAMLResponseVerificationInput struct {
+	RequiredAuthenticationContext                              string
 	NameIDPolicy                                               saml.NameIDFormatPolicy
 	SPEntityID, IdentityProviderEntityID, AssertionConsumerURL string
 	SigningCertificates                                        [][]byte
@@ -44,6 +45,8 @@ type SAMLResponseVerificationInput struct {
 type SAMLVerifiedResponse struct {
 	ResponseID, AssertionID, ProviderSubject, SubjectFormat, SessionIndex string
 	AssertionExpiresAt, ValidUntil                                        time.Time
+	// This selected signed observation confers no local MFA or strength grant.
+	AuthenticationContextClassRef string `json:",omitempty"`
 }
 
 // SAMLResponseVerifier is a trusted configuration dependency, not a callback

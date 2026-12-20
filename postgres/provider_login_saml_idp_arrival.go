@@ -258,21 +258,22 @@ func (s *ProviderSAMLIDPArrivalService) coordinatorWithConfig(p *samlIDPArrivalP
 // Only this sealed payload, not the browser cookie nor form value, contains
 // the original authority and the signed proof. None of it is public output.
 type samlIDPArrivalOrigin struct {
-	Version                      uint8
-	Binding                      identity.CommandBinding
-	Route                        samlIDPArrivalRoute
-	Issuer, ExternalOrigin       string
-	MappingVersion               uint64
-	Evidence                     samlIDPArrivalEvidence
-	Account                      samlIDPArrivalAccount
-	Member                       organization.CredentialAuthorityObservation
-	GlobalAuthorityID            string
-	GlobalVersion, TenantVersion uint64
-	FactorVersion                uint64
-	PolicyVersion                uint64
-	Grant                        providerLoginStoredGrant
-	Proof                        []byte
-	LogoutSubject                *samlStoredLogoutSubject `json:",omitempty"`
+	Version                       uint8
+	Binding                       identity.CommandBinding
+	Route                         samlIDPArrivalRoute
+	Issuer, ExternalOrigin        string
+	MappingVersion                uint64
+	RequiredAuthenticationContext string `json:",omitempty"`
+	Evidence                      samlIDPArrivalEvidence
+	Account                       samlIDPArrivalAccount
+	Member                        organization.CredentialAuthorityObservation
+	GlobalAuthorityID             string
+	GlobalVersion, TenantVersion  uint64
+	FactorVersion                 uint64
+	PolicyVersion                 uint64
+	Grant                         providerLoginStoredGrant
+	Proof                         []byte
+	LogoutSubject                 *samlStoredLogoutSubject `json:",omitempty"`
 }
 
 func encodeSAMLIDPArrivalOrigin(origin samlIDPArrivalOrigin, subject *samlStoredLogoutSubject) ([]byte, error) {
@@ -385,7 +386,8 @@ func (s *ProviderSAMLIDPArrivalService) prepareArrival(ctx context.Context, a Pr
 	}
 	account, credential := a.recipient.account, a.recipient.account.Credential
 	origin := samlIDPArrivalOrigin{Version: 1, Binding: binding, Issuer: a.admission.issuer, ExternalOrigin: selected.profile.Provider.TrustedOrigin,
-		MappingVersion: selected.profile.Provider.MappingVersion,
+		MappingVersion:                selected.profile.Provider.MappingVersion,
+		RequiredAuthenticationContext: selected.profile.Provider.RequiredAuthenticationContext,
 		Route: samlIDPArrivalRoute{ProviderID: route.ProviderID, ProviderVersion: route.ProviderVersion, CredentialGeneration: route.CredentialGeneration,
 			PolicyVersion: route.PolicyVersion, ProofKey: route.Proof.Key, ProofVersion: route.Proof.ProofVersion, ObservedAt: route.ObservedAt, ValidUntil: route.ValidUntil},
 		Evidence: samlIDPArrivalEvidence(a.admission.wire), Member: a.recipient.member,

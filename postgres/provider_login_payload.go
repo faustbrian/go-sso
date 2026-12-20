@@ -29,6 +29,7 @@ import (
 	"github.com/faustbrian/go-identity/session"
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
+	"github.com/faustbrian/go-sso/saml"
 )
 
 type providerLoginPayloadConfig struct {
@@ -52,6 +53,7 @@ type providerLoginPayloadInput struct {
 	Link                                                      *providerLoginMemberIntent `json:",omitempty"`
 	Protocol                                                  string                     `json:",omitempty"`
 	SAMLOmitRelayState                                        bool                       `json:",omitempty"`
+	SAMLRequiredAuthenticationContext                         string                     `json:",omitempty"`
 }
 
 type providerLoginMemberIntent struct {
@@ -201,7 +203,10 @@ func (providerLoginPayloadOutput) Format(s fmt.State, _ rune) {
 }
 
 func (i providerLoginPayloadInput) validate() error {
-	if i.SAMLOmitRelayState && i.Protocol != providerProtocolSAML {
+	if (i.SAMLOmitRelayState || i.SAMLRequiredAuthenticationContext != "") && i.Protocol != providerProtocolSAML {
+		return identity.ForbiddenError{}
+	}
+	if i.SAMLRequiredAuthenticationContext != "" && saml.ValidateAuthenticationContextClassRef(i.SAMLRequiredAuthenticationContext) != nil {
 		return identity.ForbiddenError{}
 	}
 	op := identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.signin-start", SchemaID: "identity.sso.signin-start.oidc-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired, SubjectRequirement: identity.FeatureSubjectAnonymousFlow}

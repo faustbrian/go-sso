@@ -82,7 +82,7 @@ func (s *ProviderSAMLLoginCompletionService) verifyLoginResponse(ctx context.Con
 		if err != nil {
 			return SAMLVerifiedLoginResponse{}, err
 		}
-		if !input.NameIDPolicy.Allows(evidence.SubjectFormat) {
+		if !matchesSAMLAuthenticationContext(input.RequiredAuthenticationContext, evidence) || !input.NameIDPolicy.Allows(evidence.SubjectFormat) {
 			return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
 		}
 		return SAMLVerifiedLoginResponse{Evidence: evidence}, nil
@@ -91,7 +91,7 @@ func (s *ProviderSAMLLoginCompletionService) verifyLoginResponse(ctx context.Con
 	if err != nil {
 		return SAMLVerifiedLoginResponse{}, err
 	}
-	if !input.NameIDPolicy.Allows(verified.Evidence.SubjectFormat) || !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
+	if !matchesSAMLAuthenticationContext(input.RequiredAuthenticationContext, verified.Evidence) || !input.NameIDPolicy.Allows(verified.Evidence.SubjectFormat) || !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
 		return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
 	}
 	return verified, nil
@@ -106,7 +106,7 @@ func (s *ProviderSAMLIDPAdmissionService) verifyLoginResponse(ctx context.Contex
 		if err != nil {
 			return SAMLVerifiedLoginResponse{}, err
 		}
-		if !input.NameIDPolicy.Allows(evidence.SubjectFormat) {
+		if !matchesSAMLAuthenticationContext(input.RequiredAuthenticationContext, evidence) || !input.NameIDPolicy.Allows(evidence.SubjectFormat) {
 			return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
 		}
 		return SAMLVerifiedLoginResponse{Evidence: evidence}, nil
@@ -115,7 +115,7 @@ func (s *ProviderSAMLIDPAdmissionService) verifyLoginResponse(ctx context.Contex
 	if err != nil {
 		return SAMLVerifiedLoginResponse{}, err
 	}
-	if !input.NameIDPolicy.Allows(verified.Evidence.SubjectFormat) || !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
+	if !matchesSAMLAuthenticationContext(input.RequiredAuthenticationContext, verified.Evidence) || !input.NameIDPolicy.Allows(verified.Evidence.SubjectFormat) || !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
 		return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
 	}
 	return verified, nil

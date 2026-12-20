@@ -39,6 +39,7 @@ type SAMLIDPAdmissionRequest struct {
 // selected age bound. This input conveys no prior SP request or browser data.
 // The verifier must not mutate or retain the certificate slices.
 type SAMLIDPResponseVerificationInput struct {
+	RequiredAuthenticationContext                                              string
 	NameIDPolicy                                                               saml.NameIDFormatPolicy
 	SPEntityID, IdentityProviderEntityID, ExternalOrigin, AssertionConsumerURL string
 	ProviderID                                                                 sso.ProviderID
@@ -171,8 +172,9 @@ func (s *ProviderSAMLIDPAdmissionService) Verify(ctx context.Context, request SA
 		return out, sso.ErrForbidden
 	}
 	verified, verifyErr := s.verifyLoginResponse(ctx, SAMLIDPResponseVerificationInput{
-		NameIDPolicy: selected.profile.Provider.NameIDPolicy,
-		SPEntityID:   installed.spEntityID, IdentityProviderEntityID: installed.configuration.EntityID,
+		NameIDPolicy:                  selected.profile.Provider.NameIDPolicy,
+		RequiredAuthenticationContext: selected.profile.Provider.RequiredAuthenticationContext,
+		SPEntityID:                    installed.spEntityID, IdentityProviderEntityID: installed.configuration.EntityID,
 		ExternalOrigin: selected.profile.Provider.TrustedOrigin, AssertionConsumerURL: selected.destination,
 		ProviderID: request.ProviderID, SigningCertificates: installed.configuration.SigningCertificates,
 		SAMLResponse: request.SAMLResponse, Now: verifiedAt, MaximumAge: selected.profile.MaximumAge,
@@ -181,11 +183,14 @@ func (s *ProviderSAMLIDPAdmissionService) Verify(ctx context.Context, request SA
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	if verifyErr != nil || !selected.profile.Provider.NameIDPolicy.Allows(wire.SubjectFormat) || !validSAMLResponseEvidence(wire, verifiedAt) {
+	if verifyErr != nil || !matchesSAMLAuthenticationContext(selected.profile.Provider.RequiredAuthenticationContext, wire) || !selected.profile.Provider.NameIDPolicy.Allows(wire.SubjectFormat) || !validSAMLResponseEvidence(wire, verifiedAt) {
 		return out, sso.ErrForbidden
 	}
 	// Cap wire usability once at the native verification instant. A later
 	// provider read cannot extend the accepted wire evidence or original route.
+	if selected.profile.Provider.RequiredAuthenticationContext == "" {
+		wire.AuthenticationContextClassRef = ""
+	}
 	wire.ValidUntil = earlierLoginTime(wire.ValidUntil, verifiedAt.Add(selected.profile.MaximumAge))
 	cutoff := earlierLoginTime(wire.ValidUntil, binding.ValidUntil)
 	proof, err := router.organizations.GetDomainProof(ctx, binding.Proof.Key)

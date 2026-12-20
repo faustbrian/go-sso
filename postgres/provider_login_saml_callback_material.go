@@ -68,7 +68,7 @@ func (s *ProviderLoginService) readProviderSAMLCallbackMaterial(ctx context.Cont
 	if err != nil || configured.ProviderID != original.ProviderID || configured.OrganizationID != original.Proof.OrganizationID ||
 		configured.Domain != original.Proof.Domain || configured.TrustedOrigin != s.config.Origin ||
 		configured.ProviderVersion != original.ProviderVersion || configured.CredentialGeneration != original.Generation ||
-		configured.MappingVersion != original.MappingVersion {
+		configured.MappingVersion != original.MappingVersion || configured.RequiredAuthenticationContext != original.SAMLRequiredAuthenticationContext {
 		return providerSAMLCallbackMaterial{}, sso.ErrForbidden
 	}
 	ctx, cancel := context.WithTimeout(ctx, min(s.config.Coordinator.MaximumDuration, authority.deadline.Sub(now)))

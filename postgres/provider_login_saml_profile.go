@@ -33,6 +33,9 @@ type StaticSAMLLoginProfile struct {
 	// OmitRelayState selects an SP request without wire RelayState. Original
 	// browser custody and the internal one-use capability remain mandatory.
 	OmitRelayState bool `json:",omitempty"`
+	// RequiredAuthenticationContext optionally requires one exact signed class
+	// URI. Empty retains the unselected default; it grants no local MFA authority.
+	RequiredAuthenticationContext string `json:",omitempty"`
 }
 
 type providerSAMLLoginProfile struct {
@@ -44,6 +47,9 @@ type providerSAMLLoginProfile struct {
 }
 
 func normalizeStaticSAMLLoginProfile(p StaticSAMLLoginProfile) (StaticSAMLLoginProfile, error) {
+	if p.RequiredAuthenticationContext != "" && saml.ValidateAuthenticationContextClassRef(p.RequiredAuthenticationContext) != nil {
+		return StaticSAMLLoginProfile{}, sso.ErrInvalidInput
+	}
 	domain, err := organization.CanonicalDomain(p.Domain)
 	if err != nil || domain != p.Domain || !providerID(string(p.ProviderID)) || !providerID(string(p.OrganizationID)) ||
 		p.ProviderVersion == 0 || p.CredentialGeneration == 0 || p.MappingVersion == 0 {

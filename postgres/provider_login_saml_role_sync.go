@@ -68,6 +68,12 @@ func (s *samlRoleSyncProfile) verify(ctx context.Context, installed providerSAML
 	if err != nil {
 		return deny()
 	}
+	if input.RequiredAuthenticationContext != "" {
+		profile, err = profile.WithAuthenticationContext(input.RequiredAuthenticationContext)
+		if err != nil {
+			return deny()
+		}
+	}
 	mapping, err := sso.NewAttributeMapping(installed.mapping)
 	if err != nil {
 		return deny()
