@@ -36,6 +36,9 @@ type StaticOIDCLoginProfile struct {
 	// input. It is bound to the existing immutable selection and encrypted start
 	// input, not exposed by profile JSON or an arbitrary query-parameter map.
 	AuthorizationOptions oauth.OIDCAuthorizationOptions `json:"-"`
+	// UserInfo is optional trusted mapped-claim policy, retained with this
+	// original login. Zero preserves ID-token-only completion.
+	UserInfo sso.OIDCUserInfoPolicy `json:"-"`
 }
 
 type providerLoginProfile struct {
@@ -160,6 +163,9 @@ func (r *ProviderRouter) readProviderLoginProfile(ctx context.Context, route sso
 	}
 	if _, err := sso.NewOIDCStaticMetadata(stored.Metadata); err != nil {
 		return providerLoginProfile{}, sso.ErrUnavailable
+	}
+	if configured.UserInfo.ValidateIssuer(stored.Metadata.Issuer) != nil || configured.UserInfo.ValidateMapping(stored.Mapping) != nil {
+		return providerLoginProfile{}, sso.ErrForbidden
 	}
 	expectedIssuer := sha256.Sum256([]byte(stored.Metadata.Issuer))
 	if !bytes.Equal(issuerDigest, expectedIssuer[:]) {

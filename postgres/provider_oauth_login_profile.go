@@ -31,7 +31,7 @@ type providerOAuth2LoginProfile struct {
 }
 
 func normalizeStaticOAuth2LoginProfile(p StaticOAuth2LoginProfile) (StaticOAuth2LoginProfile, error) {
-	if p.AuthorizationOptions != (oauth.OIDCAuthorizationOptions{}) {
+	if p.AuthorizationOptions != (oauth.OIDCAuthorizationOptions{}) || p.UserInfo.Enabled() {
 		return StaticOAuth2LoginProfile{}, sso.ErrInvalidInput
 	}
 	domain, err := organization.CanonicalDomain(p.Domain)

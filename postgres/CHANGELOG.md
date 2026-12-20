@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bind optional mapped OIDC UserInfo policy to original encrypted start custody
+  and current static selection. Require the selected callback adapter, preserve
+  distinct provenance, and keep JIT/role decisions signed-ID-token-only.
+
 - Bind an explicitly selected NameID-format policy to the configured native SAML
   profile. Apply the same closed validator before SP, role-sync or IdP evidence
   can reach replay/session authority; zero/default profile bytes stay unchanged.

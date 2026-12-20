@@ -30,6 +30,7 @@ type OIDCStartAdapterConfig struct {
 	// AuthorizationOptions is the exact trusted selection retained at start,
 	// not a value supplied by the browser or the adapter.
 	AuthorizationOptions oauth.OIDCAuthorizationOptions
+	UserInfo             sso.OIDCUserInfoPolicy
 	CapabilityExpiresAt  time.Time
 	Clock                oauth.Clock
 }
@@ -73,7 +74,7 @@ func (a *providerOIDCStartAdapter) redirect(ctx context.Context, wire oauth.Prov
 	if !clock.Now().Before(deadline) || wire.Issuer != original.Issuer || wire.AuthorizationEndpoint != original.AuthorizationEndpoint ||
 		wire.Version != original.ProviderVersion || wire.ClientID != original.ClientID || wire.RedirectURI != original.ProtocolRedirectURI ||
 		!slices.Equal(wire.Scopes, installed.configured.Scopes) || installed.mapping.Version != original.MappingVersion ||
-		installed.configured.AuthorizationOptions != original.authorizationOptions() {
+		installed.configured.AuthorizationOptions != original.authorizationOptions() || !original.matchesUserInfoPolicy(installed.configured.UserInfo) {
 		return url.URL{}, sso.ErrForbidden
 	}
 	tx, err := binding.protocolTransaction(original)
@@ -94,6 +95,7 @@ func (a *providerOIDCStartAdapter) redirect(ctx context.Context, wire oauth.Prov
 		Transaction: tx, CredentialGeneration: original.Generation, Profile: wire, Mapping: mapping,
 		Authorization:        oauth.AuthorizationParameters{State: binding.Public.State, Nonce: binding.Public.Nonce, PKCEChallenge: binding.Public.Challenge},
 		AuthorizationOptions: original.authorizationOptions(),
+		UserInfo:             installed.configured.UserInfo,
 		CapabilityExpiresAt:  tx.ExpiresAt, Clock: clock,
 	}
 	adapter, err := a.factory(config)

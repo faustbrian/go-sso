@@ -279,12 +279,16 @@ github.com/faustbrian/go-sso v0.0.0-20261220055602-6b6287c16cbc h1:9FS+6hzQJyPyl
 github.com/faustbrian/go-sso v0.0.0-20261220055602-6b6287c16cbc/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
 github.com/faustbrian/go-sso v0.0.0-20261220074700-b59b31ddf742 h1:vZrlUN0tXEAdIepJYevL5ldo3GZ5nqVVDisNuA7UmWo=
 github.com/faustbrian/go-sso v0.0.0-20261220074700-b59b31ddf742/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
+github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a h1:qqmxNXse5q2RuxixlF3RZrUCxd+39OXp8kA65yNjLTQ=
+github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
 github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734 h1:wi/Fl8h5KagSJogEvLMKRfY2dkNGRTC1HNcndrUL45o=
 github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734/go.mod h1:WI4BJ4aQ1ki49oDREV0ORq21xMfxr+CvP+fshGTPEkQ=
 github.com/faustbrian/go-sso/oauth2 v0.0.0-20261130012707-b851ca25b0c2 h1:SF35PHnK/+tKaKijqH7E7ASxf3qjNaYvp2OAzLDn4fY=
 github.com/faustbrian/go-sso/oauth2 v0.0.0-20261130012707-b851ca25b0c2/go.mod h1:NjsH0PHgTEWNmOy5J8CN3vpV1+tAMxzulMSwDGVxIZY=
 github.com/faustbrian/go-sso/oidc v0.0.0-20261214064542-c9eefcba70e2 h1:R3EW7kCKBFLakI/lynKlVLFPU+5PU14GSB0MFmXZqUY=
 github.com/faustbrian/go-sso/oidc v0.0.0-20261214064542-c9eefcba70e2/go.mod h1:PmSKlDR3Y3lh8hSbtZmPvktOFs7Yv9i+JzC9893XsCs=
+github.com/faustbrian/go-sso/oidc v0.0.0-20261220084131-a7dbe74b1e10 h1:R3H92/BpEB6GQ16/YSXZmAxmawP0rY//qTWWW8s1Pbk=
+github.com/faustbrian/go-sso/oidc v0.0.0-20261220084131-a7dbe74b1e10/go.mod h1:EUN/OWE1wmPw4UWGGQAgGaLwJHnLfua5Hy048G6v+WI=
 github.com/faustbrian/go-sso/saml v0.0.0-20261212090649-5a4015d76d44 h1:0h44r20EgwbxaHl4VrY+MD8hHq5YT6PAPoid9ilOKMI=
 github.com/faustbrian/go-sso/saml v0.0.0-20261212090649-5a4015d76d44/go.mod h1:Cg0cd5R5+Br5bvLF92M79xdxpExH6ks/hxi5iwyDDu8=
 github.com/faustbrian/go-sso/saml v0.0.0-20261220081640-88f98a723517 h1:9qoXvY6LUOtOe9exonlsDfw4wWu8dk2wEd46rW6VCkE=

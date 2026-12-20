@@ -105,15 +105,17 @@ type providerLoginProfileKey struct {
 // the public typed profile must not serialize a configured login identifier.
 type providerLoginProfileDigestInput struct {
 	StaticOIDCLoginProfile
-	AuthorizationPrompt    string `json:",omitempty"`
-	AuthorizationLoginHint string `json:",omitempty"`
+	AuthorizationPrompt    string                      `json:",omitempty"`
+	AuthorizationLoginHint string                      `json:",omitempty"`
+	UserInfo               *sso.OIDCUserInfoPolicySpec `json:",omitempty"`
 }
 
 func providerLoginProfileDigestInputs(profiles []StaticOIDCLoginProfile) []providerLoginProfileDigestInput {
 	inputs := make([]providerLoginProfileDigestInput, len(profiles))
 	for i, profile := range profiles {
 		inputs[i] = providerLoginProfileDigestInput{StaticOIDCLoginProfile: profile,
-			AuthorizationPrompt: profile.AuthorizationOptions.Prompt, AuthorizationLoginHint: profile.AuthorizationOptions.LoginHint}
+			AuthorizationPrompt: profile.AuthorizationOptions.Prompt, AuthorizationLoginHint: profile.AuthorizationOptions.LoginHint,
+			UserInfo: optionalOIDCUserInfoSpec(profile.UserInfo)}
 	}
 	return inputs
 }

@@ -47,7 +47,9 @@ type OIDCCallbackAdapterConfig struct {
 	AdditionalClaims     []string
 	Authorization        oauth.AuthorizationParameters
 	// AuthorizationOptions projects the exact original retained start selection.
-	AuthorizationOptions   oauth.OIDCAuthorizationOptions
+	AuthorizationOptions oauth.OIDCAuthorizationOptions
+	// UserInfo is the optional exact policy retained by the original start.
+	UserInfo               sso.OIDCUserInfoPolicy
 	CapabilityExpiresAt    time.Time
 	Clock                  oauth.Clock
 	HTTPClient             *http.Client
@@ -113,6 +115,9 @@ type oidcCallbackSelection struct {
 
 func (s *ProviderLoginCompletionService) selectOIDCCallback(key providerLoginProfileKey, parsed *oauth.QueryCallback, receivedRedirect string) (*oidcCallbackSelection, error) {
 	if parsed == nil && s.oidcCallbackFactory == nil {
+		if s.start.profiles[key].UserInfo.Enabled() {
+			return nil, sso.ErrForbidden
+		}
 		return nil, nil
 	}
 	profile, ok := s.protocolProfiles[key]
@@ -167,6 +172,10 @@ func (p *providerLoginCallbackPhase) generateOIDCAdapterAccepted(ctx context.Con
 	if err != nil {
 		return nil, sso.ErrForbidden
 	}
+	userInfo, err := p.original.userInfoPolicy()
+	if err != nil || userInfo.ValidateIssuer(selection.profile.Issuer) != nil || userInfo.ValidateMapping(material.mapping) != nil || !userInfo.Equal(profile.UserInfo) {
+		return nil, sso.ErrForbidden
+	}
 	protocol := selection.profile
 	protocol.Scopes, protocol.Algorithms = slices.Clone(protocol.Scopes), slices.Clone(protocol.Algorithms)
 	cfg := OIDCCallbackAdapterConfig{
@@ -174,6 +183,7 @@ func (p *providerLoginCallbackPhase) generateOIDCAdapterAccepted(ctx context.Con
 		AdditionalClaims: slices.Clone(p.transport.claims), Clock: clock, HTTPClient: p.transport.client, KeySet: p.transport.keys,
 		Authorization:        oauth.AuthorizationParameters{State: binding.Public.State, Nonce: binding.Public.Nonce, PKCEChallenge: binding.Public.Challenge},
 		AuthorizationOptions: p.original.authorizationOptions(),
+		UserInfo:             userInfo,
 		CapabilityExpiresAt:  transaction.ExpiresAt, ObservedAt: wire.observedAt, ValidUntil: wire.deadline,
 	}
 	var output []byte
@@ -217,7 +227,7 @@ func (p *providerLoginCallbackPhase) generateOIDCAdapterAccepted(ctx context.Con
 			return sso.TokenVersion{}, err
 		}
 		staged = true
-		if err := validateOIDCCallbackEvidence(transaction, selection.profile, clock.Now().UTC(), wire.deadline, evidence); err != nil {
+		if err := validateOIDCCallbackEvidence(transaction, selection.profile, clock.Now().UTC(), wire.deadline, evidence, userInfo); err != nil {
 			return sso.TokenVersion{}, err
 		}
 		var err error
@@ -254,7 +264,7 @@ func (p *providerLoginCallbackPhase) generateOIDCAdapterAccepted(ctx context.Con
 	return output, nil
 }
 
-func validateOIDCCallbackEvidence(tx sso.LoginTransaction, profile oauth.ProviderProfile, now, cutoff time.Time, evidence OIDCCallbackEvidence) error {
+func validateOIDCCallbackEvidence(tx sso.LoginTransaction, profile oauth.ProviderProfile, now, cutoff time.Time, evidence OIDCCallbackEvidence, userInfo sso.OIDCUserInfoPolicy) error {
 	id, assertion := evidence.Identity, evidence.Assertion
 	if evidence.Transaction != tx || tx.Protocol != providerProtocolOIDC || id.ProviderID() != profile.ID || id.Issuer() != profile.Issuer ||
 		id.IDTokenIssuedAt().IsZero() || id.IDTokenExpiresAt().IsZero() || !now.Before(evidence.ExpiresAt) ||
@@ -263,12 +273,31 @@ func validateOIDCCallbackEvidence(tx sso.LoginTransaction, profile oauth.Provide
 	}
 	if assertion.Validate() != nil || assertion.ProviderID != sso.ProviderID(tx.ProviderID) || assertion.OrganizationID != tx.OrganizationID ||
 		assertion.ProviderSubject != id.Subject() || assertion.ProviderProfileVersion != tx.ProviderVersion ||
-		assertion.MappingVersion != tx.MappingVersion || assertion.TokenReference != (sso.TokenVersion{}) {
+		assertion.MappingVersion != tx.MappingVersion || assertion.TokenReference != (sso.TokenVersion{}) || !assertion.OIDCUserInfo.Equal(userInfo) {
 		return sso.ErrForbidden
 	}
 	for _, attr := range assertion.Attributes {
 		spec, err := attr.Spec()
-		if err != nil || spec.Provenance.Issuer != profile.Issuer || spec.Provenance.Source != sso.AttributeSourceOIDCIDToken {
+		if err != nil || spec.Provenance.Issuer != profile.Issuer {
+			return sso.ErrForbidden
+		}
+		if spec.Provenance.Source == sso.AttributeSourceOIDCIDToken {
+			continue
+		}
+		if spec.Provenance.Source != sso.AttributeSourceOIDCUserInfo || !userInfo.Allows(spec.Name) {
+			return sso.ErrForbidden
+		}
+		// The configured protocol validator authenticates UserInfo. Native
+		// custody additionally forbids it from replacing an original signed
+		// observation or supplying local JIT/role policy claims.
+		absent := false
+		for _, claim := range (oauth.ExchangeResult{Identity: id}).VerifiedOIDCClaims() {
+			if claim.Name() == spec.Name {
+				absent = claim.Kind() == oauth.OIDCClaimAbsent
+				break
+			}
+		}
+		if !absent {
 			return sso.ErrForbidden
 		}
 	}
