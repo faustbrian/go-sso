@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bind an explicitly selected NameID-format policy to the configured native SAML
+  profile. Apply the same closed validator before SP, role-sync or IdP evidence
+  can reach replay/session authority; zero/default profile bytes stay unchanged.
+
 - Select initial provider-bound native DNS verification for an installed disabled
   OIDC provider. Fence its configured domain/version in original issuance and
   proof Work, consume the authenticated original one-use grant, and recover the

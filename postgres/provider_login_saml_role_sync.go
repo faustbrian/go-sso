@@ -64,6 +64,10 @@ func (s *samlRoleSyncProfile) verify(ctx context.Context, installed providerSAML
 	if err != nil {
 		return deny()
 	}
+	profile, err = profile.WithNameIDFormatPolicy(input.NameIDPolicy)
+	if err != nil {
+		return deny()
+	}
 	mapping, err := sso.NewAttributeMapping(installed.mapping)
 	if err != nil {
 		return deny()

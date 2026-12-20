@@ -10,6 +10,7 @@ import (
 	organization "github.com/faustbrian/go-organization"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
+	"github.com/faustbrian/go-sso/saml"
 )
 
 // StaticSAMLLoginProfile pins one trusted deployment's SP-initiated selection.
@@ -26,6 +27,9 @@ type StaticSAMLLoginProfile struct {
 	ProviderVersion      uint64
 	CredentialGeneration uint64
 	MappingVersion       uint64
+	// NameIDPolicy selects an immutable supported-format allowlist. Zero keeps
+	// emailAddress and persistent; it never changes the signed NameID value.
+	NameIDPolicy saml.NameIDFormatPolicy `json:",omitzero"`
 }
 
 type providerSAMLLoginProfile struct {

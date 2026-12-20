@@ -119,6 +119,7 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
 	input := SAMLResponseVerificationInput{SPEntityID: profile.spEntityID,
+		NameIDPolicy:             profile.configured.NameIDPolicy,
 		IdentityProviderEntityID: profile.configuration.EntityID, AssertionConsumerURL: acs,
 		SigningCertificates: certificates, SAMLResponse: r.SAMLResponse, RequestID: "_" + string(original.Command.CommandID),
 		IssuedAt: original.Issued, ExpiresAt: original.Expires, Now: now}
@@ -137,7 +138,7 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 	if ctx.Err() != nil {
 		return samlCallbackAdmission{}, ctx.Err()
 	}
-	if err != nil || !validSAMLCallbackEvidence(evidence, now, original.Expires) {
+	if err != nil || !profile.configured.NameIDPolicy.Allows(evidence.SubjectFormat) || !validSAMLCallbackEvidence(evidence, now, original.Expires) {
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}
 	validatedAt := now

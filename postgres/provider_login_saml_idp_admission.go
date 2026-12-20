@@ -11,6 +11,7 @@ import (
 	identity "github.com/faustbrian/go-identity"
 	organization "github.com/faustbrian/go-organization"
 	"github.com/faustbrian/go-sso"
+	"github.com/faustbrian/go-sso/saml"
 )
 
 // StaticSAMLIDPAdmissionProfile explicitly selects one current provider for
@@ -38,6 +39,7 @@ type SAMLIDPAdmissionRequest struct {
 // selected age bound. This input conveys no prior SP request or browser data.
 // The verifier must not mutate or retain the certificate slices.
 type SAMLIDPResponseVerificationInput struct {
+	NameIDPolicy                                                               saml.NameIDFormatPolicy
 	SPEntityID, IdentityProviderEntityID, ExternalOrigin, AssertionConsumerURL string
 	ProviderID                                                                 sso.ProviderID
 	SigningCertificates                                                        [][]byte
@@ -169,7 +171,8 @@ func (s *ProviderSAMLIDPAdmissionService) Verify(ctx context.Context, request SA
 		return out, sso.ErrForbidden
 	}
 	verified, verifyErr := s.verifyLoginResponse(ctx, SAMLIDPResponseVerificationInput{
-		SPEntityID: installed.spEntityID, IdentityProviderEntityID: installed.configuration.EntityID,
+		NameIDPolicy: selected.profile.Provider.NameIDPolicy,
+		SPEntityID:   installed.spEntityID, IdentityProviderEntityID: installed.configuration.EntityID,
 		ExternalOrigin: selected.profile.Provider.TrustedOrigin, AssertionConsumerURL: selected.destination,
 		ProviderID: request.ProviderID, SigningCertificates: installed.configuration.SigningCertificates,
 		SAMLResponse: request.SAMLResponse, Now: verifiedAt, MaximumAge: selected.profile.MaximumAge,
@@ -178,7 +181,7 @@ func (s *ProviderSAMLIDPAdmissionService) Verify(ctx context.Context, request SA
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	if verifyErr != nil || !validSAMLResponseEvidence(wire, verifiedAt) {
+	if verifyErr != nil || !selected.profile.Provider.NameIDPolicy.Allows(wire.SubjectFormat) || !validSAMLResponseEvidence(wire, verifiedAt) {
 		return out, sso.ErrForbidden
 	}
 	// Cap wire usability once at the native verification instant. A later

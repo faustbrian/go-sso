@@ -14,6 +14,7 @@ import (
 	"github.com/faustbrian/go-identity/session"
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	"github.com/faustbrian/go-sso"
+	"github.com/faustbrian/go-sso/saml"
 )
 
 // SAMLSigninCallbackRequest is the bounded input for the original SP-initiated
@@ -30,6 +31,7 @@ type SAMLSigninCallbackRequest struct {
 // AuthnRequest. The verifier borrows certificate bytes during the call and
 // must not retain them, log the response or perform network I/O.
 type SAMLResponseVerificationInput struct {
+	NameIDPolicy                                               saml.NameIDFormatPolicy
 	SPEntityID, IdentityProviderEntityID, AssertionConsumerURL string
 	SigningCertificates                                        [][]byte
 	SAMLResponse, RequestID                                    string

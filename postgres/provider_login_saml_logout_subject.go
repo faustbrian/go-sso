@@ -82,13 +82,16 @@ func (s *ProviderSAMLLoginCompletionService) verifyLoginResponse(ctx context.Con
 		if err != nil {
 			return SAMLVerifiedLoginResponse{}, err
 		}
+		if !input.NameIDPolicy.Allows(evidence.SubjectFormat) {
+			return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
+		}
 		return SAMLVerifiedLoginResponse{Evidence: evidence}, nil
 	}
 	verified, err := s.verifyLogoutSubject(ctx, input)
 	if err != nil {
 		return SAMLVerifiedLoginResponse{}, err
 	}
-	if !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
+	if !input.NameIDPolicy.Allows(verified.Evidence.SubjectFormat) || !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
 		return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
 	}
 	return verified, nil
@@ -103,13 +106,16 @@ func (s *ProviderSAMLIDPAdmissionService) verifyLoginResponse(ctx context.Contex
 		if err != nil {
 			return SAMLVerifiedLoginResponse{}, err
 		}
+		if !input.NameIDPolicy.Allows(evidence.SubjectFormat) {
+			return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
+		}
 		return SAMLVerifiedLoginResponse{Evidence: evidence}, nil
 	}
 	verified, err := s.verifyLogoutSubject(ctx, input)
 	if err != nil {
 		return SAMLVerifiedLoginResponse{}, err
 	}
-	if !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
+	if !input.NameIDPolicy.Allows(verified.Evidence.SubjectFormat) || !validSAMLResponseEvidence(verified.Evidence, input.Now) || !validSAMLLoginLogoutSubject(verified, input.IdentityProviderEntityID, input.SPEntityID) {
 		return SAMLVerifiedLoginResponse{}, sso.ErrForbidden
 	}
 	return verified, nil
