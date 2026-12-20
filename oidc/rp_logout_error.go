@@ -41,15 +41,16 @@ func (e *RPLogoutProviderError) Kind() RPLogoutProviderErrorKind {
 // Error returns a fixed diagnostic with no provider-controlled content.
 func (e *RPLogoutProviderError) Error() string {
 	switch e.Kind() {
+	case RPLogoutProviderUnknown:
+		// Unknown and out-of-range values share the fixed diagnostic below.
 	case RPLogoutProviderDenied:
 		return "sso oidc: provider declined logout"
 	case RPLogoutProviderInvalidRequest:
 		return "sso oidc: provider rejected logout request"
 	case RPLogoutProviderUnavailable:
 		return "sso oidc: provider logout unavailable"
-	default:
-		return "sso oidc: provider logout error"
 	}
+	return "sso oidc: provider logout error"
 }
 
 // ProviderErrorFor returns nil for a correlated successful return, or a typed

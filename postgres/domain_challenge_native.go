@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"strconv"
 	"time"
 
@@ -120,15 +119,4 @@ func (p *domainChallengeIssuer) RestoreFeaturePreparation(ctx context.Context, c
 	}
 	plan, err := p.plan(true)
 	return p.command, plan, err
-}
-
-// Canonical framing rejects extra fields before the native codec receives its
-// borrowed original checkpoint; the codec itself authenticates signed custody.
-func canonicalDomainNativeWire(wire []byte) bool {
-	var p domainChallengeGenerationPrepared
-	if len(wire) == 0 || len(wire) > 96<<10 || json.Unmarshal(wire, &p) != nil {
-		return false
-	}
-	canonical, err := json.Marshal(p)
-	return err == nil && bytes.Equal(canonical, wire)
 }
