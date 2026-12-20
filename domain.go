@@ -266,6 +266,8 @@ type DomainConfig struct {
 	PolicyVersion                 uint64
 	Rate                          *ratelimit.Service
 	RatePolicy                    ratelimit.Policy
+	// ObservationCounters optionally retains redacted engine result telemetry.
+	ObservationCounters *DomainObservationCounters
 }
 
 func (DomainConfig) Format(s fmt.State, _ rune)   { _, _ = s.Write([]byte("sso.DomainConfig(redacted)")) }
@@ -440,6 +442,9 @@ func (o *DomainObserver) ObserveDomain(ctx context.Context, claim organization.D
 	}
 	request := DomainProofRequest{record: r}
 	observed, e := o.engine.Observe(bounded, request)
+	if counters := o.config.ObservationCounters; counters != nil {
+		counters.Record(ProjectDomainObservationResult(request, observed, e))
+	}
 	if e != nil {
 		return out, publicError(bounded, e)
 	}

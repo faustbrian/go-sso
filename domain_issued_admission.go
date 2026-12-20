@@ -19,6 +19,9 @@ type DomainObservationRateConfig struct {
 	MaximumDuration time.Duration
 	Rate            *ratelimit.Service
 	Policy          ratelimit.Policy
+	// ObservationCounters optionally retains redacted engine result telemetry.
+	// The native observer records it after observation, not during admission.
+	ObservationCounters *DomainObservationCounters
 }
 
 // AdmitIssuedDomainObservation applies the existing tenant, organization,

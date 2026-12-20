@@ -50,6 +50,21 @@ Dependency: `github.com/miekg/dns v1.1.73`, BSD-3-Clause, immutable upstream
 source `d854399da1ee385b432e8b07f79e53bbfc1ab1b0`. Its bounded UDP reader and
 non-preallocating RR parser are used rather than a home-grown DNS protocol.
 
+## Selected observation telemetry
+
+The engine returns its typed method/result to SSO; it does not own an audit or
+telemetry exporter. A deployment can retain a single `sso.DomainObservationCounters`
+and select it through `DomainConfig.ObservationCounters` or native
+`DomainObservationRateConfig.ObservationCounters`. Both consuming observers
+count the closed DNS/HTTPS method and result class immediately after an engine
+return, including a typed denial returned with an error. Read individual counts
+with `Count(method, result)`; unclassified covers returns without attributable
+typed evidence. These are aggregate, process-local observations, with no request
+identifiers, arbitrary labels, callbacks, network work or durable journal.
+Omission records nothing; admission rejection before an engine call and recovery
+without an observation record nothing. A match is not committed ownership or
+routing authority. Organization continues to own the durable proof audit.
+
 ## Explicit HTTPS well-known profile
 
 Pass the same immutable `Profile` duration, TTL, clock and process concurrency

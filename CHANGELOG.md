@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Retain optional redacted process-local DNS/HTTPS method and engine result
+  counters without changing ownership or admission.
+
 - Add immutable optional bounded OIDC UserInfo policy and distinct mapped
   attribute provenance. Explicit selection admits only the same-issuer
   ID-token/UserInfo pair; default single-source validation remains unchanged.
