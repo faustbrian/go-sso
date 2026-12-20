@@ -165,6 +165,9 @@ func (s *ProviderSAMLLogoutService) start(ctx context.Context, request ProviderL
 	if err := p.admitBrowser(ctx); err != nil {
 		return out, providerError(ctx, err)
 	}
+	if !p.historical {
+		out.LocalRevocation = p.localRevocation()
+	}
 	policy := s.login.config.Coordinator.AdmissionPolicy
 	decision, err := policy.Authorization.Decide(ctx, p.caller("identity.user", string(p.record.UserID)))
 	if err != nil {
@@ -172,9 +175,6 @@ func (s *ProviderSAMLLogoutService) start(ctx context.Context, request ProviderL
 	}
 	if decision.Outcome != authorization.Allow || decision.Revision != authorization.Revision(s.login.policyVersion) {
 		return out, sso.ErrForbidden
-	}
-	if !p.historical {
-		out.LocalRevocation = p.localRevocation()
 	}
 	intent, err := p.requestIntent()
 	if err != nil {

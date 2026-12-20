@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preserve the exact selected SAML logout session and noncommitted revocation
+  projection when current authorization denies, mismatches its revision or is
+  unavailable. Pre-selection denial and retained recovery are unchanged.
+
 - Add native generation-bound SSO domain-challenge issuance preparation,
   encrypted custody and exact organization claim fencing. No serving or proof
   consumption profile is selected by this change.

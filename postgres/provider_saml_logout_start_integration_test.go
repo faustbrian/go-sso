@@ -109,6 +109,46 @@ func assertNativeSAMLLogoutWithDisabledProvider(t *testing.T, loseAcknowledgemen
 	if !errors.Is(err, sso.ErrForbidden) || denied.LocalRevocation.Validate() == nil {
 		t.Fatal("invalid CSRF selected a local revocation", err)
 	}
+	if !loseAcknowledgement {
+		before := nativeSAMLLogoutStartSnapshot(t, f, exact.SessionID)
+		for _, tc := range []struct {
+			name     string
+			decision authorization.Decision
+			failure  error
+			want     error
+		}{
+			{name: "policy-denied", decision: authorization.Decision{Outcome: authorization.Deny, Revision: 1}, want: sso.ErrForbidden},
+			{name: "policy-revision-mismatch", decision: authorization.Decision{Outcome: authorization.Allow, Revision: 2}, want: sso.ErrForbidden},
+			{name: "policy-unavailable", failure: sso.ErrUnavailable, want: sso.ErrUnavailable},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				refused := loginConfig
+				policy := kernel.CommandQueryPolicy{Authorization: nativeSAMLLogoutStartFailurePolicy{decision: tc.decision, err: tc.failure},
+					Clock: clock.System{}, PolicyVersion: 1}
+				refused.Coordinator.AdmissionPolicy, refused.Coordinator.QueryPolicy = &policy, &policy
+				refusedLogin, err := ssopg.NewProviderLoginServiceWithSAML(x.start.router, refused, x.start.profiles, x.start.sign)
+				if err != nil {
+					t.Fatal("compose selected-session refusal policy", err)
+				}
+				refusedService, err := ssopg.NewProviderSAMLLogoutServiceWithRequestKeys(refusedLogin, logoutConfig, logoutKeys)
+				if err != nil {
+					t.Fatal("compose selected-session logout refusal", err)
+				}
+				out, err := refusedService.Start(ctx, req, browser)
+				if !errors.Is(err, tc.want) {
+					t.Fatal("selected-session policy failure lost its error", err)
+				}
+				if after := nativeSAMLLogoutStartSnapshot(t, f, exact.SessionID); after != before {
+					t.Fatal("policy refusal changed the selected session or admitted logout effects")
+				}
+				local := out.LocalRevocation
+				if local.Validate() != nil || local.SessionID != exact.SessionID || local.Version != exact.Version+1 ||
+					local.Committed || local.ReconciliationRequired || out.LocalOnly || out.Completion.Binding.CommandID != "" {
+					t.Fatal("post-selection refusal lost the exact noncommitted local revocation")
+				}
+			})
+		}
+	}
 	profile := x.start.profiles[0]
 	if tag, err := f.pool.Raw().Exec(ctx, `UPDATE sso_providers.providers SET enabled=false,enablement_proof=NULL,enablement_credential_generation=NULL
  WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, exact.TenantID, profile.OrganizationID, profile.ProviderID); err != nil || tag.RowsAffected() != 1 {
@@ -186,6 +226,32 @@ func assertNativeSAMLLogoutWithDisabledProvider(t *testing.T, loseAcknowledgemen
 	if !errors.Is(err, sso.ErrForbidden) || denied.LocalRevocation.Validate() == nil {
 		t.Fatal("a revoked cookie initiated another logout key", err)
 	}
+}
+
+type nativeSAMLLogoutStartFailurePolicy struct {
+	decision authorization.Decision
+	err      error
+}
+
+func (p nativeSAMLLogoutStartFailurePolicy) Decide(context.Context, authorization.DecisionContext) (authorization.Decision, error) {
+	return p.decision, p.err
+}
+
+func nativeSAMLLogoutStartSnapshot(t *testing.T, f *orgFixture, sessionID string) string {
+	t.Helper()
+	var state string
+	err := f.pool.Raw().QueryRow(f.ctx, `SELECT jsonb_build_object(
+ 'session',(SELECT to_jsonb(s) FROM organization_sessions.sessions s WHERE session_id=$1),
+ 'revocations',(SELECT count(*) FROM organization_sessions.session_revocations),
+ 'keys',(SELECT count(*) FROM identity.request_key_mappings),
+ 'commands',(SELECT count(*) FROM identity.commands),
+ 'capabilities',(SELECT count(*) FROM public.capability_identity_one_use),
+ 'audits',(SELECT count(*) FROM audit.records),
+ 'events',(SELECT count(*) FROM public.outbox_messages))::text`, sessionID).Scan(&state)
+	if err != nil {
+		t.Fatal("observe original session and logout effect counts", err)
+	}
+	return state
 }
 
 type nativeSAMLLogoutStartPolicy struct {
