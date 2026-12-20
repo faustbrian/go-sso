@@ -23,6 +23,10 @@ func newDomainChallengeIssuer(ctx context.Context, s *ProviderService, store *do
 	if err != nil {
 		return nil, err
 	}
+	return newAdmittedDomainChallengeIssuer(ctx, s, store, crypto, intent, claim, ttl, admission)
+}
+
+func newAdmittedDomainChallengeIssuer(ctx context.Context, s *ProviderService, store *domainChallengeGenerationStore, crypto providerLoginPayloadConfig, intent kernel.SSODomainChallengeIntent, claim organization.DomainClaim, ttl time.Duration, admission providerAdmission) (*domainChallengeIssuer, error) {
 	command, err := domainChallengeOriginalCommand(s, admission.session.Session, intent)
 	if err != nil {
 		return nil, err
@@ -34,21 +38,32 @@ func newDomainChallengeIssuer(ctx context.Context, s *ProviderService, store *do
 	}
 	at := admission.verified.UTC().Truncate(time.Second)
 	p := &domainChallengeIssuer{store: store, command: command, intent: intent, crypto: crypto, issuedAt: at, expiresAt: at.Add(ttl), service: s, admission: admission, claim: claim, counter: counters}
-	audits, err := auditpg.NewIdentityContributor(auditpg.Config{})
-	if err != nil {
-		return nil, err
-	}
-	lifecycle, err := lifecyclepg.NewContributor()
-	if err != nil {
-		return nil, err
-	}
-	p.registry, err = kernel.NewContributorRegistry([]kernel.Contributor{s.directory, s.config.Counters, audits, lifecycle, p, crypto.Issuer})
-	if err != nil {
-		return nil, err
-	}
-	p.coordinator, err = kernel.NewCoordinator(s.pool, p.registry, s.config.Coordinator)
-	if err != nil {
+	if err := p.configureNativeDomainCoordinator(); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+// The closed historical authentication path registers the same native issuer
+// type and codec, without constructing a historical command or exposing secret
+// output. Only Kernel can lend the retained original ciphertext to that owner.
+func (p *domainChallengeIssuer) configureNativeDomainCoordinator() error {
+	s, crypto := p.service, p.crypto
+	audits, err := auditpg.NewIdentityContributor(auditpg.Config{})
+	if err != nil {
+		return err
+	}
+	lifecycle, err := lifecyclepg.NewContributor()
+	if err != nil {
+		return err
+	}
+	p.registry, err = kernel.NewContributorRegistry([]kernel.Contributor{s.directory, s.config.Counters, audits, lifecycle, p, crypto.Issuer})
+	if err != nil {
+		return err
+	}
+	p.coordinator, err = kernel.NewCoordinator(s.pool, p.registry, s.config.Coordinator)
+	if err != nil {
+		return err
+	}
+	return nil
 }

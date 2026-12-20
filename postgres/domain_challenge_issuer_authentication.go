@@ -31,6 +31,7 @@ type domainChallengeIssuer struct {
 	prepared            capabilitypg.PreparedIssuance
 	wire                []byte
 	generation          uint64
+	provider            *domainProviderSnapshot
 }
 
 func (*domainChallengeIssuer) Format(w fmt.State, _ rune) {

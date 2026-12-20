@@ -45,6 +45,11 @@ func domainNativeEffectCounts(t *testing.T, f *orgFixture) domainNativeCounts {
 }
 
 func TestDomainNativeInitialIssuanceCommitsOnlyWithOriginalBrowserCustody(t *testing.T) {
+	newDomainNativeInitialIssuance(t)
+}
+
+func newDomainNativeInitialIssuance(t *testing.T) (*orgFixture, *ssopg.DomainChallengeIssuerForTest, ssopg.ProviderServiceConfig, ssopg.ProviderUpdateBrowserConfig, capabilitypg.IssuerConfig, capabilitypg.IssuancePreparationConfig) {
+	t.Helper()
 	capabilityBundle, concurrent := capabilityMigrations(t, 354, "native_sso_domain_capability")
 	f, _, config := newProviderFixtureWithUpdates(t, false,
 		sessionpg.CSRFMigrationSource{Schema: "organization_sessions", Version: 319},
@@ -165,4 +170,6 @@ func TestDomainNativeInitialIssuanceCommitsOnlyWithOriginalBrowserCustody(t *tes
 	if result, err := owner.IssueForTest(ctx); err == nil || result.Outcome == identity.CommitOutcomeCommitted {
 		t.Fatal("cancelled invocation returned an issuing success")
 	}
+	f.history = history
+	return f, owner, config, browser, crypto, preparation
 }

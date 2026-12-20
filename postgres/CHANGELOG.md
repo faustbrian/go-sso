@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Select initial provider-bound native DNS verification for an installed disabled
+  OIDC provider. Fence its configured domain/version in original issuance and
+  proof Work, consume the authenticated original one-use grant, and recover the
+  original keyed proof without DNS or renewed expiry. Install the additive
+  provider-binding history before selecting this reader/writer; domain-only
+  issuance and original Organization proof authority remain unchanged.
+
 - Preserve the exact selected SAML logout session and noncommitted revocation
   projection when current authorization denies, mismatches its revision or is
   unavailable. Pre-selection denial and retained recovery are unchanged.

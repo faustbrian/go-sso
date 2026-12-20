@@ -98,7 +98,13 @@ func (p *domainChallengeIssuer) requireCurrent(ctx context.Context, w kernel.Wor
 		return err
 	}
 	spec, _ := command.Feature()
-	return requireProviderAdminSession(ctx, w, p, command, p.service.config, p.admission, spec.Binding, true)
+	if err := requireProviderAdminSession(ctx, w, p, command, p.service.config, p.admission, spec.Binding, true); err != nil {
+		return err
+	}
+	if p.intent.ProviderID != "" {
+		return p.provider.require(ctx, w, p.service, p.intent)
+	}
+	return nil
 }
 func (p *domainChallengeIssuer) AdmitFeaturePreparation(ctx context.Context, w kernel.Work, c identity.Command) error {
 	return p.requireCurrent(ctx, w, c, true)

@@ -35,8 +35,11 @@ func domainChallengePayload(binding identity.CommandBinding, intent kernel.SSODo
 	if intent.Method == "https" {
 		method = "https-well-known"
 	}
-	return capability.Payload{Version: 1, Issuer: issuer, Audiences: []string{audience}, Subject: string(binding.UserID), Tenant: string(binding.TenantID), Resource: binding.RecordID, CorrelationID: binding.CorrelationID, Operation: "identity.sso.domain-verify", IssuedAt: issued, NotBefore: issued, ExpiresAt: expires, MaxUses: 1,
-		Caveats: map[string]string{"organization": intent.OrganizationID, "domain": intent.Domain, "claim-version": strconv.FormatUint(intent.ClaimVersion, 10), "method": method, "ownership-version": strconv.FormatUint(intent.OwnershipVersion, 10), "challenge-generation": strconv.FormatUint(intent.Generation, 10)}}, nil
+	caveats := map[string]string{"organization": intent.OrganizationID, "domain": intent.Domain, "claim-version": strconv.FormatUint(intent.ClaimVersion, 10), "method": method, "ownership-version": strconv.FormatUint(intent.OwnershipVersion, 10), "challenge-generation": strconv.FormatUint(intent.Generation, 10)}
+	if intent.ProviderID != "" {
+		caveats["provider"], caveats["provider-version"] = intent.ProviderID, strconv.FormatUint(intent.ProviderVersion, 10)
+	}
+	return capability.Payload{Version: 1, Issuer: issuer, Audiences: []string{audience}, Subject: string(binding.UserID), Tenant: string(binding.TenantID), Resource: binding.RecordID, CorrelationID: binding.CorrelationID, Operation: "identity.sso.domain-verify", IssuedAt: issued, NotBefore: issued, ExpiresAt: expires, MaxUses: 1, Caveats: caveats}, nil
 }
 
 func (p *domainChallengeIssuer) generate(ctx context.Context, command identity.Command, generation uint64) ([]byte, error) {

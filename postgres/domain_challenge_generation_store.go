@@ -201,16 +201,27 @@ func (s *domainChallengeGenerationStore) stage(ctx context.Context, w kernel.Wor
 		return err
 	}
 	hash := sha256.Sum256(wire)
-	n, err := w.Exec(ctx, `INSERT INTO sso.domain_challenge_generation_history
+	query := `INSERT INTO sso.domain_challenge_generation_history
  (tenant_id,organization_id,claim_id,ownership_version,claim_version,canonical_domain,generation,method,
  actor_id,command_id,fingerprint,preparation_generation,execution_generation,challenge_digest,
  capability_envelope,preparation_digest,issued_at,expires_at)
  SELECT $1,$2,$3,$4::numeric,$5::numeric,$6,$7::numeric,$8,$9,$10,$11,$12::numeric,$13::numeric,$14,$15,$16,$17,$18
- WHERE clock_timestamp()>=$17::timestamptz AND clock_timestamp()<$18::timestamptz`,
+ WHERE clock_timestamp()>=$17::timestamptz AND clock_timestamp()<$18::timestamptz`
+	arguments := []any{
 		string(binding.TenantID), intent.OrganizationID, intent.ClaimID, strconv.FormatUint(intent.OwnershipVersion, 10),
 		strconv.FormatUint(intent.ClaimVersion, 10), intent.Domain, strconv.FormatUint(intent.Generation, 10), intent.Method,
 		string(binding.UserID), string(binding.CommandID), fingerprint[:], strconv.FormatUint(preparation, 10),
-		strconv.FormatUint(execution, 10), p.Digest[:], p.Ciphertext, hash[:], p.IssuedAt, p.ExpiresAt)
+		strconv.FormatUint(execution, 10), p.Digest[:], p.Ciphertext, hash[:], p.IssuedAt, p.ExpiresAt}
+	if intent.ProviderID != "" {
+		query = `INSERT INTO sso.domain_challenge_generation_history
+ (tenant_id,organization_id,claim_id,ownership_version,claim_version,canonical_domain,generation,method,
+ actor_id,command_id,fingerprint,preparation_generation,execution_generation,challenge_digest,
+ capability_envelope,preparation_digest,issued_at,expires_at,provider_id,provider_version)
+ SELECT $1,$2,$3,$4::numeric,$5::numeric,$6,$7::numeric,$8,$9,$10,$11,$12::numeric,$13::numeric,$14,$15,$16,$17,$18,$19,$20::numeric
+ WHERE clock_timestamp()>=$17::timestamptz AND clock_timestamp()<$18::timestamptz`
+		arguments = append(arguments, intent.ProviderID, strconv.FormatUint(intent.ProviderVersion, 10))
+	}
+	n, err := w.Exec(ctx, query, arguments...)
 	if err != nil {
 		return err
 	}
