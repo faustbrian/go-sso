@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Expose bounded, explicitly unverified POST InResponseTo lookup for an opted-in
+  SP flow without wire RelayState. It supplies no trust or login authority.
+
 - Select an immutable closed NameID-format policy for SP and IdP login without
   rewriting the signed subject. Default emailAddress/persistent admission stays
   unchanged; selected policy serialization preserves its exact allowlist.

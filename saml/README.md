@@ -61,6 +61,13 @@ fixed RSA-PSS-SHA256 parameters. The signer is borrowed synchronously and must
 have bounded latency. Provider authority, the browser callback, replay,
 account linking, and session issuance belong to other owners.
 
+An explicitly selected SP flow may omit wire RelayState. A native owner can use
+`UnverifiedPOSTResponseRequestID` to read only bounded `InResponseTo` as an
+untrusted lookup hint. This does not verify a signature, issuer, original request,
+browser or replay state. Always run normal full validation against the located
+original transaction and installed trust before any effect. Never use the hint
+to accept stripped state from a flow that originally emitted RelayState.
+
 ## Validate the response
 
 Both login verifiers expose `LogoutSubject()` separately from `Evidence()`.
