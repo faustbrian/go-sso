@@ -42,6 +42,11 @@ import (
 // Bindings §3.5.3: optional RelayState is echoed unchanged only with a fresh,
 // signed POST response and is part of the original message's replay intent.
 func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T) {
+	assertNativeSAMLIDPLogoutJourney(t, 128)
+}
+
+func assertNativeSAMLIDPLogoutJourney(t *testing.T, targetCount int) {
+	t.Helper()
 	spKey, spCertificate := nativeSAMLLogoutTestCertificate(t)
 	private, err := x509.MarshalPKCS8PrivateKey(spKey)
 	if err != nil {
@@ -140,10 +145,11 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 	// The independent receiver uses the protocol's canonical, queryless
 	// inbound verifier route; the signer separately tests fixed query support.
 	const responseEndpoint = "https://identity-provider.example.test/slo/response"
-	service, err := ssopg.NewProviderSAMLIDPLogoutServiceWithRequestKeys(login, ssopg.ProviderSAMLIDPLogoutConfig{
+	logoutConfig := ssopg.ProviderSAMLIDPLogoutConfig{
 		Custody: custody, Providers: []ssopg.ProviderSAMLIDPLogoutProfile{{Provider: profile,
 			IdentityProviderEntityID: nativeSAMLCallbackIssuer, ResponseEndpoint: responseEndpoint}},
-	}, logoutKeys)
+	}
+	service, err := ssopg.NewProviderSAMLIDPLogoutServiceWithRequestKeys(login, logoutConfig, logoutKeys)
 	if err != nil {
 		t.Fatal("compose installed-provider IdP request processing", err)
 	}
@@ -182,6 +188,7 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 				len(got.LocalRevocations) != 0 || got.Completion.Outcome == identity.CommitOutcomeCommitted {
 				t.Fatal("invalid RelayState fabricated revocation authority or disclosed response fields", err)
 			}
+			requireNativeSAMLIDPInvalidRequest(t, err)
 			if after := nativeSAMLIDPLogoutSnapshot(t, f, record.SessionID); after != before {
 				t.Fatal("invalid RelayState changed the session or durable logout effects")
 			}
@@ -191,6 +198,8 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 		"different signed subject": wire("_other-subject", "other-member", index, idpKey, issuedAt),
 		"different signed index":   wire("_other-index", nativeSAMLCallbackSubject, "unrelated-index", idpKey, issuedAt),
 		"uninstalled signing key":  wire("_wrong-key", nativeSAMLCallbackSubject, index, wrongKey, issuedAt),
+		"different signed issuer":  {ProviderID: profile.ProviderID, SAMLRequest: []string{nativeSAMLIDPLogoutRequestWire(t, idpKey, nativeSAMLCallbackIssuer+"/other", spEntity, destination, "_wrong-issuer", nativeSAMLCallbackSubject, index, issuedAt)}},
+		"different provider":       {ProviderID: "unrelated-saml-provider", SAMLRequest: request.SAMLRequest},
 		"tampered signed subject":  {ProviderID: profile.ProviderID, SAMLRequest: []string{tampered}},
 		"duplicate form members":   {ProviderID: profile.ProviderID, SAMLRequest: []string{request.SAMLRequest[0], request.SAMLRequest[0]}},
 	} {
@@ -202,10 +211,11 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 			if len(got.LocalRevocations) != 0 || got.Completion.Outcome == identity.CommitOutcomeCommitted {
 				t.Fatal("unmatched or unauthenticated request fabricated local revocation authority", err)
 			}
-			if name == "uninstalled signing key" || name == "tampered signed subject" || name == "duplicate form members" {
+			if name == "uninstalled signing key" || name == "tampered signed subject" || name == "duplicate form members" || name == "different signed issuer" || name == "different provider" {
 				if _, exposed := got.Response(); exposed || !errors.Is(err, sso.ErrInvalidInput) {
 					t.Fatal("invalid signature or form shape disclosed a signed protocol response", err)
 				}
+				requireNativeSAMLIDPInvalidRequest(t, err)
 			}
 			if after := nativeSAMLIDPLogoutSnapshot(t, f, record.SessionID); after != before {
 				t.Fatal("rejected request changed the session or durable logout effects")
@@ -221,6 +231,7 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 		if !reflect.DeepEqual(got.LocalRevocations, want) {
 			t.Fatal("interrupted authorization lost the selected target or misreported its unknown revocation")
 		}
+		requireNativeSAMLIDPErrorProjection(t, err, got.LocalRevocations)
 		_, exposed := got.Response()
 		if echo, echoed := got.RelayState(); exposed || echoed || echo != "" {
 			t.Fatal("interrupted authorization disclosed a signed reply or RelayState")
@@ -295,6 +306,7 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 			t.Fatal("rolled-back target recheck reported a committed local revocation")
 		}
 	}
+	requireNativeSAMLIDPErrorProjection(t, staleErr, stale.LocalRevocations)
 	afterStale := nativeSAMLIDPLogoutSnapshot(t, f, record.SessionID)
 	if afterStale.state != before.state || afterStale.version != before.version || afterStale.revocations != before.revocations || afterStale.events != before.events {
 		t.Fatal("changed retained correlation did not roll back the native session and lifecycle effects")
@@ -393,8 +405,11 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 		t.Fatal("changed-message replay changed the original committed session or effects")
 	}
 
-	t.Run("maximum native target set", func(t *testing.T) {
-		const targetCount = 128
+	targetSetName := "maximum native target set"
+	if targetCount == 2 {
+		targetSetName = "selected plural local outcomes"
+	}
+	t.Run(targetSetName, func(t *testing.T) {
 		const denseIndex = "native-idp-logout-dense-index"
 		sessionIndex = denseIndex
 		targets := make(map[string]uint64, targetCount)
@@ -461,7 +476,65 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 			targets[binding.SessionID] = binding.Version
 		}
 		denseBefore := nativeSAMLIDPLogoutSnapshot(t, f, record.SessionID)
-		denseRequest := wire("_native-idp-logout-maximum-targets", nativeSAMLCallbackSubject, denseIndex, idpKey, time.Now().UTC().Truncate(time.Second))
+		selectedIndex := denseIndex
+		if targetCount == 2 {
+			// Signed omission selects the original active NameID set, not a response field.
+			selectedIndex = ""
+		}
+		denseRequest := wire("_native-idp-logout-maximum-targets", nativeSAMLCallbackSubject, selectedIndex, idpKey, time.Now().UTC().Truncate(time.Second))
+		var lostCommand identity.CommandID
+		if targetCount == 2 {
+			authorizer.denyUser = true
+			blocked, blockedErr := service.HandleRequest(ctx, denseRequest)
+			authorizer.denyUser = false
+			requireNativeSAMLIDPErrorProjection(t, blockedErr, blocked.LocalRevocations)
+			if !errors.Is(blockedErr, sso.ErrForbidden) || len(blocked.LocalRevocations) != targetCount {
+				t.Fatal("plural denied selection lost exact targets")
+			}
+			for _, local := range blocked.LocalRevocations {
+				if predecessor, ok := targets[local.SessionID]; !ok || local.Version != predecessor+1 || local.Committed || !local.ReconciliationRequired {
+					t.Fatal("plural denied request fabricated a known local outcome")
+				}
+			}
+			lostPool, fault := providerLossPool(t, f, ".saml_idp_logout_revocations(tenant_id,command_id,purpose")
+			borrowed := *f
+			borrowed.pool = lostPool
+			router, e := ssopg.NewProviderRouter(borrowed.pool, ssopg.ProviderRouterConfig{Clock: clock.System{}, Envelope: loginConfig.Envelope, MaximumDuration: 3 * time.Second, Lifetime: 8 * time.Second, PolicyVersion: 1, MaximumProviders: 4})
+			if e != nil {
+				t.Fatal(e)
+			}
+			router, e = router.WithProtocolRegistry()
+			if e != nil {
+				t.Fatal(e)
+			}
+			router, e = router.WithSAMLRouteValidation(saml.ValidateSPSigningCredential)
+			if e != nil {
+				t.Fatal(e)
+			}
+			lostLogin, e := ssopg.NewProviderLoginServiceWithSAML(router, loginConfig, x.start.profiles, x.start.sign)
+			if e != nil {
+				t.Fatal(e)
+			}
+			lostService, e := ssopg.NewProviderSAMLIDPLogoutServiceWithRequestKeys(lostLogin, logoutConfig, logoutKeys)
+			if e != nil {
+				t.Fatal(e)
+			}
+			unknown, unknownErr := lostService.HandleRequest(ctx, denseRequest)
+			var lost identity.UnknownCommitError
+			if !fault.seen.Load() || !fault.lost.Load() || !errors.As(unknownErr, &lost) || len(unknown.LocalRevocations) != targetCount {
+				t.Fatal("fixture did not lose the exact plural revocation acknowledgement", unknownErr)
+			}
+			requireNativeSAMLIDPErrorProjection(t, unknownErr, unknown.LocalRevocations)
+			lostCommand = lost.CommandID
+			for _, local := range unknown.LocalRevocations {
+				if predecessor, ok := targets[local.SessionID]; !ok || local.Version != predecessor+1 || local.Committed || !local.ReconciliationRequired {
+					t.Fatal("unknown plural commit promoted or changed a selected local outcome")
+				}
+			}
+			if _, exposed := unknown.Response(); exposed {
+				t.Fatal("unknown plural outcome exposed response wire")
+			}
+		}
 		acquisitionsBefore := f.pool.Raw().Stat().AcquireCount()
 		startedAt := time.Now()
 		dense, err := service.HandleRequest(ctx, denseRequest)
@@ -470,6 +543,9 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 		t.Logf("signed IdP logout HandleRequest targets=%d elapsed=%s pool_acquisitions=%d; preparation performs one indexed session read per target", targetCount, elapsed, acquisitions)
 		if err != nil || dense.Completion.Outcome != identity.CommitOutcomeCommitted || len(dense.LocalRevocations) != targetCount {
 			t.Fatal("maximum native target set did not commit every retained session", err)
+		}
+		if lostCommand != "" && dense.Completion.Binding.CommandID != lostCommand {
+			t.Fatal("plural recovery selected another command")
 		}
 		for _, local := range dense.LocalRevocations {
 			version, selected := targets[local.SessionID]
@@ -482,16 +558,22 @@ func TestNativeSAMLIDPLogoutSignedRequestRevokesRetainedSessionOnce(t *testing.T
 			t.Fatal("maximum native logout did not acknowledge its complete original target set")
 		}
 		denseFields, exposed := dense.Response()
-		if !exposed || denseFields.Destination != responseEndpoint {
-			t.Fatal("maximum native logout did not return its configured POST response")
-		}
-		verified, err := responseVerifier.Validate(ctx, saml.LogoutPOSTInput{SAMLResponse: []string{denseFields.SAMLResponse}, Now: time.Now().UTC()})
-		if err != nil {
-			t.Fatal("maximum native logout did not sign its response with the installed SP credential", err)
-		}
-		response, err := verified.Response()
-		if err != nil || response.InResponseTo != "_native-idp-logout-maximum-targets" || response.Status != (saml.LogoutPOSTStatus{Code: saml.LogoutStatusSuccess}) {
-			t.Fatal("maximum native logout signed the wrong original request or status", err)
+		if targetCount == 2 {
+			if exposed {
+				t.Fatal("plural acknowledgement recovery regenerated signed response wire")
+			}
+		} else {
+			if !exposed || denseFields.Destination != responseEndpoint {
+				t.Fatal("maximum native logout did not return its configured POST response")
+			}
+			verified, err := responseVerifier.Validate(ctx, saml.LogoutPOSTInput{SAMLResponse: []string{denseFields.SAMLResponse}, Now: time.Now().UTC()})
+			if err != nil {
+				t.Fatal("maximum native logout did not sign its response with the installed SP credential", err)
+			}
+			response, err := verified.Response()
+			if err != nil || response.InResponseTo != "_native-idp-logout-maximum-targets" || response.Status != (saml.LogoutPOSTStatus{Code: saml.LogoutStatusSuccess}) {
+				t.Fatal("maximum native logout signed the wrong original request or status", err)
+			}
 		}
 		denseAfter := nativeSAMLIDPLogoutSnapshot(t, f, record.SessionID)
 		if denseAfter.state != denseBefore.state || denseAfter.version != denseBefore.version || denseAfter.revocations != denseBefore.revocations+1 ||

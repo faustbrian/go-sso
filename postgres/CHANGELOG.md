@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retain the complete original inbound IdP logout session set in typed errors,
+  preserving each exact local revocation outcome and existing cause identity.
+  Keep the signed target snapshot, atomic owner and replay behavior unchanged.
+
 - Preserve the selected local-session revocation in typed SP logout start and
   response-settlement errors, including denied, unavailable and unknown outcomes,
   without changing the original error identity or durable owners.

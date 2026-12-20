@@ -61,6 +61,8 @@ func (ProviderSAMLIDPLogoutRequest) MarshalText() ([]byte, error) {
 // required and never marks local state committed or exposes response wire.
 // If user authorization was interrupted after preparation, no command receipt
 // is returned, even when the original request might have previously executed.
+// Every post-selection error also carries this complete snapshot through
+// saml.IDPLogoutError, independently of the result's slice storage.
 type ProviderSAMLIDPLogoutResult struct {
 	LocalRevocations []saml.LocalRevocation
 	Completion       identity.CommandResult
@@ -214,7 +216,7 @@ func (s *ProviderSAMLIDPLogoutService) HandleRequest(ctx context.Context, input 
 func (s *ProviderSAMLIDPLogoutService) HandleRequestWithRelayState(ctx context.Context, input ProviderSAMLIDPLogoutRequest, relayState []string) (out ProviderSAMLIDPLogoutRelayResult, err error) {
 	value, err := parseSAMLIDPLogoutRelayState(relayState)
 	if err != nil {
-		return out, err
+		return out, saml.InvalidLogoutRequestError{}
 	}
 	var digest *[32]byte
 	if value != "" {
@@ -231,6 +233,7 @@ func (s *ProviderSAMLIDPLogoutService) HandleRequestWithRelayState(ctx context.C
 }
 
 func (s *ProviderSAMLIDPLogoutService) handleRequest(ctx context.Context, input ProviderSAMLIDPLogoutRequest, relayDigest *[32]byte) (out ProviderSAMLIDPLogoutResult, err error) {
+	defer func() { err = samlIDPLogoutOutcomeError(out.LocalRevocations, err) }()
 	if s == nil || s.login == nil || ctx == nil || len(input.SAMLRequest) != 1 || input.SAMLRequest[0] == "" {
 		return out, sso.ErrInvalidInput
 	}
