@@ -181,6 +181,15 @@ that tree and not serialized and parsed again.
 
 ## Compose Single Logout wire messages
 
+Inbound IdP LogoutRequest processing reports post-selection failures through
+`IDPLogoutError`. `errors.AsType[saml.IDPLogoutError](err)` returns the original
+ordered `LocalRevocations` snapshot, independently of protocol response signing.
+Each session keeps its own exact version and committed/reconciliation flags;
+the error is not authority to select or revoke a session. Its wrapped cause
+remains available to `errors.Is` and `errors.As`, while diagnostics and implicit
+encoding are redacted. Malformed input before selection instead returns the
+shared `InvalidLogoutRequestError` without a session projection.
+
 After the native owner selects the original local session, an SP logout failure
 returns `LogoutError`. Use `errors.AsType[saml.LogoutError](err)` to read the
 same `LocalRevocation` as the result, including alongside provider failure,

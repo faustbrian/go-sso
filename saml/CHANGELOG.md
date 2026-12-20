@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preserve the complete ordered local-revocation set in redacted, causal errors
+  from inbound signed IdP LogoutRequest processing, without selecting sessions
+  or changing their authoritative known/unknown outcomes.
+
 - Retain exact local revocation outcomes in redacted, causal SP logout errors.
   Distinguish invalid requests rejected before local-session selection without
   fabricating a session or revocation version.
