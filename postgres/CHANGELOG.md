@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preserve the selected local-session revocation in typed SP logout start and
+  response-settlement errors, including denied, unavailable and unknown outcomes,
+  without changing the original error identity or durable owners.
+
 - Select SP-initiated SAML without wire RelayState while retaining original
   browser, encrypted one-use capability and atomic replay/session ownership.
   Default emitted-relay flows reject stripped state; no extra table is needed.

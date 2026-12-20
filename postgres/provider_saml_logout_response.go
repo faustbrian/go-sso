@@ -95,13 +95,13 @@ func (s *ProviderSAMLLogoutRedirectService) SettleResponse(ctx context.Context, 
 // slices during the call.
 func (s *ProviderSAMLLogoutRedirectService) SettleResponseWithRelayState(ctx context.Context, input ProviderSAMLLogoutResponseRequest, relayState []string) (ProviderSAMLLogoutResponseResult, error) {
 	if s == nil || s.relayKeys == nil || len(relayState) != 1 || len(relayState[0]) != 43 {
-		return ProviderSAMLLogoutResponseResult{}, sso.ErrInvalidInput
+		return ProviderSAMLLogoutResponseResult{}, saml.InvalidLogoutRequestError{}
 	}
 	return s.settleResponse(ctx, input, relayState[0])
 }
 
-func (s *ProviderSAMLLogoutRedirectService) settleResponse(ctx context.Context, input ProviderSAMLLogoutResponseRequest, relayState string) (ProviderSAMLLogoutResponseResult, error) {
-	var out ProviderSAMLLogoutResponseResult
+func (s *ProviderSAMLLogoutRedirectService) settleResponse(ctx context.Context, input ProviderSAMLLogoutResponseRequest, relayState string) (out ProviderSAMLLogoutResponseResult, err error) {
+	defer func() { err = samlLogoutOutcomeError(out.LocalRevocation, err) }()
 	if s == nil || s.local == nil || ctx == nil || len(input.SAMLResponse) != 1 {
 		return out, sso.ErrInvalidInput
 	}

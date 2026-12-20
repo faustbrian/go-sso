@@ -153,6 +153,7 @@ func (s *ProviderSAMLLogoutService) Start(ctx context.Context, request ProviderL
 
 func (s *ProviderSAMLLogoutService) start(ctx context.Context, request ProviderLogoutStartRequest, browser ProviderLogoutBrowser,
 	afterCommit func(context.Context, *providerSAMLLogoutStartPhase, ProviderSAMLLogoutStartResult) error) (out ProviderSAMLLogoutStartResult, err error) {
+	defer func() { err = samlLogoutOutcomeError(out.LocalRevocation, err) }()
 	if s == nil || s.login == nil || ctx == nil || !providerID(request.ProviderID) || request.IdempotencyKey == (identity.IdempotencyKey{}) {
 		return out, sso.ErrInvalidInput
 	}

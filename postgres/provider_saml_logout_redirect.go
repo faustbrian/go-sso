@@ -97,7 +97,7 @@ func (s *ProviderSAMLLogoutService) WithProviderRedirect(custody *SAMLLogoutSubj
 // original reserved wire while it is unexpired and the route stays current.
 func (s *ProviderSAMLLogoutRedirectService) Start(ctx context.Context, request ProviderLogoutStartRequest, browser ProviderLogoutBrowser) (ProviderSAMLLogoutRedirectResult, error) {
 	if s == nil || s.local == nil {
-		return ProviderSAMLLogoutRedirectResult{}, sso.ErrInvalidInput
+		return ProviderSAMLLogoutRedirectResult{}, saml.InvalidLogoutRequestError{}
 	}
 	var redirect string
 	result, err := s.local.start(ctx, request, browser, func(ctx context.Context, p *providerSAMLLogoutStartPhase, out ProviderSAMLLogoutStartResult) error {

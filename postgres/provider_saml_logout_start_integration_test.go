@@ -97,6 +97,13 @@ func assertNativeSAMLLogoutWithDisabledProvider(t *testing.T, loseAcknowledgemen
 	}
 	req := ssopg.ProviderLogoutStartRequest{ProviderID: string(x.request.ProviderID), IdempotencyKey: key, FinalRedirect: nativeLogoutFinalRedirect}
 	browser := ssopg.ProviderLogoutBrowser{Session: authentication.NewBearerCredential(bearer), CSRF: issued.CSRF, Origin: loginConfig.Origin}
+	malformed := req
+	malformed.IdempotencyKey = identity.IdempotencyKey{}
+	invalid, invalidErr := service.Start(ctx, malformed, browser)
+	if invalid.LocalRevocation.SessionID != "" {
+		t.Fatal("malformed request selected a local session")
+	}
+	requireNativeSAMLInvalidLogoutRequest(t, invalidErr)
 	foreign := req
 	foreign.ProviderID = "other-saml-provider"
 	denied, err := service.Start(ctx, foreign, browser)
@@ -142,6 +149,7 @@ func assertNativeSAMLLogoutWithDisabledProvider(t *testing.T, loseAcknowledgemen
 					t.Fatal("policy refusal changed the selected session or admitted logout effects")
 				}
 				local := out.LocalRevocation
+				requireNativeSAMLLogoutErrorProjection(t, err, local)
 				if local.Validate() != nil || local.SessionID != exact.SessionID || local.Version != exact.Version+1 ||
 					local.Committed || local.ReconciliationRequired || out.LocalOnly || out.Completion.Binding.CommandID != "" {
 					t.Fatal("post-selection refusal lost the exact noncommitted local revocation")
@@ -187,6 +195,7 @@ func assertNativeSAMLLogoutWithDisabledProvider(t *testing.T, loseAcknowledgemen
 	got, err := firstService.Start(ctx, req, browser)
 	if loseAcknowledgement {
 		local := got.LocalRevocation
+		requireNativeSAMLLogoutErrorProjection(t, err, local)
 		var unknown identity.UnknownCommitError
 		if !fault.seen.Load() || !fault.lost.Load() || !errors.As(err, &unknown) || got.LocalOnly || local.Validate() != nil ||
 			local.SessionID != exact.SessionID || local.Version != exact.Version+1 || local.Committed || !local.ReconciliationRequired {

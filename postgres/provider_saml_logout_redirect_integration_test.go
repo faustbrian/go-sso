@@ -186,6 +186,7 @@ func assertNativeSAMLLogoutProviderRequest(t *testing.T, failReservation bool, r
 			t.Fatal("configure isolated outbound reservation failure", err)
 		}
 		unavailable, err := service.Start(ctx, request, browser)
+		requireNativeSAMLLogoutErrorProjection(t, err, unavailable.LocalRevocation)
 		if _, ok := unavailable.ProviderRedirect(); ok || !errors.Is(err, sso.ErrUnavailable) || !unavailable.LocalOnly ||
 			!unavailable.LocalRevocation.Committed || unavailable.LocalRevocation.SessionID != record.SessionID {
 			t.Fatal("outbound insert failure erased local logout or disclosed an unreserved redirect", err)
@@ -261,6 +262,7 @@ func assertNativeSAMLLogoutProviderRequest(t *testing.T, failReservation bool, r
 			lossy.pool = lostPool
 			response := nativeSAMLLogoutResponseInput(t, profile, idpKey, responseStatus, "_saml-lost-receipt", wireID, time.Now())
 			unknown, err := alternative(&lossy, clock.System{}).SettleResponse(ctx, response)
+			requireNativeSAMLLogoutErrorProjection(t, err, unknown.LocalRevocation)
 			if _, exposed := unknown.FinalRedirect(); !fault.seen.Load() || !fault.lost.Load() || exposed || !errors.Is(err, sso.ErrUnavailable) ||
 				unknown.Outcome != ssopg.SAMLLogoutResponseUnknown || unknown.LocalRevocation != got.LocalRevocation || unknown.Status != (saml.LogoutPOSTStatus{}) {
 				t.Fatal("losing the provider acknowledgement lost the local result or claimed provider success", err)
@@ -325,6 +327,7 @@ func assertNativeSAMLLogoutResponse(t *testing.T, f *orgFixture, service *ssopg.
 		"other correlation":      wire("_unmatched-saml-logout", "_"+string(commandID(t)), key),
 	} {
 		result, err := service.SettleResponse(ctx, input)
+		requireNativeSAMLInvalidLogoutRequest(t, err)
 		if !errors.Is(err, sso.ErrInvalidInput) || result.LocalRevocation != (saml.LocalRevocation{}) {
 			t.Fatalf("%s returned authority without an authenticated original request: %v", name, err)
 		}
@@ -334,6 +337,7 @@ func assertNativeSAMLLogoutResponse(t *testing.T, f *orgFixture, service *ssopg.
 		t.Fatal("inject isolated settlement failure", err)
 	}
 	failed, err := service.SettleResponse(ctx, response)
+	requireNativeSAMLLogoutErrorProjection(t, err, failed.LocalRevocation)
 	if !errors.Is(err, sso.ErrUnavailable) || failed.Outcome != ssopg.SAMLLogoutResponseUnavailable || failed.LocalRevocation != local {
 		t.Fatal("storage failure did not retain the already-committed original session outcome", err)
 	}
