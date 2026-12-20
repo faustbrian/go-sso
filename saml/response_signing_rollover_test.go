@@ -74,6 +74,7 @@ func TestPOSTResponseSigningCertificateRollover(t *testing.T) {
 				ResponseID: "_response", AssertionID: tc.assertionID, ProviderSubject: "member-042",
 				SubjectFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent", SessionIndex: "member-session",
 				AssertionExpiresAt: issued.Add(4 * time.Minute), ValidUntil: tc.validUntil,
+				AuthenticationContextClassRef: fixtureAuthenticationContext,
 			}
 			if err != nil || evidence != want {
 				t.Fatal("rollover changed the exact signed profile or matched-certificate cutoff:", err)

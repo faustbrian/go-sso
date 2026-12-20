@@ -149,6 +149,10 @@ When using `SPProtocolAdapter`, install the selected verifier as its
 and returns the same observation without consuming replay IDs or issuing a
 session.
 
+`Evidence().AuthenticationContextClassRef` carries that same exact observation
+to native adapters. `ValidateAuthenticationContextClassRef` applies the shared
+bounded configuration syntax without selecting a profile or granting authority.
+
 For a coordinator using `sso.ProtocolAdapter`, construct `NewSPProtocolAdapter`
 with the original bound `LoginTransaction`, AuthnRequest, capability deadline,
 signer, and matching Redirect and mapped POST profiles. After admitting the

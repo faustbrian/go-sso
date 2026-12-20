@@ -33,6 +33,9 @@ func TestPOSTResponseAuthenticationContextRequiresExactSignedClass(t *testing.T)
 	if got, err := result.AuthenticationContextClassRef(); err != nil || got != fixtureAuthenticationContext {
 		t.Error("verified result lost the signed context", err)
 	}
+	if evidence, err := result.Evidence(); err != nil || evidence.AuthenticationContextClassRef != fixtureAuthenticationContext {
+		t.Error("detached native evidence lost the exact signed context", err)
+	}
 	different, err := original.WithAuthenticationContext("urn:example:authentication:other")
 	if err != nil {
 		t.Fatal(err)

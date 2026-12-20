@@ -131,6 +131,9 @@ type POSTResponseEvidence struct {
 	ProviderSubject, SubjectFormat string
 	SessionIndex                   string
 	AssertionExpiresAt, ValidUntil time.Time
+	// AuthenticationContextClassRef is the exact signed observation, not local
+	// MFA or strength authority. Empty means no class was present.
+	AuthenticationContextClassRef string `json:",omitempty"`
 }
 
 // VerifiedPOSTResponse is detached evidence, not a replay reservation,

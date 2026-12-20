@@ -81,6 +81,7 @@ func (p POSTResponseProfile) bindAssertion(assertion *xdm.Node, binding postResp
 		evidence: POSTResponseEvidence{
 			AssertionID: samlAttr(assertion, "ID"), ProviderSubject: subject.value, SubjectFormat: subject.format,
 			SessionIndex: remoteSessionIndex, AssertionExpiresAt: assertionExpiry, ValidUntil: validUntil,
+			AuthenticationContextClassRef: authenticationContext,
 		},
 		assertionIssuedAt: assertionIssuedAt, nameQualifier: subject.nameQualifier, spNameQualifier: subject.spNameQualifier,
 		authenticationContext: authenticationContext,

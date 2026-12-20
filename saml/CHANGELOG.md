@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Include the exact signed authentication-context observation in detached login
+  evidence for selected native consumers, with shared bounded URI validation.
+
 - Preserve the complete ordered local-revocation set in redacted, causal errors
   from inbound signed IdP LogoutRequest processing, without selecting sessions
   or changing their authoritative known/unknown outcomes.

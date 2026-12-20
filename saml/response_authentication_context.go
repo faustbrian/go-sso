@@ -14,19 +14,30 @@ import (
 // An empty reference or zero profile returns ErrInvalidInput. The original
 // profile is unchanged; an unselected profile retains its existing behavior.
 func (p POSTResponseProfile) WithAuthenticationContext(classRef string) (POSTResponseProfile, error) {
-	if len(p.signing) == 0 || len(classRef) == 0 || len(classRef) > maximumEndpointBytes || !utf8.ValidString(classRef) ||
-		strings.ContainsFunc(classRef, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return POSTResponseProfile{}, ErrInvalidInput
-	}
-	if _, err := url.PathUnescape(classRef); err != nil {
-		return POSTResponseProfile{}, ErrInvalidInput
-	}
-	parsed, err := url.Parse(classRef)
-	if err != nil || !parsed.IsAbs() {
+	if len(p.signing) == 0 || ValidateAuthenticationContextClassRef(classRef) != nil {
 		return POSTResponseProfile{}, ErrInvalidInput
 	}
 	p.authenticationContext = classRef
 	return p, nil
+}
+
+// ValidateAuthenticationContextClassRef checks the exact bounded absolute URI
+// accepted by WithAuthenticationContext. It does not normalize the URI, infer
+// strength, select a provider or authenticate an observation. Empty is invalid;
+// an owner may separately use empty configuration to leave policy unselected.
+func ValidateAuthenticationContextClassRef(classRef string) error {
+	if len(classRef) == 0 || len(classRef) > maximumEndpointBytes || !utf8.ValidString(classRef) ||
+		strings.ContainsFunc(classRef, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return ErrInvalidInput
+	}
+	if _, err := url.PathUnescape(classRef); err != nil {
+		return ErrInvalidInput
+	}
+	parsed, err := url.Parse(classRef)
+	if err != nil || !parsed.IsAbs() {
+		return ErrInvalidInput
+	}
+	return nil
 }
 
 // WithAuthenticationContext selects the same exact signed class-reference
