@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retain exact local revocation outcomes in redacted, causal SP logout errors.
+  Distinguish invalid requests rejected before local-session selection without
+  fabricating a session or revocation version.
+
 - Expose bounded, explicitly unverified POST InResponseTo lookup for an opted-in
   SP flow without wire RelayState. It supplies no trust or login authority.
 

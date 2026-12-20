@@ -181,6 +181,17 @@ that tree and not serialized and parsed again.
 
 ## Compose Single Logout wire messages
 
+After the native owner selects the original local session, an SP logout failure
+returns `LogoutError`. Use `errors.AsType[saml.LogoutError](err)` to read the
+same `LocalRevocation` as the result, including alongside provider failure,
+cancellation or unknown completion. `Committed` describes only authoritative
+local revocation; an unknown local result has `Committed == false` and
+`ReconciliationRequired == true`. The wrapped cause remains available through
+`errors.Is` and `errors.As`; implicit diagnostics and serialization are redacted.
+`InvalidLogoutRequestError` instead means malformed or unsupported input was
+rejected before session selection and contains no local projection. These
+values project the existing owner; they never authorize revocation themselves.
+
 `ImportIDPMetadataWithSingleLogout` selects the approved IdP Redirect
 request destination and POST response destination separately. When the
 native configuration actually installs the SP's inbound POST route, use
