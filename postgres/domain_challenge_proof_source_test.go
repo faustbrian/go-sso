@@ -103,3 +103,67 @@ func TestDomainNativeWrappedObservationFailuresRetainTypedOutcome(t *testing.T) 
 		})
 	}
 }
+
+func TestNativeDomainObservationTelemetryRetainsMethodAndClass(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second)
+	limiter, err := memory.New(memory.Options{MaxKeys: 32, Shards: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = limiter.Close() })
+	rate, err := ratelimit.NewService(limiter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := ratelimit.NewPolicy(ratelimit.PolicySpec{ID: "native-proof-observation", Revision: "1", Algorithm: ratelimit.TokenBucket, Capacity: 10, Period: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := organization.DomainClaim{TenantID: "tenant", OrganizationID: "org", ID: "claim", Domain: "example.com", Version: 1, State: organization.DomainRequested}
+	selected := kernel.SSODomainChallengeIssuanceSelection{TenantID: "tenant", IssuerID: "owner", CommandID: "AAAAAAAAAAAAAAAAAAAAAQ", Intent: kernel.SSODomainChallengeIntent{OrganizationID: "org", ClaimID: "claim", Domain: "example.com", OwnershipVersion: 2, ClaimVersion: 1, Generation: 1}, Fingerprint: [32]byte{1}, PreparationGeneration: 1, Digest: [32]byte{2}, IssuedAt: at.Add(-time.Minute), ExpiresAt: at.Add(time.Hour)}
+	counters := new(sso.DomainObservationCounters)
+	for _, method := range []struct {
+		name   string
+		method sso.DomainProofMethod
+		source sso.DomainObservationSource
+	}{
+		{"dns", sso.DomainProofDNS, sso.DomainSourceDNS},
+		{"https", sso.DomainProofHTTPS, sso.DomainSourceHTTPS},
+	} {
+		selected.Intent.Method = method.name
+		for _, tc := range []struct {
+			class      sso.DomainObservationClass
+			engineErr  error
+			wantResult sso.DomainObservationResultClass
+			wantErr    error
+		}{
+			{sso.DomainObservedMatch, nil, sso.DomainResultMatch, nil},
+			{sso.DomainObservedNoData, nil, sso.DomainResultNoData, organization.ErrForbidden},
+			{sso.DomainObservedTimeout, sso.ErrUnavailable, sso.DomainResultTimeout, organization.ErrUnavailable},
+			{"", sso.ErrUnavailable, sso.DomainResultUnclassified, organization.ErrUnavailable},
+		} {
+			source := nativeDomainProofSource{
+				selected: selected,
+				rate:     sso.DomainObservationRateConfig{Clock: clock.System{}, MaximumDuration: time.Second, Rate: rate, Policy: policy, ObservationCounters: counters},
+				network:  "192.0.2.1",
+				engine: nativeDomainEngineFunc(func(_ context.Context, request sso.DomainProofRequest) (sso.DomainProofObservation, error) {
+					if tc.class == "" {
+						return sso.DomainProofObservation{}, tc.engineErr
+					}
+					observation, err := sso.NewDomainProofObservation(request, tc.class, at, at.Add(time.Minute), method.source)
+					if err != nil {
+						t.Fatal("could not construct synthetic observation", err)
+					}
+					return observation, tc.engineErr
+				}),
+			}
+			observation, err := source.ObserveDomain(t.Context(), claim)
+			if !errors.Is(err, tc.wantErr) || observation.Verified != (tc.wantErr == nil) {
+				t.Fatal("telemetry changed native observation result", err)
+			}
+			if got := counters.Count(method.method, tc.wantResult); got != 1 {
+				t.Fatalf("method %d result %d count = %d, want 1", method.method, tc.wantResult, got)
+			}
+		}
+	}
+}

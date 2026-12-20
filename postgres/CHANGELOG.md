@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Record selected domain engine results before native typed-error translation
+  using the same redacted process-local observation counters.
+
 - Compose optional exact signed SAML authentication-context selection through
   original SP intent, callback verification and IdP confirmation custody.
   Missing or foreign observations deny; unselected defaults stay unchanged.

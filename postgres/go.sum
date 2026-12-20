@@ -287,6 +287,8 @@ github.com/faustbrian/go-sso v0.0.0-20261220074700-b59b31ddf742 h1:vZrlUN0tXEAdI
 github.com/faustbrian/go-sso v0.0.0-20261220074700-b59b31ddf742/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
 github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a h1:qqmxNXse5q2RuxixlF3RZrUCxd+39OXp8kA65yNjLTQ=
 github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
+github.com/faustbrian/go-sso v0.0.0-20261220142251-f1d165c4dc65 h1:wauzIP/FjotYjdMRFPdEqQa23PQkveWr5HgB/ovKrDA=
+github.com/faustbrian/go-sso v0.0.0-20261220142251-f1d165c4dc65/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
 github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734 h1:wi/Fl8h5KagSJogEvLMKRfY2dkNGRTC1HNcndrUL45o=
 github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734/go.mod h1:WI4BJ4aQ1ki49oDREV0ORq21xMfxr+CvP+fshGTPEkQ=
 github.com/faustbrian/go-sso/oauth2 v0.0.0-20261130012707-b851ca25b0c2 h1:SF35PHnK/+tKaKijqH7E7ASxf3qjNaYvp2OAzLDn4fY=

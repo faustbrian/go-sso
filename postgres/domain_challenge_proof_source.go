@@ -62,6 +62,9 @@ func (s *nativeDomainProofSource) ObserveDomain(ctx context.Context, claim organ
 		return organization.DomainObservation{}, nativeDomainObservationError(err)
 	}
 	observed, err := s.engine.Observe(bounded, request)
+	if counters := s.rate.ObservationCounters; counters != nil {
+		counters.Record(sso.ProjectDomainObservationResult(request, observed, err))
+	}
 	if err != nil {
 		return organization.DomainObservation{}, nativeDomainObservationError(err)
 	}

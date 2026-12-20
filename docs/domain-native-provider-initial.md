@@ -41,6 +41,15 @@ DNS or another execution. Later provider enablement does not invalidate this
 historical recovery. Expiry is never renewed, and the recovered snapshot is not
 present routing authority.
 
+For optional aggregate observation telemetry, set
+`DomainChallengeBrowserConfig.Observation.ObservationCounters` to a
+deployment-owned `sso.DomainObservationCounters`. The native observer records
+the exact engine method and bounded result class even when the observation is
+subsequently denied. Read counts by method and result; they are process-local
+and do not retain domain, provider, claim, challenge or error details. They do
+not replace the Organization proof audit or count historical keyed recovery
+that performs no observation.
+
 Normal explicit provider credential installation and enablement retain their
 existing owners and current proof requirements. This profile performs no
 provider exchange, automatic enablement, takeover, challenge rotation or named
