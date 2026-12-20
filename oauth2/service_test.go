@@ -51,6 +51,10 @@ func newAdapterFixture(t *testing.T) *adapterFixture {
 }
 
 func newAdapterFixtureForEncoding(t *testing.T, encoding oauth.OAuth2SubjectEncoding) *adapterFixture {
+	return newAdapterFixtureForAuthentication(t, encoding, oauth.ClientSecretPost)
+}
+
+func newAdapterFixtureForAuthentication(t *testing.T, encoding oauth.OAuth2SubjectEncoding, authentication oauth.ClientAuthentication) *adapterFixture {
 	t.Helper()
 	f := new(adapterFixture)
 	now := time.Date(2026, 11, 22, 22, 10, 0, 0, time.UTC)
@@ -62,8 +66,16 @@ func newAdapterFixtureForEncoding(t *testing.T, encoding oauth.OAuth2SubjectEnco
 		switch req.URL.Path {
 		case "/token":
 			f.posts.Add(1)
-			if req.Method != http.MethodPost || req.ParseForm() != nil || req.Form.Get("code") != "example-code" || req.Form.Get("code_verifier") != verifier || req.Form.Get("client_secret") != "test-client-only" || req.Form.Get("redirect_uri") != "https://identity.example.com/oauth/callback" {
+			if req.Method != http.MethodPost || req.ParseForm() != nil || req.Form.Get("code") != "example-code" || req.Form.Get("code_verifier") != verifier || req.Form.Get("redirect_uri") != "https://identity.example.com/oauth/callback" {
 				t.Error("token request did not use the exact retained code, verifier and installation")
+			}
+			if authentication == oauth.ClientSecretBasic {
+				client, secret, ok := req.BasicAuth()
+				if !ok || client != "configured-client" || secret != "test-client-only" || req.Form.Has("client_id") || req.Form.Has("client_secret") || req.URL.RawQuery != "" {
+					t.Error("Basic credentials were not confined to their original header")
+				}
+			} else if req.Header.Get("Authorization") != "" || req.Form.Get("client_id") != "configured-client" || req.Form.Get("client_secret") != "test-client-only" {
+				t.Error("Post credential behavior changed")
 			}
 			_, _ = io.WriteString(w, `{"access_token":"test-access-only","refresh_token":"test-refresh-only","token_type":"Bearer","expires_in":60}`)
 		case "/identity":
@@ -86,7 +98,7 @@ func newAdapterFixtureForEncoding(t *testing.T, encoding oauth.OAuth2SubjectEnco
 	details := oauth.OAuth2UserInfoDetails{UserInfoEndpoint: server.URL + "/identity", SubjectClaim: "stable_id", SubjectEncoding: encoding, ProofLifetime: 10 * time.Second}
 	provider, err := oauth.NewSharedOAuth2UserInfoProvider(oauth.OAuth2UserInfoConfig{
 		ID: "configured-provider", Version: 9, Issuer: server.URL, AuthorizationEndpoint: server.URL + "/authorize", TokenEndpoint: server.URL + "/token", ClientID: "configured-client",
-		UserInfoEndpoint: details.UserInfoEndpoint, RedirectURI: redirect.String(), ClientSecret: []byte("test-client-only"), ClientAuthentication: oauth.ClientSecretPost,
+		UserInfoEndpoint: details.UserInfoEndpoint, RedirectURI: redirect.String(), ClientSecret: []byte("test-client-only"), ClientAuthentication: authentication,
 		Scopes: []string{"identity", "email"}, SubjectClaim: details.SubjectClaim, SubjectEncoding: details.SubjectEncoding, ProofLifetime: details.ProofLifetime, HTTPClient: server.Client(), Clock: protocolClock{now},
 	}, nil)
 	if err != nil {
@@ -149,6 +161,16 @@ func (f *adapterFixture) body(issuer string) *countedBody {
 
 func TestAdapterStartAndCompleteUseOriginalSSOAuthority(t *testing.T) {
 	f := newAdapterFixture(t)
+	proveAdapterStartAndComplete(t, f)
+}
+
+func TestAdapterBasicStartAndCompleteUseOriginalSSOAuthority(t *testing.T) {
+	f := newAdapterFixtureForAuthentication(t, oauth.OAuth2StringSubject, oauth.ClientSecretBasic)
+	proveAdapterStartAndComplete(t, f)
+}
+
+func proveAdapterStartAndComplete(t *testing.T, f *adapterFixture) {
+	t.Helper()
 	svc, err := oauth2.New(f.config)
 	if err != nil {
 		t.Fatal(err)

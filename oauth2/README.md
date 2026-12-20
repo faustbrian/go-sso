@@ -7,6 +7,13 @@ exact RFC 9207 issuer on a shared callback. A separate configured HTTPS
 identity endpoint provides the stable subject; an access token is not proof
 of identity.
 
+The shared profile supports an explicit `oauth.ClientSecretBasic` or
+`oauth.ClientSecretPost` selection. Basic form-escapes each credential as
+required by [RFC 6749 section 2.3.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.3.1)
+and sends them only in the token request's Authorization header. There is no
+automatic fallback. The native coordinator must select the same method as its
+installed provider metadata; the original Post installation default is unchanged.
+
 ## Compose with an SSO coordinator
 
 1. Build `Config` from the coordinator's original transaction, enabled
