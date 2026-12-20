@@ -150,16 +150,60 @@ type DomainChallengeStore interface {
 
 // DomainProofRequest is immutable issued challenge custody. Zero is invalid.
 // Getters expose non-authoritative observation inputs only, never the capability.
-type DomainProofRequest struct{ record ChallengeRecord }
+type DomainProofRequest struct {
+	record ChallengeRecord
+	issued IssuedDomainProofSpec
+	native bool
+}
 
-func (r DomainProofRequest) Claim() organization.DomainClaim { return r.record.Claim }
-func (r DomainProofRequest) Method() DomainProofMethod       { return r.record.Method }
-func (r DomainProofRequest) Purpose() string                 { return r.record.Purpose }
-func (r DomainProofRequest) ChallengeDigest() string         { return r.record.ChallengeDigest }
-func (r DomainProofRequest) IssuedAt() time.Time             { return r.record.IssuedAt }
-func (r DomainProofRequest) ExpiresAt() time.Time            { return r.record.ExpiresAt }
-func (r DomainProofRequest) CommandID() identity.CommandID   { return r.record.CommandID }
-func (r DomainProofRequest) Validate() error                 { return r.record.Validate() }
+func (r DomainProofRequest) Claim() organization.DomainClaim {
+	if r.native {
+		return r.issued.Claim
+	}
+	return r.record.Claim
+}
+func (r DomainProofRequest) Method() DomainProofMethod {
+	if r.native {
+		return r.issued.Method
+	}
+	return r.record.Method
+}
+func (r DomainProofRequest) Purpose() string {
+	if r.native {
+		return domainPurpose
+	}
+	return r.record.Purpose
+}
+func (r DomainProofRequest) ChallengeDigest() string {
+	if r.native {
+		return r.issued.ChallengeDigest
+	}
+	return r.record.ChallengeDigest
+}
+func (r DomainProofRequest) IssuedAt() time.Time {
+	if r.native {
+		return r.issued.IssuedAt
+	}
+	return r.record.IssuedAt
+}
+func (r DomainProofRequest) ExpiresAt() time.Time {
+	if r.native {
+		return r.issued.ExpiresAt
+	}
+	return r.record.ExpiresAt
+}
+func (r DomainProofRequest) CommandID() identity.CommandID {
+	if r.native {
+		return r.issued.CommandID
+	}
+	return r.record.CommandID
+}
+func (r DomainProofRequest) Validate() error {
+	if r.native {
+		return r.issued.validate()
+	}
+	return r.record.Validate()
+}
 func (DomainProofRequest) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.DomainProofRequest(redacted)"))
 }

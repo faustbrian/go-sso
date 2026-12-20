@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Define safe initial native domain challenge, publication and keyed verification
+  projections with an optional exact installed provider/version binding.
+
 - Allow static enterprise OAuth2 registration to pin client-secret Basic
   authentication. Omitted selection retains the original Post profile.
 
