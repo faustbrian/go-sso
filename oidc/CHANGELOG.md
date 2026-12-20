@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add explicitly configured same-subject JSON UserInfo for absent mapped
+  scalars, preserving signed observations, original token custody and deadlines.
+  Unknown fields, conflicts and unavailable responses fail before handoff.
+
 - Add opt-in correlated RP logout provider-error categories without retaining
   provider-controlled text or changing aggregate logout outcomes. Native state
   admission, consumption and local revocation remain with the coordinator.

@@ -83,7 +83,7 @@ func validClaimName(name string) bool {
 	return true
 }
 
-func (s *Service) projectAssertion(exchange oauth.ExchangeResult) (sso.ProtocolAssertion, error) {
+func (s *Service) projectAssertion(exchange oauth.ExchangeResult, userInfo map[string]userInfoObservation) (sso.ProtocolAssertion, error) {
 	id, tx := exchange.Identity, s.cfg.Transaction
 	if id.ProviderID() != s.cfg.Profile.ID || id.Issuer() != s.cfg.Profile.Issuer {
 		return sso.ProtocolAssertion{}, sso.ErrInvalidInput
@@ -100,32 +100,52 @@ func (s *Service) projectAssertion(exchange oauth.ExchangeResult) (sso.ProtocolA
 	// Policy-only observations remain on the original ProviderIdentity; they
 	// must not acquire attribute-mapping authority in the protocol assertion.
 	claims = claims[:s.mappedClaimCount]
+	values := make([]userInfoObservation, len(claims))
+	sources := make([]sso.AttributeSource, len(claims))
+	for i, claim := range claims {
+		text, _ := claim.StringValue()
+		flag, _ := claim.BoolValue()
+		values[i] = userInfoObservation{kind: claim.Kind(), text: text, flag: flag}
+		sources[i] = sso.AttributeSourceOIDCIDToken
+		observed, present := userInfo[claim.Name()]
+		if !present {
+			continue
+		}
+		if claim.Kind() == oauth.OIDCClaimAbsent {
+			values[i], sources[i] = observed, sso.AttributeSourceOIDCUserInfo
+			continue
+		}
+		if values[i] != observed {
+			return sso.ProtocolAssertion{}, sso.ErrForbidden
+		}
+	}
 	provenance := sso.AttributeProvenance{
 		ProviderID: sso.ProviderID(tx.ProviderID), ProviderProfileVersion: tx.ProviderVersion,
 		Issuer: id.Issuer(), Source: sso.AttributeSourceOIDCIDToken,
 	}
 	verifiedEmail := false
-	for _, claim := range claims {
+	for i, claim := range claims {
 		if claim.Name() == s.mapping.VerifiedEmailClaim {
-			verifiedEmail, _ = claim.BoolValue()
+			verifiedEmail = values[i].kind == oauth.OIDCClaimBool && values[i].flag
 		}
 	}
 	attributes := make([]sso.VerifiedAttribute, len(claims))
 	for i, claim := range claims {
 		spec := sso.VerifiedAttributeSpec{Name: claim.Name(), Provenance: provenance}
-		switch claim.Kind() {
+		spec.Provenance.Source = sources[i]
+		switch values[i].kind {
 		case oauth.OIDCClaimAbsent:
 			spec.Presence = sso.AttributeAbsent
 		case oauth.OIDCClaimNull:
 			spec.Presence = sso.AttributeNull
 		case oauth.OIDCClaimString:
-			value, _ := claim.StringValue()
+			value := values[i].text
 			spec.Presence, spec.StringValue = sso.AttributeValue, &value
 			if claim.Name() == s.mapping.EmailClaim && verifiedEmail && value != "" {
 				spec.Verified, spec.Authoritative = true, true
 			}
 		case oauth.OIDCClaimBool:
-			value, _ := claim.BoolValue()
+			value := values[i].flag
 			spec.Presence, spec.BooleanValue = sso.AttributeValue, &value
 		default:
 			return sso.ProtocolAssertion{}, sso.ErrInvalidInput
@@ -139,5 +159,6 @@ func (s *Service) projectAssertion(exchange oauth.ExchangeResult) (sso.ProtocolA
 	return sso.NewProtocolAssertion(sso.ProtocolAssertion{
 		ProviderID: sso.ProviderID(tx.ProviderID), OrganizationID: tx.OrganizationID, ProviderSubject: id.Subject(),
 		ProviderProfileVersion: tx.ProviderVersion, MappingVersion: tx.MappingVersion, Attributes: attributes,
+		OIDCUserInfo: s.cfg.UserInfo,
 	})
 }

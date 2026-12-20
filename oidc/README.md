@@ -47,9 +47,40 @@ Trusted native policies can request additional scalar observations via
 identity in the token hook and do not widen the mapped assertion.
 
 This module does not own HTTP routes, durable reservation or token storage,
-provider discovery, UserInfo, local account or session policy, or provider
+local account or session policy, or provider
 token refresh/revocation. Native PostgreSQL and Reference can opt in to this
 sign-in adapter. It does not perform provider logout itself.
+
+## Optional mapped UserInfo
+
+Zero `Config.UserInfo` keeps the original signed-ID-token-only behavior. To
+select UserInfo, construct `sso.NewOIDCUserInfoPolicy` with an exact same-issuer
+HTTPS origin endpoint, method `GET`, and one to three exact mapped scalar names.
+Only email, verification and display-name mappings are eligible, never `sub`,
+`AdditionalClaims`, JIT or role policy. The native static login profile retains
+this policy in the original encrypted start and configuration digest; changed
+current policy refuses completion rather than substituting today's selection.
+Select the callback adapter explicitly; native ID-token-only fallback is denied
+for a configured UserInfo login.
+
+After the signed ID token is validated, the adapter borrows its access token for
+one authenticated GET through the existing configured transport. It follows no
+redirects, sends no ambient cookies, and reuses the original response/deadline
+budget with a 16 KiB document ceiling. The closed JSON response must contain the
+exact signed `sub` and only configured scalar names. Unknown or duplicate names,
+invalid types, unavailable responses and subject mismatch fail closed before
+token handoff. This finite profile accepts JSON only, not signed/encrypted
+UserInfo responses or endpoint discovery.
+
+Only absent ID-token mapped observations can be filled. Returned present values
+must match original null, false, empty or scalar values exactly; conflicting
+values deny. Filled attributes retain `AttributeSourceOIDCUserInfo`; original
+signed observations and policy-only claims remain unchanged in `Identity`.
+The assertion carries the original `OIDCUserInfo` configuration selection;
+native custody checks it exactly. Only that explicit same-issuer OIDC source
+pair may coexist; default, SAML and OAuth2 source separation is unchanged.
+Failures after exchange require original-command reconciliation, never resending
+the authorization code. Subject comparison follows [OIDC Core section 5.3.2](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse).
 
 ## Registration metadata discovery
 

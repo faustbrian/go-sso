@@ -46,6 +46,8 @@ github.com/faustbrian/go-secret-envelope/v2 v2.0.1 h1:1GHj2WZhKZihdhlbsU12o7T5ka
 github.com/faustbrian/go-secret-envelope/v2 v2.0.1/go.mod h1:X8VgGx/HsaHif3pNbS6A35sYg3SzF1+8A1YIZMd6Lnw=
 github.com/faustbrian/go-sso v0.0.0-20261212172729-ce3b393708a2 h1:gnfg/9hje0+LxXpZ28XrGlUWV/VCo14h8rM4T22RvRk=
 github.com/faustbrian/go-sso v0.0.0-20261212172729-ce3b393708a2/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
+github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a h1:qqmxNXse5q2RuxixlF3RZrUCxd+39OXp8kA65yNjLTQ=
+github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a/go.mod h1:MBL3zZvF+cxTR5uqZJvvhhict1eiE6fj3I9bJ7ysUto=
 github.com/go-jose/go-jose/v4 v4.1.6 h1:sNRkftxFJxwsILiQukqp5z83QBSmntVwmgRY7AqBDO4=
 github.com/go-jose/go-jose/v4 v4.1.6/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=

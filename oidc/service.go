@@ -81,11 +81,14 @@ type Config struct {
 	// Zero preserves the ordinary authorization URL; construction validates
 	// options, and the service retains its own immutable value copy.
 	AuthorizationOptions oauth.OIDCAuthorizationOptions
-	CapabilityExpiresAt  time.Time
-	Clock                oauth.Clock
-	HTTPClient           *http.Client
-	KeySet               oauth.SigningKeySet
-	Callback             *CallbackCustody
+	// UserInfo is trusted optional mapped-claim policy. Zero retains signed
+	// ID-token-only behavior; callers cannot select an endpoint at completion.
+	UserInfo            sso.OIDCUserInfoPolicy
+	CapabilityExpiresAt time.Time
+	Clock               oauth.Clock
+	HTTPClient          *http.Client
+	KeySet              oauth.SigningKeySet
+	Callback            *CallbackCustody
 }
 
 // Service implements the selected command-scoped OIDC protocol. It neither
@@ -120,6 +123,12 @@ func New(cfg Config) (*Service, error) {
 	names, err := selectedClaims(mapping)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.UserInfo.ValidateIssuer(profile.Issuer) != nil || cfg.UserInfo.ValidateMapping(mapping) != nil {
+		return nil, sso.ErrInvalidInput
+	}
+	if cfg.UserInfo.Enabled() && cfg.Callback != nil && (cfg.HTTPClient == nil || cfg.HTTPClient.Transport == nil) {
+		return nil, sso.ErrInvalidInput
 	}
 	claims, err := mergeClaimNames(names, cfg.AdditionalClaims)
 	if err != nil {
@@ -240,7 +249,11 @@ func (s *Service) completeParsed(ctx context.Context, parsed oauth.QueryCallback
 	if err != nil {
 		return sso.ProtocolAssertion{}, err
 	}
-	return s.handoff(ctx, result)
+	observations, err := s.fetchUserInfo(ctx, result)
+	if err != nil {
+		return sso.ProtocolAssertion{}, ErrExchangeUnsettled
+	}
+	return s.handoff(ctx, result, observations)
 }
 
 func (s *Service) admittedAt(now time.Time) bool {
@@ -364,7 +377,7 @@ func (s *Service) provider(secret []byte) (*oauth.OIDCProvider, error) {
 	return oauth.NewOIDCProviderWithClaims(cfg, oauth.OIDCClaimProjectionConfig{Names: s.claims})
 }
 
-func (s *Service) handoff(ctx context.Context, result oauth.ExchangeResult) (sso.ProtocolAssertion, error) {
+func (s *Service) handoff(ctx context.Context, result oauth.ExchangeResult, userInfo map[string]userInfoObservation) (sso.ProtocolAssertion, error) {
 	at := s.cfg.Clock.Now()
 	id := result.Identity
 	expires := s.cfg.Callback.ValidUntil
@@ -374,7 +387,7 @@ func (s *Service) handoff(ctx context.Context, result oauth.ExchangeResult) (sso
 	if ctx.Err() != nil || !s.admittedAt(at) || !at.Before(expires) {
 		return sso.ProtocolAssertion{}, ErrExchangeUnsettled
 	}
-	assertion, err := s.projectAssertion(result)
+	assertion, err := s.projectAssertion(result, userInfo)
 	if err != nil {
 		return sso.ProtocolAssertion{}, ErrExchangeUnsettled
 	}
