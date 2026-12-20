@@ -47,8 +47,6 @@ func (p *domainChallengeIssuer) PrepareSSODomainChallengeConsumption(ctx context
 	if err != nil {
 		return kernel.CapabilityPlan{}, sso.ErrForbidden
 	}
-	defer func() {
-		_ = proof.Transfer(context.Background(), func(context.Context, []byte) error { return nil })
-	}()
+	defer proof.Destroy()
 	return p.crypto.Issuer.PrepareSSODomainChallengeConsumption(bounded, consuming, proof, prepared.Native.Plan.native().Grants[0].ReplayKeyVersion, selected)
 }

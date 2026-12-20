@@ -11,7 +11,7 @@ require (
 	github.com/faustbrian/go-authorization/v3 v3.1.0
 	github.com/faustbrian/go-authorization/v4 v4.0.1-0.20261129161619-ccea0014f4c4
 	github.com/faustbrian/go-capability/postgres/identity v0.0.0-20261220074931-be7d744c47db
-	github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220064427-add80efc27d3
+	github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220090830-f3d12263605d
 	github.com/faustbrian/go-clock v1.2.1
 	github.com/faustbrian/go-identifier/v2 v2.1.0
 	github.com/faustbrian/go-identity v0.0.0-20261220070641-d5178363bd45

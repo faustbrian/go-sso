@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Preserve wrapped domain-observation outcomes and closed enum denial, and
+  erase native proof custody without detaching caller cancellation.
+
 - Bind optional mapped OIDC UserInfo policy to original encrypted start custody
   and current static selection. Require the selected callback adapter, preserve
   distinct provenance, and keep JIT/role decisions signed-ID-token-only.

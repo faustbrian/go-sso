@@ -67,6 +67,8 @@ github.com/faustbrian/go-capability/v2 v2.1.0 h1:7ga7wRFNny/F1iSMapwlVBPHaAHvE6N
 github.com/faustbrian/go-capability/v2 v2.1.0/go.mod h1:ssUHOHCArf/XQ+xfzVOmiDsV3eTPJeS2hyFH5uhqIJE=
 github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220064427-add80efc27d3 h1:UNPZ2kq5VXKzi6x9ZcOH7OgvxiF+QWt4SV4WSaE/MxM=
 github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220064427-add80efc27d3/go.mod h1:ECVweLor2wbgqb6FREcnEjoHPR6mD1gO2GIFnB8kK/w=
+github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220090830-f3d12263605d h1:zwIXadJN99mPqhab7TqSuRnpiG++y/Dog/OrYDe4CFw=
+github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220090830-f3d12263605d/go.mod h1:ECVweLor2wbgqb6FREcnEjoHPR6mD1gO2GIFnB8kK/w=
 github.com/faustbrian/go-circuit-breaker v1.1.0 h1:naP2wxsYDSs0YFPsKckrL7xq/dHSlyMel2f6uzGnjsM=
 github.com/faustbrian/go-circuit-breaker v1.1.0/go.mod h1:Mf7ob9yMmEnsrw7t2mnYkgmRqyXAgPiH3eovU3IJTyQ=
 github.com/faustbrian/go-cli v1.1.1 h1:TPLVSpVvBOy/wmVCogS5nFZTduigG4+DyMloXCXcG1M=

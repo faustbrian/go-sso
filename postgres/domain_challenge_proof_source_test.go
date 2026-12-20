@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -50,17 +51,55 @@ func TestDomainNativeProofObservationBindsGenerationAndDeniesMismatch(t *testing
 	if err != nil || !observed.Verified || observed.Claim != claim {
 		t.Fatal("matching publication did not yield bounded observation", err)
 	}
-	class = sso.DomainObservedMismatch
-	if _, err := source.ObserveDomain(t.Context(), claim); !errors.Is(err, organization.ErrForbidden) {
-		t.Fatal("wrong publication accepted", err)
-	}
-	class = sso.DomainObservedTimeout
-	if _, err := source.ObserveDomain(t.Context(), claim); !errors.Is(err, organization.ErrUnavailable) {
-		t.Fatal("unavailable DNS returned ownership", err)
+	for _, denial := range []struct {
+		classification sso.DomainObservationClass
+		want           error
+	}{
+		{sso.DomainObservedMismatch, organization.ErrForbidden},
+		{sso.DomainObservedNXDOMAIN, organization.ErrForbidden},
+		{sso.DomainObservedNoData, organization.ErrForbidden},
+		{sso.DomainObservedServerFailure, organization.ErrUnavailable},
+		{sso.DomainObservedTimeout, organization.ErrUnavailable},
+		{sso.DomainObservedTruncated, organization.ErrUnavailable},
+		{sso.DomainObservedMalformed, organization.ErrUnavailable},
+	} {
+		class = denial.classification
+		observed, err := source.ObserveDomain(t.Context(), claim)
+		if !errors.Is(err, denial.want) || observed != (organization.DomainObservation{}) {
+			t.Fatal("nonmatching publication returned ownership or lost its typed denial", class, err)
+		}
 	}
 	foreign := claim
 	foreign.Version++
-	if _, err := source.ObserveDomain(t.Context(), foreign); !errors.Is(err, organization.ErrForbidden) || calls != 3 {
+	if _, err := source.ObserveDomain(t.Context(), foreign); !errors.Is(err, organization.ErrForbidden) || calls != 8 {
 		t.Fatal("stale claim reached network", err)
+	}
+}
+
+func TestDomainNativeWrappedObservationFailuresRetainTypedOutcome(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		cause error
+		want  error
+	}{
+		{"canceled", context.Canceled, context.Canceled},
+		{"deadline", context.DeadlineExceeded, context.DeadlineExceeded},
+		{"invalid", sso.ErrInvalidInput, organization.ErrInvalidInput},
+		{"forbidden", sso.ErrForbidden, organization.ErrForbidden},
+		{"conflict", sso.ErrConflict, organization.ErrConflict},
+		{"throttled", sso.ErrThrottled, organization.ErrLimit},
+		{"unavailable", sso.ErrUnavailable, organization.ErrUnavailable},
+		{"unknown", errors.New("observation failed"), organization.ErrUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			wrapped := fmt.Errorf("selected domain observation: %w", test.cause)
+			got := nativeDomainObservationError(wrapped)
+			if !errors.Is(got, test.want) {
+				t.Fatal("wrapped observation lost its original typed outcome", got)
+			}
+			if (errors.Is(test.cause, context.Canceled) || errors.Is(test.cause, context.DeadlineExceeded)) && !errors.Is(got, wrapped) {
+				t.Fatal("caller cancellation context was replaced", got)
+			}
+		})
 	}
 }

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"strconv"
 
 	identity "github.com/faustbrian/go-identity"
@@ -82,22 +83,24 @@ func (s *nativeDomainProofSource) ObserveDomain(ctx context.Context, claim organ
 		return organization.DomainObservation{Claim: claim, Method: method, ObservedAt: observed.ObservedAt(), ExpiresAt: observed.ExpiresAt(), Verified: true}, nil
 	case sso.DomainObservedMismatch, sso.DomainObservedNXDOMAIN, sso.DomainObservedNoData:
 		return organization.DomainObservation{}, organization.ErrForbidden
+	case sso.DomainObservedServerFailure, sso.DomainObservedTimeout, sso.DomainObservedTruncated, sso.DomainObservedMalformed:
+		return organization.DomainObservation{}, organization.ErrUnavailable
 	default:
 		return organization.DomainObservation{}, organization.ErrUnavailable
 	}
 }
 
 func nativeDomainObservationError(err error) error {
-	switch err {
-	case context.Canceled, context.DeadlineExceeded:
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
-	case sso.ErrInvalidInput:
+	case errors.Is(err, sso.ErrInvalidInput):
 		return organization.ErrInvalidInput
-	case sso.ErrForbidden:
+	case errors.Is(err, sso.ErrForbidden):
 		return organization.ErrForbidden
-	case sso.ErrConflict:
+	case errors.Is(err, sso.ErrConflict):
 		return organization.ErrConflict
-	case sso.ErrThrottled:
+	case errors.Is(err, sso.ErrThrottled):
 		return organization.ErrLimit
 	default:
 		return organization.ErrUnavailable
