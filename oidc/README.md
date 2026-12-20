@@ -93,6 +93,23 @@ and returns validated static locations. It neither registers or enables a
 provider nor owns retry or storage. Existing static configurations need no
 discovery.
 
+`NewRegistrationMetadataCache` optionally wraps that trusted resolver for one
+exact approved issuer/source pair. The catalog TTL is one hour by default, with
+explicit values limited to five minutes through 24 hours. Unselected fetchers
+remain uncached. The wrapper retains at most one validated endpoint snapshot;
+cache hits never extend its original expiry. At expiry a caller performs one
+bounded synchronous refresh, shared with concurrent callers. Failure returns no
+stale snapshot, does not cache errors, and does not automatically retry. A later
+distinct call may resolve again. Waiting callers have their own cancellation
+and five-second maximum budget; the resolver must honor its leader's context.
+
+The cache starts no goroutines and holds no lock during resolution or clock
+callbacks. It neither owns an HTTP client nor changes the selected resolver's
+public-only egress, TLS or exact-issuer validation. It caches configuration, not
+signing keys, key validity, provider enablement or native command results.
+Authorization and once-across-retry metadata custody remain with SSO; a cache
+hit does not admit a registration or refresh previously persisted configuration.
+
 ## RP-initiated logout wire support
 
 `NewRPLogoutProfile` selects an explicit HTTPS provider logout endpoint,

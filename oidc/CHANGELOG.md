@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in single-pair discovery metadata caching with bounded TTL, shared
+  synchronous refresh and no stale or failed-result fallback. Existing fetcher
+  transport policy and native registration/retry authority remain unchanged.
+
 - Add explicitly configured same-subject JSON UserInfo for absent mapped
   scalars, preserving signed observations, original token custody and deadlines.
   Unknown fields, conflicts and unavailable responses fail before handoff.
