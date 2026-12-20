@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add immutable, opt-in exact authentication-context matching for both login
+  profiles. Expose the signed class reference without inferring local factors,
+  authentication strength or freshness; defaults and replay ownership remain
+  unchanged.
+
 - Accept multiple signed audience values and audience restrictions in both
   login profiles when every restriction permits the exact configured SP
   entity ID. Preserve the existing signature, XML, binding and expiry checks.

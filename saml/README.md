@@ -126,6 +126,22 @@ stay distinct; the caller's versioned role policy decides what they mean.
 `AssertionIssuedAt` on either verified result returns the signed Assertion
 timestamp, not the enclosing Response time or the local read clock.
 
+Use `profile.WithAuthenticationContext(requiredClassRef)` to require one exact
+signed `AuthnContextClassRef` from the accepted Assertion. Both SP and
+IdP-initiated verifiers support this explicit opt-in; the original verifier
+remains unchanged. The configured reference must be an absolute URI of at most
+2048 bytes with no whitespace or control characters. Missing, ambiguous or
+different classes are denied. No normalization, class ordering, local MFA or
+freshness inference is applied. Without selection the existing validation
+behavior is unchanged. `AuthenticationContextClassRef()` returns the exact
+authenticated observation on either verified result, never on a denied result.
+See SAML Core §2.7.2.2 and the executable
+[`WithAuthenticationContext` example](authentication_context_example_test.go).
+When using `SPProtocolAdapter`, install the selected verifier as its
+`ResponseProfile` before construction; `CompleteVerified` enforces that policy
+and returns the same observation without consuming replay IDs or issuing a
+session.
+
 For a coordinator using `sso.ProtocolAdapter`, construct `NewSPProtocolAdapter`
 with the original bound `LoginTransaction`, AuthnRequest, capability deadline,
 signer, and matching Redirect and mapped POST profiles. After admitting the

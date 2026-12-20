@@ -65,6 +65,10 @@ func (p POSTResponseProfile) bindAssertion(assertion *xdm.Node, binding postResp
 	if !ok {
 		return verifiedPOSTResponseData{}, false
 	}
+	authenticationContext, ok := p.bindAuthenticationContext(parts[4])
+	if !ok {
+		return verifiedPOSTResponseData{}, false
+	}
 	validUntil := earlierSAMLTime(localCutoff, assertionExpiry.Add(p.skew))
 	validUntil = earlierSAMLTime(validUntil, confirmationExpiry.Add(p.skew))
 	if !remoteExpiry.IsZero() {
@@ -79,6 +83,7 @@ func (p POSTResponseProfile) bindAssertion(assertion *xdm.Node, binding postResp
 			SessionIndex: remoteSessionIndex, AssertionExpiresAt: assertionExpiry, ValidUntil: validUntil,
 		},
 		assertionIssuedAt: assertionIssuedAt, nameQualifier: subject.nameQualifier, spNameQualifier: subject.spNameQualifier,
+		authenticationContext: authenticationContext,
 	}
 	if p.mapping != nil {
 		mapped, err := p.mapping.project(subject.value, parts[5:])
@@ -222,16 +227,23 @@ func (p POSTResponseProfile) bindAuthnStatement(n *xdm.Node, now time.Time) (str
 			return "", time.Time{}, false
 		}
 	}
+	return sessionIndex, expiry, true
+}
+
+func (p POSTResponseProfile) bindAuthenticationContext(n *xdm.Node) (string, bool) {
 	children, ok := samlElementChildren(n, 1)
 	if !ok || len(children) != 1 || !samlElement(children[0], samlAssertionNS, "AuthnContext") || children[0].NumAttrs() != 0 {
-		return "", time.Time{}, false
+		return "", false
 	}
 	refs, ok := samlElementChildren(children[0], 1)
 	if !ok || len(refs) != 1 || !samlElement(refs[0], samlAssertionNS, "AuthnContextClassRef") || refs[0].NumAttrs() != 0 {
-		return "", time.Time{}, false
+		return "", false
 	}
-	_, ok = samlSimpleText(refs[0], maximumEndpointBytes)
-	return sessionIndex, expiry, ok
+	classRef, ok := samlSimpleText(refs[0], maximumEndpointBytes)
+	if !ok || p.authenticationContext != "" && classRef != p.authenticationContext {
+		return "", false
+	}
+	return classRef, true
 }
 
 func (b postResponseBinding) matchesRequest(n *xdm.Node, otherAttrs int) bool {

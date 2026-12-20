@@ -52,10 +52,11 @@ type pinnedSAMLCertificate struct {
 // It owns only static verification inputs and is safe for concurrent use.
 // It cannot select a provider, reserve replay IDs or issue a login. Zero denies.
 type POSTResponseProfile struct {
-	sp, idp, acs string
-	signing      []pinnedSAMLCertificate
-	skew         time.Duration
-	mapping      *postAssertionMapping
+	sp, idp, acs          string
+	signing               []pinnedSAMLCertificate
+	skew                  time.Duration
+	mapping               *postAssertionMapping
+	authenticationContext string
 }
 
 // NewPOSTResponseProfile validates exact identities and copies the approved
@@ -140,6 +141,7 @@ type verifiedPOSTResponseData struct {
 	assertionIssuedAt              time.Time
 	nameQualifier, spNameQualifier string
 	assertion                      *sso.ProtocolAssertion
+	authenticationContext          string
 }
 
 // Evidence explicitly returns the detached identity fields and replay set.
