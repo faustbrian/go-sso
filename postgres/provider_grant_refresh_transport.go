@@ -97,7 +97,7 @@ func (s *ProviderLoginService) prepareProviderGrantRefresh(ctx context.Context, 
 			return err
 		}
 		return s.borrowStoredOAuth2Tokens(ctx, binding, ciphertext, func(ctx context.Context, _, priorRefresh []byte) error {
-			custody, err := oauth.NewRefreshToken(priorRefresh, provider.Profile(), binding.GrantedScopes)
+			custody, err := oauth.NewSharedOAuth2RefreshToken(priorRefresh, provider.Profile(), binding.GrantedScopes)
 			if err != nil {
 				return identity.ForbiddenError{}
 			}

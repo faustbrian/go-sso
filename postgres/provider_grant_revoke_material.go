@@ -141,12 +141,16 @@ func (s *ProviderLoginService) withInstalledOAuth2GrantProvider(ctx context.Cont
 // transaction, PKCE custody, route proof or expired callback reservation.
 func providerGrantRevocationProfileInput(binding providerLoginStoredTokenBinding, selected StaticOAuth2LoginProfile, transport StaticOAuth2CompletionProfile) (providerLoginStartInput, error) {
 	base := transport.Profile.Profile
+	// This explicit shared profile admits only Post or Basic. The authenticated
+	// installed configuration still selects the exact method in
+	// validateProviderOAuth2ExchangeProfile before any credential is borrowed.
+	sharedClientAuthentication := base.ClientAuthentication == oauth.ClientSecretPost || base.ClientAuthentication == oauth.ClientSecretBasic
 	namespace, err := SSOOAuth2AccountProviderNamespace(selected.OrganizationID, selected.ProviderID)
 	if err != nil || binding.Account.Provider != namespace || binding.Organization != string(selected.OrganizationID) || binding.Provider != string(selected.ProviderID) ||
 		binding.ProviderVersion != selected.ProviderVersion || binding.CredentialGeneration != selected.CredentialGeneration || binding.MappingVersion != selected.MappingVersion ||
 		transport.OrganizationID != selected.OrganizationID || transport.ProviderID != selected.ProviderID || base.ID != strings.ReplaceAll(namespace, ".", "-") ||
 		base.Version != binding.ProviderVersion || base.Issuer != binding.Account.Issuer || base.ClientID != selected.ClientID || base.RedirectURI != selected.ProtocolRedirectURI ||
-		base.ClientAuthentication != oauth.ClientSecretPost || !slices.Equal(base.Scopes, selected.Scopes) || !slices.Equal(selected.Scopes, binding.RequestedScopes) {
+		!sharedClientAuthentication || !slices.Equal(base.Scopes, selected.Scopes) || !slices.Equal(selected.Scopes, binding.RequestedScopes) {
 		return providerLoginStartInput{}, identity.ForbiddenError{}
 	}
 	return providerLoginStartInput{

@@ -65,7 +65,7 @@ func (s *ProviderLoginService) revokeProviderGrant(ctx context.Context, binding 
 	defer cancel()
 	var outcome providerGrantRevocationOutcome
 	err = s.borrowStoredOAuth2Tokens(ctx, binding, ciphertext, func(ctx context.Context, _ []byte, refresh []byte) error {
-		custody, err := oauth.NewRefreshToken(refresh, profile, binding.GrantedScopes)
+		custody, err := oauth.NewSharedOAuth2RefreshToken(refresh, profile, binding.GrantedScopes)
 		if err != nil {
 			return identity.ForbiddenError{}
 		}

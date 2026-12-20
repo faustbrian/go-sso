@@ -17,12 +17,12 @@ require (
 	github.com/faustbrian/go-identity v0.0.0-20261220070641-d5178363bd45
 	github.com/faustbrian/go-identity/email v0.0.0-20261130091526-b13c306ed19c
 	github.com/faustbrian/go-identity/mfa/postgres v0.0.0-20261213084618-08aca6beb4d1
-	github.com/faustbrian/go-identity/oauth v0.0.0-20261220055602-1f411e93a1a8
+	github.com/faustbrian/go-identity/oauth v0.0.0-20261220090203-44f30798dba0
 	github.com/faustbrian/go-identity/password/postgres v0.0.0-20261130100526-40c4f1038ccf
 	github.com/faustbrian/go-identity/postgres v0.0.0-20261220074700-10cff8c7ecb7
 	github.com/faustbrian/go-identity/risk v0.0.0-20261220060228-0938c5bf38b8
 	github.com/faustbrian/go-identity/risk/postgres v0.0.0-20261217012313-272ea2ddc63f
-	github.com/faustbrian/go-identity/session v0.0.0-20261215174529-d1d917cc5cb0
+	github.com/faustbrian/go-identity/session v0.0.0-20261220051623-b2cb5e778c8c
 	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261215182704-c6a88494a956
 	github.com/faustbrian/go-identity/session/valkey v0.0.0-20261130022610-bd61ce6a057a
 	github.com/faustbrian/go-migrations/v3 v3.2.2

@@ -99,13 +99,15 @@ func newNativeOAuth2JourneyFixture(t *testing.T, mode string, traces ...*provide
 
 func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory ssopg.OAuth2ProtocolAdapterFactory, traces ...*providerTrace) nativeOAuth2JourneyFixture {
 	t.Helper()
+	basic := strings.HasPrefix(mode, "basic-")
+	mode = strings.TrimPrefix(mode, "basic-")
 	var revocation url.URL
 	if strings.HasPrefix(mode, "restorable-vault-revoke") || strings.HasPrefix(mode, "restorable-vault-refresh") {
 		revocation = url.URL{Scheme: "https", Host: "provider.example.com", Path: "/revoke"}
 	}
 	authentication := oauth.ClientSecretPost
 	var installedAuthentication sso.OAuthClientAuthentication
-	if strings.HasPrefix(mode, "basic-") {
+	if basic {
 		authentication = oauth.ClientSecretBasic
 		installedAuthentication = sso.OAuthClientSecretBasic
 	}
@@ -173,8 +175,7 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 				if mode == nativeOAuth2NarrowRotatedMode && send == 2 {
 					expected = nativeOAuth2RotatedRefresh
 				}
-				if r.PostForm.Get("refresh_token") != expected || r.PostForm.Get("client_id") != x.profile.ClientID ||
-					r.PostForm.Get("client_secret") != strings.Repeat("9", 32) || r.PostForm.Has("code") {
+				if r.PostForm.Get("refresh_token") != expected || !nativeOAuth2JourneyGrantClientMatches(r, authentication, x.profile.ClientID) || r.PostForm.Has("code") {
 					t.Error("refresh did not use the exact stored grant and installed client")
 					http.Error(w, "invalid request", http.StatusBadRequest)
 					return
@@ -256,7 +257,7 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 				_ = json.NewEncoder(w).Encode(map[string]any{"error": "temporarily_unavailable"})
 				return
 			}
-			if mode == "basic-invalid-client" {
+			if basic && mode == "invalid-client" {
 				w.WriteHeader(http.StatusUnauthorized)
 				_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_client"})
 				return
@@ -293,7 +294,7 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 			}
 			if r.Method != http.MethodPost || r.Host != "provider.example.com" || r.ParseForm() != nil ||
 				r.PostForm.Get("token") != expected || r.PostForm.Get("token_type_hint") != "refresh_token" ||
-				r.PostForm.Get("client_id") != x.profile.ClientID || r.PostForm.Get("client_secret") != strings.Repeat("9", 32) {
+				!nativeOAuth2JourneyGrantClientMatches(r, authentication, x.profile.ClientID) {
 				t.Error("revocation did not use the exact provider and original refresh custody")
 				http.Error(w, "invalid request", http.StatusBadRequest)
 				return

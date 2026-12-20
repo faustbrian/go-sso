@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Admit already-installed shared OAuth2 Basic grant refresh/revocation through
+  existing native custody. Keep exact encrypted metadata method equality, Post
+  defaults, serialization, replay and unknown-outcome fences unchanged.
+
 - Preserve wrapped domain-observation outcomes and closed enum denial, and
   erase native proof custody without detaching caller cancellation.
 
