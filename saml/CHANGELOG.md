@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select an immutable closed NameID-format policy for SP and IdP login without
+  rewriting the signed subject. Default emailAddress/persistent admission stays
+  unchanged; selected policy serialization preserves its exact allowlist.
+
 - Add immutable, opt-in exact authentication-context matching for both login
   profiles. Expose the signed class reference without inferring local factors,
   authentication strength or freshness; defaults and replay ownership remain

@@ -146,7 +146,7 @@ func (p POSTResponseProfile) bindSubject(n *xdm.Node, binding postResponseBindin
 	}
 	name := children[0]
 	subject := samlNameID{format: samlAttr(name, "Format")}
-	if subject.format != samlPersistentNameID && subject.format != samlEmailNameID {
+	if !p.nameIDPolicy.Allows(subject.format) {
 		return samlNameID{}, time.Time{}, false
 	}
 	for i := range name.NumAttrs() {

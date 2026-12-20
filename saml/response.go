@@ -57,6 +57,7 @@ type POSTResponseProfile struct {
 	skew                  time.Duration
 	mapping               *postAssertionMapping
 	authenticationContext string
+	nameIDPolicy          NameIDFormatPolicy
 }
 
 // NewPOSTResponseProfile validates exact identities and copies the approved

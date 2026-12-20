@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -240,6 +241,7 @@ func idpResponseSigningFixture(t *testing.T) (*ecdsa.PrivateKey, []byte) {
 }
 
 type idpResponseFixture struct {
+	nameIDFormat                                                   string
 	responseID, assertionID                                        string
 	responseIssuer, assertionIssuer                                string
 	destination, recipient, audience                               string
@@ -280,6 +282,9 @@ func signedIDPResponseFixture(t *testing.T, key *ecdsa.PrivateKey, f idpResponse
 	assertionOpen := fmt.Sprintf(`<a:Assertion xmlns:a="urn:oasis:names:tc:SAML:2.0:assertion" ID="%s" IssueInstant="%s" Version="2.0">`, f.assertionID, f.assertionIssuedAt.Format(time.RFC3339Nano))
 	assertionIssuer := `<a:Issuer>` + f.assertionIssuer + `</a:Issuer>`
 	assertionContent := fmt.Sprintf(`<a:Subject><a:NameID Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"%s>member-042</a:NameID><a:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><a:SubjectConfirmationData%s%s NotOnOrAfter="2026-11-23T04:03:00Z" Recipient="%s"%s></a:SubjectConfirmationData></a:SubjectConfirmation></a:Subject><a:Conditions NotBefore="2026-11-23T04:00:00Z" NotOnOrAfter="%s"><a:AudienceRestriction><a:Audience>%s</a:Audience></a:AudienceRestriction></a:Conditions><a:AuthnStatement AuthnInstant="2026-11-23T03:59:00Z"%s>%s</a:AuthnStatement></a:Assertion>`, f.nameIDQualifiers, confirmationNamespace, f.confirmationCorrelation, f.recipient, f.qualifiedConfirmationCorrelation, f.conditionsExpiresAt.Format(time.RFC3339Nano), f.audience, f.sessionIndexAttribute, f.authenticationContextXML)
+	if f.nameIDFormat != "" {
+		assertionContent = strings.Replace(assertionContent, samlPersistentNameID, f.nameIDFormat, 1)
+	}
 	assertionSigner := key
 	if f.assertionSigner != nil {
 		assertionSigner = f.assertionSigner
