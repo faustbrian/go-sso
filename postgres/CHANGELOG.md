@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add native generation-bound SSO domain-challenge issuance preparation,
+  encrypted custody and exact organization claim fencing. No serving or proof
+  consumption profile is selected by this change.
+
 - Persist explicit enterprise OAuth2 client authentication with the installed
   provider version and reject a transport method mismatch before exchange.
   Existing configurations retain Post; generic updates preserve the selection.
