@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Allow static enterprise OAuth2 registration to pin client-secret Basic
+  authentication. Omitted selection retains the original Post profile.
+
 - Run CI with this repository's own `scripts/check.sh` and standard tools
   pinned in `tools/go.mod`: `go vet`, race-enabled tests, glippy,
   govulncheck, gitleaks and a fuzz smoke, plus a manually started job for the

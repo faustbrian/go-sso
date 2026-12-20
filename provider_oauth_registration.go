@@ -102,6 +102,7 @@ type ProviderRegisterOauthRequest struct {
 	TokenEndpoint         url.URL
 	IdentityEndpoint      url.URL
 	RevocationEndpoint    url.URL
+	ClientAuthentication  OAuthClientAuthentication
 	IdentityProofPolicy   IdentityProofPolicy
 	Domains               []string
 	Mapping               AttributeMapping
@@ -125,7 +126,7 @@ func (r ProviderRegisterOauthRequest) Validate() error {
 // CommandID, OrganizationID and IdempotencyKey and grants no command custody or
 // authority. Direct command callers must still use Validate. No I/O occurs.
 func (r ProviderRegisterOauthRequest) ValidateConfiguration() error {
-	if len(r.Domains) == 0 || len(r.Domains) > 128 {
+	if len(r.Domains) == 0 || len(r.Domains) > 128 || !r.ClientAuthentication.valid() {
 		return ErrInvalidInput
 	}
 	policy, proofErr := r.IdentityProofPolicy.Spec()
