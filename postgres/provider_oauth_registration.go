@@ -48,6 +48,7 @@ type providerOAuthConfiguration struct {
 	TokenEndpoint         string
 	IdentityEndpoint      string
 	RevocationEndpoint    string
+	ClientAuthentication  sso.OAuthClientAuthentication `json:",omitempty"`
 	Proof                 sso.IdentityProofPolicySpec
 	Mapping               sso.AttributeMappingSpec
 	Domains               []string
@@ -73,7 +74,8 @@ func (s *ProviderService) ProviderRegisterOauth(ctx context.Context, r sso.Provi
 		return json.Marshal(providerOAuthConfiguration{
 			AuthorizationEndpoint: r.AuthorizationEndpoint.String(), TokenEndpoint: r.TokenEndpoint.String(),
 			IdentityEndpoint: r.IdentityEndpoint.String(), RevocationEndpoint: r.RevocationEndpoint.String(),
-			Proof: proof, Mapping: mapping, Domains: r.Domains,
+			ClientAuthentication: r.ClientAuthentication,
+			Proof:                proof, Mapping: mapping, Domains: r.Domains,
 		})
 	})
 	return sso.ProviderRegisterOauthResult(result), err

@@ -133,6 +133,9 @@ func (r *ProviderRouter) readProviderOAuth2LoginProfile(ctx context.Context, rou
 }
 
 func validateProviderOAuth2LoginConfiguration(stored providerOAuthConfiguration) error {
+	if providerOAuth2ClientAuthentication(stored.ClientAuthentication) == "" {
+		return sso.ErrUnavailable
+	}
 	if _, err := sso.NewAttributeMapping(stored.Mapping); err != nil {
 		return sso.ErrUnavailable
 	}
@@ -167,6 +170,17 @@ func validateProviderOAuth2LoginConfiguration(stored providerOAuthConfiguration)
 		}
 	}
 	return nil
+}
+
+func providerOAuth2ClientAuthentication(method sso.OAuthClientAuthentication) oauth.ClientAuthentication {
+	switch method {
+	case "", sso.OAuthClientSecretPost:
+		return oauth.ClientSecretPost
+	case sso.OAuthClientSecretBasic:
+		return oauth.ClientSecretBasic
+	default:
+		return ""
+	}
 }
 
 func oauthLoginEndpointPath(endpoint *url.URL) string {

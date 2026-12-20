@@ -40,6 +40,10 @@ func newProviderOAuthLoginStartFixture(t *testing.T) providerOAuthLoginStartFixt
 }
 
 func newProviderOAuthLoginStartFixtureWithRevocation(t *testing.T, revocation url.URL) providerOAuthLoginStartFixture {
+	return newProviderOAuthLoginStartFixtureWithAuthentication(t, revocation, "")
+}
+
+func newProviderOAuthLoginStartFixtureWithAuthentication(t *testing.T, revocation url.URL, authentication sso.OAuthClientAuthentication) providerOAuthLoginStartFixture {
 	t.Helper()
 	x := newProviderLoginStartFixture(t)
 	installProviderOAuthLoginStartHistory(t, x.enable.f)
@@ -53,6 +57,7 @@ func newProviderOAuthLoginStartFixtureWithRevocation(t *testing.T, revocation ur
 	}
 	request := providerOAuthRegistrationRequest(t, string(x.enable.proof.OrganizationID))
 	request.RevocationEndpoint = revocation
+	request.ClientAuthentication = authentication
 	registered, err := providers.ProviderRegisterOauth(x.enable.f.ctx, request)
 	if err != nil || registered.Completion.Outcome != identity.CommitOutcomeCommitted || registered.Provider.Protocol != "oauth2" || registered.Provider.Enabled {
 		t.Fatal("commit disabled OAuth provider", err)

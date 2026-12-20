@@ -195,7 +195,7 @@ func validateProviderOAuth2ExchangeProfile(original providerLoginStartInput, sel
 	if err != nil || base.ID != strings.ReplaceAll(namespace, ".", "-") || base.Version != original.ProviderVersion || base.Issuer != original.Issuer ||
 		base.AuthorizationEndpoint != installed.AuthorizationEndpoint || base.TokenEndpoint != installed.TokenEndpoint || details.UserInfoEndpoint != installed.IdentityEndpoint ||
 		base.ClientID != original.ClientID || base.RedirectURI != original.ProtocolRedirectURI || !slices.Equal(base.Scopes, selected.Scopes) ||
-		base.ClientAuthentication != oauth.ClientSecretPost || details.SubjectClaim != installed.Mapping.SubjectClaim ||
+		base.ClientAuthentication != providerOAuth2ClientAuthentication(installed.ClientAuthentication) || details.SubjectClaim != installed.Mapping.SubjectClaim ||
 		details.ProofLifetime < time.Second || details.ProofLifetime > 20*time.Second {
 		return sso.ErrForbidden
 	}

@@ -118,6 +118,7 @@ func TestNativeOAuth2LoginProfileRejectsInvalidAuthenticatedConfiguration(t *tes
 		t.Fatal("valid authenticated OAuth configuration rejected", err)
 	}
 	for name, change := range map[string]func(*providerOAuthConfiguration){
+		"unknown authentication":   func(p *providerOAuthConfiguration) { p.ClientAuthentication = "none" },
 		"mapping":                  func(p *providerOAuthConfiguration) { p.Mapping.SubjectClaim = "" },
 		"issuer":                   func(p *providerOAuthConfiguration) { p.Proof.Issuer = "http://issuer.example.com" },
 		"subject policy":           func(p *providerOAuthConfiguration) { p.Proof.SubjectKind = 0 },

@@ -847,6 +847,14 @@ installed on code rollback; applying it alone enables no callback or API.
 
 ### Native static OAuth 2.0 callback for an existing linked member
 
+For client-secret Basic, register with
+`ProviderRegisterOauthRequest.ClientAuthentication: sso.OAuthClientSecretBasic`
+and select `oauth.ClientSecretBasic` in the exact completion profile. The native
+start and exchange compare the method with encrypted installed configuration.
+Omitted registration selection keeps Post, including existing stored records;
+generic provider updates preserve the registered method. Basic sends neither
+credential in the form or URL and never falls back to Post after a refusal.
+
 Install the selected OAuth start and token-vault histories above. Append the
 kernel's OAuth callback preparation erasure migration after its OIDC erasure
 history, and apply the session adapter's OAuth issuance expansion and

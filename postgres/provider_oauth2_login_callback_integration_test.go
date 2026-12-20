@@ -103,7 +103,13 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 	if strings.HasPrefix(mode, "restorable-vault-revoke") || strings.HasPrefix(mode, "restorable-vault-refresh") {
 		revocation = url.URL{Scheme: "https", Host: "provider.example.com", Path: "/revoke"}
 	}
-	x := newProviderOAuthLoginStartFixtureWithRevocation(t, revocation)
+	authentication := oauth.ClientSecretPost
+	var installedAuthentication sso.OAuthClientAuthentication
+	if strings.HasPrefix(mode, "basic-") {
+		authentication = oauth.ClientSecretBasic
+		installedAuthentication = sso.OAuthClientSecretBasic
+	}
+	x := newProviderOAuthLoginStartFixtureWithAuthentication(t, revocation, installedAuthentication)
 	x.config.RestorableOAuth2Vault = strings.HasPrefix(mode, "restorable-vault")
 	if mode == "restorable-vault-revoke-local-outcome" {
 		k, err := keyring.New(map[string][]byte{x.config.KeyReference: bytes.Repeat([]byte{0x94}, 32)})
@@ -228,8 +234,18 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 			}
 			posts.Add(1)
 			verifier := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+			clientID, secret := r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
+			if authentication == oauth.ClientSecretBasic {
+				var ok bool
+				clientID, secret, ok = r.BasicAuth()
+				if !ok || r.PostForm.Has("client_id") || r.PostForm.Has("client_secret") || r.URL.RawQuery != "" {
+					t.Error("Basic credentials were not confined to their original header")
+				}
+			} else if r.Header.Get("Authorization") != "" {
+				t.Error("Post authentication unexpectedly sent a credential header")
+			}
 			if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != nativeOAuth2JourneyCode ||
-				r.PostForm.Get("client_id") != x.profile.ClientID || r.PostForm.Get("client_secret") != strings.Repeat("9", 32) ||
+				clientID != x.profile.ClientID || secret != strings.Repeat("9", 32) ||
 				r.PostForm.Get("redirect_uri") != x.profile.ProtocolRedirectURI || base64.RawURLEncoding.EncodeToString(verifier[:]) != challenge {
 				t.Error("provider exchange changed installed credentials or original code/redirect/PKCE")
 				http.Error(w, "invalid grant", http.StatusBadRequest)
@@ -238,6 +254,11 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 			if mode == "provider-unavailable" {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_ = json.NewEncoder(w).Encode(map[string]any{"error": "temporarily_unavailable"})
+				return
+			}
+			if mode == "basic-invalid-client" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_client"})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": nativeCallbackJourneyAccessToken, "refresh_token": nativeCallbackJourneyRefreshToken, "token_type": "Bearer", "expires_in": 3600, "scope": "read:identity email"})
@@ -325,7 +346,7 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 	profile := oauth.OAuth2UserInfoProfile{Profile: oauth.ProviderProfile{
 		ID: strings.ReplaceAll(namespace, ".", "-"), Version: x.profile.ProviderVersion, Issuer: nativeOAuth2JourneyIssuer, ClientID: x.profile.ClientID,
 		AuthorizationEndpoint: "https://provider.example.com/authorize", TokenEndpoint: "https://provider.example.com/token", RedirectURI: x.profile.ProtocolRedirectURI,
-		ClientAuthentication: oauth.ClientSecretPost, Scopes: x.profile.Scopes, ResponseMode: "query", PKCEMethod: "S256", StateBytes: 32,
+		ClientAuthentication: authentication, Scopes: x.profile.Scopes, ResponseMode: "query", PKCEMethod: "S256", StateBytes: 32,
 		Timeout: time.Second, ClockSkew: time.Minute, MaxResponseBytes: 64 << 10, MaxTokenBytes: 16 << 10, MaxCodeBytes: 4096,
 	}, Details: oauth.OAuth2UserInfoDetails{UserInfoEndpoint: "https://provider.example.com/identity", SubjectClaim: "stable_id", SubjectEncoding: oauth.OAuth2StringSubject, ProofLifetime: 20 * time.Second}}
 	completionConfig := ssopg.ProviderLoginCompletionConfig{
@@ -440,6 +461,11 @@ func nativeOAuth2JourneyTLSCertificate(t *testing.T) (tls.Certificate, *x509.Cer
 
 func TestNativeOAuth2LoginCallbackCommitsLinkedSession(t *testing.T) {
 	x := newNativeOAuth2JourneyFixture(t, "linked-member")
+	proveNativeOAuth2LoginCallbackCommitsLinkedSession(t, x)
+}
+
+func proveNativeOAuth2LoginCallbackCommitsLinkedSession(t *testing.T, x nativeOAuth2JourneyFixture) {
+	t.Helper()
 	got, err := x.completion.SigninCallbackOAuth2(x.start.enable.f.ctx, x.request)
 	if err != nil || got.Completion.Outcome != identity.CommitOutcomeCommitted || got.Issuance.CommitOutcome != identity.CommitOutcomeCommitted || got.Issuance.Replayed || x.posts.Load() != 1 || x.identities.Load() != 1 {
 		t.Fatalf("OAuth2 callback did not commit one linked session: %v; receipt=%v issuance=%v token-posts=%d identity-reads=%d", err, got.Completion.Outcome, got.Issuance.CommitOutcome, x.posts.Load(), x.identities.Load())

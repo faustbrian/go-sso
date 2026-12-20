@@ -23,6 +23,7 @@ type ProviderOAuthRegistrationBrowserRequest struct {
 	TokenEndpoint         url.URL
 	IdentityEndpoint      url.URL
 	RevocationEndpoint    url.URL
+	ClientAuthentication  sso.OAuthClientAuthentication
 	IdentityProofPolicy   sso.IdentityProofPolicy
 	Domains               []string
 	Mapping               sso.AttributeMapping
@@ -81,7 +82,8 @@ func (r ProviderOAuthRegistrationBrowserRequest) configurationRequest() sso.Prov
 	return sso.ProviderRegisterOauthRequest{
 		AuthorizationEndpoint: r.AuthorizationEndpoint, TokenEndpoint: r.TokenEndpoint,
 		IdentityEndpoint: r.IdentityEndpoint, RevocationEndpoint: r.RevocationEndpoint,
-		IdentityProofPolicy: r.IdentityProofPolicy, Domains: r.Domains, Mapping: r.Mapping,
+		ClientAuthentication: r.ClientAuthentication,
+		IdentityProofPolicy:  r.IdentityProofPolicy, Domains: r.Domains, Mapping: r.Mapping,
 	}
 }
 
@@ -111,7 +113,8 @@ func (s *ProviderOAuthRegistrationBrowserService) ProviderRegisterOauth(ctx cont
 	configuration, err := json.Marshal(providerOAuthConfiguration{
 		AuthorizationEndpoint: r.AuthorizationEndpoint.String(), TokenEndpoint: r.TokenEndpoint.String(),
 		IdentityEndpoint: r.IdentityEndpoint.String(), RevocationEndpoint: r.RevocationEndpoint.String(),
-		Proof: proof, Mapping: mapping, Domains: domains,
+		ClientAuthentication: r.ClientAuthentication,
+		Proof:                proof, Mapping: mapping, Domains: domains,
 	})
 	defer clear(configuration)
 	if err != nil || len(configuration) > providerConfigurationMaximumBytes {

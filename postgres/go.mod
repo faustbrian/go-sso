@@ -17,7 +17,7 @@ require (
 	github.com/faustbrian/go-identity v0.0.0-20261216221350-3ebea9dfd38b
 	github.com/faustbrian/go-identity/email v0.0.0-20261130091526-b13c306ed19c
 	github.com/faustbrian/go-identity/mfa/postgres v0.0.0-20261213084618-08aca6beb4d1
-	github.com/faustbrian/go-identity/oauth v0.0.0-20261214070407-c7d6cd0089d9
+	github.com/faustbrian/go-identity/oauth v0.0.0-20261220055602-1f411e93a1a8
 	github.com/faustbrian/go-identity/password/postgres v0.0.0-20261130100526-40c4f1038ccf
 	github.com/faustbrian/go-identity/postgres v0.0.0-20261217150532-407b5a0b43de
 	github.com/faustbrian/go-identity/risk v0.0.0-20261212140937-229fbe7314ab
@@ -34,7 +34,7 @@ require (
 	github.com/faustbrian/go-scim/organization v0.0.0-20261213014213-10b656a85436
 	github.com/faustbrian/go-scim/postgres v0.0.0-20261216134755-1360d91dd6fe
 	github.com/faustbrian/go-secret-envelope/v2 v2.0.3
-	github.com/faustbrian/go-sso v0.0.0-20261212191918-e5a0f9b0e5ef
+	github.com/faustbrian/go-sso v0.0.0-20261220055602-6b6287c16cbc
 	github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734
 	github.com/faustbrian/go-sso/oidc v0.0.0-20261214064542-c9eefcba70e2
 	github.com/faustbrian/go-sso/saml v0.0.0-20261212090649-5a4015d76d44

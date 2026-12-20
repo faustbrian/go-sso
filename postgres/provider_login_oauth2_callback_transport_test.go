@@ -24,6 +24,15 @@ import (
 )
 
 func TestProviderOAuth2CallbackTransportBindsOriginalCustodyBeforeTLSExchange(t *testing.T) {
+	proveProviderOAuth2CallbackTransport(t, oauth.ClientSecretPost)
+}
+
+func TestProviderOAuth2BasicCallbackTransportBindsOriginalCustodyBeforeTLSExchange(t *testing.T) {
+	proveProviderOAuth2CallbackTransport(t, oauth.ClientSecretBasic)
+}
+
+func proveProviderOAuth2CallbackTransport(t *testing.T, authentication oauth.ClientAuthentication) {
+	t.Helper()
 	payload, input, now, _ := providerLoginPayloadFixture(t)
 	input.Protocol = providerProtocolOAuth2
 	input.Command.SchemaID = "identity.sso.signin-start.oauth2-v1"
@@ -35,8 +44,16 @@ func TestProviderOAuth2CallbackTransportBindsOriginalCustodyBeforeTLSExchange(t 
 		switch r.URL.Path {
 		case "/token":
 			posts.Add(1)
-			if r.TLS == nil || r.Method != http.MethodPost || r.ParseForm() != nil || r.PostForm.Get("code") != "original-code" || r.PostForm.Get("client_secret") != "synthetic-credential" || r.PostForm.Get("client_id") != input.ClientID || r.PostForm.Get("redirect_uri") != input.RedirectURI {
+			if r.TLS == nil || r.Method != http.MethodPost || r.ParseForm() != nil || r.PostForm.Get("code") != "original-code" || r.PostForm.Get("redirect_uri") != input.RedirectURI || r.URL.RawQuery != "" {
 				t.Error("token request lost original code, client or TLS binding")
+			}
+			if authentication == oauth.ClientSecretBasic {
+				client, secret, ok := r.BasicAuth()
+				if !ok || client != url.QueryEscape(input.ClientID) || secret != "synthetic-credential" || r.PostForm.Has("client_id") || r.PostForm.Has("client_secret") {
+					t.Error("Basic credentials were not confined to their original header")
+				}
+			} else if r.Header.Get("Authorization") != "" || r.PostForm.Get("client_id") != input.ClientID || r.PostForm.Get("client_secret") != "synthetic-credential" {
+				t.Error("Post credential behavior changed")
 			}
 			challenge := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 			if base64.RawURLEncoding.EncodeToString(challenge[:]) != public.Challenge {
@@ -118,7 +135,7 @@ func TestProviderOAuth2CallbackTransportBindsOriginalCustodyBeforeTLSExchange(t 
 		t.Fatal(err)
 	}
 	config := oauth.OAuth2UserInfoConfig{ID: strings.ReplaceAll(namespace, ".", "-"), Version: input.ProviderVersion, Issuer: server.URL, AuthorizationEndpoint: server.URL + "/authorize", TokenEndpoint: server.URL + "/token",
-		UserInfoEndpoint: server.URL + "/identity", RedirectURI: input.RedirectURI, ClientID: input.ClientID, ClientAuthentication: oauth.ClientSecretPost, ClientSecret: []byte("synthetic-credential"), Scopes: selected.Scopes,
+		UserInfoEndpoint: server.URL + "/identity", RedirectURI: input.RedirectURI, ClientID: input.ClientID, ClientAuthentication: authentication, ClientSecret: []byte("synthetic-credential"), Scopes: selected.Scopes,
 		SubjectClaim: "stable_id", SubjectEncoding: oauth.OAuth2StringSubject, ProofLifetime: 10 * time.Second, Timeout: time.Second, HTTPClient: server.Client()}
 	provider, err := oauth.NewSharedOAuth2UserInfoProvider(config, nil)
 	if err != nil {
@@ -128,8 +145,9 @@ func TestProviderOAuth2CallbackTransportBindsOriginalCustodyBeforeTLSExchange(t 
 	provider.Close()
 	transport := StaticOAuth2CompletionProfile{OrganizationID: selected.OrganizationID, ProviderID: selected.ProviderID, Profile: oauth.OAuth2UserInfoProfile{Profile: profile, Details: oauth.OAuth2UserInfoDetails{UserInfoEndpoint: config.UserInfoEndpoint, SubjectClaim: config.SubjectClaim, SubjectEncoding: config.SubjectEncoding, ProofLifetime: config.ProofLifetime}}, HTTPClient: server.Client()}
 	stored := providerOAuthConfiguration{AuthorizationEndpoint: original.AuthorizationEndpoint, TokenEndpoint: config.TokenEndpoint, IdentityEndpoint: config.UserInfoEndpoint,
-		Proof:   sso.IdentityProofPolicySpec{Version: 1, Issuer: input.Issuer, SubjectKind: sso.OAuthSubjectString, EmailVerification: sso.OAuthEmailBooleanClaim},
-		Mapping: sso.AttributeMappingSpec{Version: input.MappingVersion, SubjectClaim: "stable_id", EmailClaim: "email", DisplayNameClaim: "name", VerifiedEmailClaim: "mail_verified"}, Domains: []string{original.Proof.Domain}}
+		ClientAuthentication: sso.OAuthClientAuthentication(authentication),
+		Proof:                sso.IdentityProofPolicySpec{Version: 1, Issuer: input.Issuer, SubjectKind: sso.OAuthSubjectString, EmailVerification: sso.OAuthEmailBooleanClaim},
+		Mapping:              sso.AttributeMappingSpec{Version: input.MappingVersion, SubjectClaim: "stable_id", EmailClaim: "email", DisplayNameClaim: "name", VerifiedEmailClaim: "mail_verified"}, Domains: []string{original.Proof.Domain}}
 	callback := func(state string) oauth.QueryCallback {
 		t.Helper()
 		raw := url.Values{"code": {"original-code"}, "state": {state}, "iss": {input.Issuer}}
@@ -152,6 +170,13 @@ func TestProviderOAuth2CallbackTransportBindsOriginalCustodyBeforeTLSExchange(t 
 		t.Fatal("the OAuth2 exchange was admitted at its deadline")
 	}
 	for name, change := range map[string]func(*providerLoginOAuth2ExchangeInput){
+		"authentication substitution": func(p *providerLoginOAuth2ExchangeInput) {
+			if authentication == oauth.ClientSecretBasic {
+				p.transport.Profile.Profile.ClientAuthentication = oauth.ClientSecretPost
+			} else {
+				p.transport.Profile.Profile.ClientAuthentication = oauth.ClientSecretBasic
+			}
+		},
 		"token endpoint": func(p *providerLoginOAuth2ExchangeInput) { p.transport.Profile.Profile.TokenEndpoint += "/substituted" },
 		"identity endpoint": func(p *providerLoginOAuth2ExchangeInput) {
 			p.transport.Profile.Details.UserInfoEndpoint += "/substituted"

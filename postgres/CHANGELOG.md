@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Persist explicit enterprise OAuth2 client authentication with the installed
+  provider version and reject a transport method mismatch before exchange.
+  Existing configurations retain Post; generic updates preserve the selection.
+
 - Added: opt in to local ciphertext erasure for one completed static OIDC
   token deposit from the first enabled, drained and deletion-pending provider
   lineage. Install both `ProviderOIDCLocalDispositionMigrationSource` phases
