@@ -28,10 +28,15 @@ import (
 // credential generation before any token linkage; they are not assertion fields.
 // Raw token material must never enter this evidence or its mapped attributes.
 type ProtocolAssertion struct {
-	ProviderID             ProviderID
-	OrganizationID         organization.ID
-	ProviderSubject        string
-	Attributes             []VerifiedAttribute
+	ProviderID      ProviderID
+	OrganizationID  organization.ID
+	ProviderSubject string
+	Attributes      []VerifiedAttribute
+	// OIDCUserInfo explicitly selects the original optional mapped UserInfo
+	// policy. Only this selection permits mixed OIDC ID-token/UserInfo origins;
+	// it authenticates neither source nor subject. The native owner must compare
+	// it with retained configuration before consuming the assertion.
+	OIDCUserInfo           OIDCUserInfoPolicy
 	ProviderProfileVersion uint64
 	MappingVersion         uint64
 	TokenReference         TokenVersion
@@ -51,7 +56,9 @@ func NewProtocolAssertion(input ProtocolAssertion) (ProtocolAssertion, error) {
 
 // Validate checks shape and exact attribute provider/profile binding without
 // normalization, mapping or authentication. Every observation must have the same
-// issuer and source; no precedence is inferred between different authorities.
+// issuer and source unless OIDCUserInfo explicitly selects the bounded OIDC
+// ID-token/UserInfo pair. That pair still requires one exact issuer/provider/
+// profile and configured UserInfo names; no precedence is inferred here.
 // Attribute names are case-exact; duplicate observations are invalid.
 func (a ProtocolAssertion) Validate() error {
 	if !providerClaimName(string(a.ProviderID)) || !protocolAssertionOrganizationID(a.OrganizationID) {
@@ -79,10 +86,23 @@ func (a ProtocolAssertion) Validate() error {
 		if spec.Provenance.ProviderID != a.ProviderID || spec.Provenance.ProviderProfileVersion != a.ProviderProfileVersion {
 			return ErrInvalidInput
 		}
+		if a.OIDCUserInfo.Enabled() {
+			source := spec.Provenance.Source
+			if source != AttributeSourceOIDCIDToken && source != AttributeSourceOIDCUserInfo || a.OIDCUserInfo.ValidateIssuer(spec.Provenance.Issuer) != nil {
+				return ErrInvalidInput
+			}
+			if source == AttributeSourceOIDCUserInfo && !a.OIDCUserInfo.Allows(spec.Name) {
+				return ErrInvalidInput
+			}
+		} else if spec.Provenance.Source == AttributeSourceOIDCUserInfo {
+			return ErrInvalidInput
+		}
 		if index == 0 {
 			provenance = spec.Provenance
 		} else if spec.Provenance != provenance {
-			return ErrInvalidInput
+			if !a.OIDCUserInfo.Enabled() || spec.Provenance.Issuer != provenance.Issuer {
+				return ErrInvalidInput
+			}
 		}
 		if _, duplicate := seen[spec.Name]; duplicate {
 			return ErrInvalidInput

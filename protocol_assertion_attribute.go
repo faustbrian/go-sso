@@ -29,6 +29,10 @@ const (
 	// AttributeSourceOIDCIDToken identifies an already validated signed ID token.
 	// Selecting it does not validate a signature, issuer, audience or claim.
 	AttributeSourceOIDCIDToken AttributeSource = "oidc-id-token"
+	// AttributeSourceOIDCUserInfo identifies same-subject authenticated UserInfo
+	// observations under an explicitly configured closed merge policy. It never
+	// relabels them as signed ID-token claims or grants local identity authority.
+	AttributeSourceOIDCUserInfo AttributeSource = "oidc-userinfo"
 	// AttributeSourceOAuthIdentityEndpoint identifies evidence from a configured,
 	// authenticated OAuth identity endpoint, never an access token alone. This
 	// label does not authenticate the endpoint, subject or supplied claims.
@@ -63,7 +67,7 @@ func (p AttributeProvenance) validate() error {
 			return ErrInvalidInput
 		}
 		return nil
-	case AttributeSourceOIDCIDToken, AttributeSourceOAuthIdentityEndpoint:
+	case AttributeSourceOIDCIDToken, AttributeSourceOIDCUserInfo, AttributeSourceOAuthIdentityEndpoint:
 	default:
 		return ErrInvalidInput
 	}
