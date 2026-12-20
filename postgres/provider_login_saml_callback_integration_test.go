@@ -400,8 +400,11 @@ FROM organization_sessions.sessions s WHERE s.tenant_id=$1 AND s.session_id=$2`,
 		csrfState.Check(session.CSRFBinding{TenantID: spec.TenantID, SessionID: spec.SessionID, SessionVersion: spec.Version}, got.CSRF, x.csrf) != nil {
 		t.Fatal("persisted SAML session does not match its original bearer and CSRF")
 	}
-	for _, secret := range []string{nativeSAMLCallbackResponse, nativeSAMLCallbackResponseID, nativeSAMLCallbackAssertionID,
+	for _, secret := range []string{x.request.SAMLResponse, nativeSAMLCallbackResponseID, nativeSAMLCallbackAssertionID,
 		x.request.RelayState, x.start.start.browser.FlowCookie.Token(), bearer, csrf} {
+		if secret == "" {
+			continue // An omitted optional wire value is not a disclosed secret.
+		}
 		var leaked bool
 		err := f.pool.Raw().QueryRow(f.ctx, `SELECT EXISTS(SELECT 1 FROM (
 SELECT result AS wire FROM identity.commands WHERE result IS NOT NULL

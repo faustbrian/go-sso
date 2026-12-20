@@ -30,6 +30,9 @@ type StaticSAMLLoginProfile struct {
 	// NameIDPolicy selects an immutable supported-format allowlist. Zero keeps
 	// emailAddress and persistent; it never changes the signed NameID value.
 	NameIDPolicy saml.NameIDFormatPolicy `json:",omitzero"`
+	// OmitRelayState selects an SP request without wire RelayState. Original
+	// browser custody and the internal one-use capability remain mandatory.
+	OmitRelayState bool `json:",omitempty"`
 }
 
 type providerSAMLLoginProfile struct {

@@ -228,8 +228,11 @@ func newSAMLStartFixtureWithBundle(t *testing.T, signingBundle []byte, idpCertif
 		if err != nil {
 			return url.URL{}, time.Time{}, err
 		}
-		query := "SAMLRequest=" + url.QueryEscape(base64.StdEncoding.EncodeToString(payload)) + "&RelayState=" + url.QueryEscape(input.RelayState) +
-			"&SigAlg=" + url.QueryEscape("http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1")
+		query := "SAMLRequest=" + url.QueryEscape(base64.StdEncoding.EncodeToString(payload))
+		if input.RelayState != "" {
+			query += "&RelayState=" + url.QueryEscape(input.RelayState)
+		}
+		query += "&SigAlg=" + url.QueryEscape("http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1")
 		digest := sha256.Sum256([]byte(query))
 		signature, err := rsa.SignPSS(rand.Reader, private, crypto.SHA256, digest[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
 		if err != nil {

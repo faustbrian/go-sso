@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -19,7 +18,8 @@ import (
 
 // SAMLSigninCallbackRequest is the bounded input for the original SP-initiated
 // POST. The ACS URL comes from the trusted local route, not Host, the form or
-// the response XML. This profile requires the original opaque RelayState.
+// the response XML. RelayState must match the explicitly selected original
+// wire mode; omitting it never removes original browser or one-use custody.
 type SAMLSigninCallbackRequest struct {
 	ProviderID                   sso.ProviderID
 	ReceivedAssertionConsumerURL string
@@ -163,9 +163,15 @@ func (s *ProviderSAMLLoginCompletionService) WithLogoutSubjectCustody(custody *S
 // Only the acknowledged fresh invocation discloses a normal session and CSRF.
 // Invalid, terminal and ambiguous outcomes never return either credential.
 func (s *ProviderSAMLLoginCompletionService) SigninCallback(ctx context.Context, request SAMLSigninCallbackRequest) (out ProviderLoginCallbackResult, err error) {
-	if ctx == nil || s == nil || s.start == nil || s.effect == nil || request.ReceivedAssertionConsumerURL == "" ||
-		len(request.RelayState) == 0 || len(request.RelayState) > 80 || len(request.SAMLResponse) == 0 || len(request.SAMLResponse) > base64.StdEncoding.EncodedLen(1<<20) {
+	if ctx == nil || s == nil || s.start == nil || s.start.saml == nil || s.effect == nil || request.ReceivedAssertionConsumerURL == "" ||
+		len(request.RelayState) > 80 || len(request.SAMLResponse) == 0 || len(request.SAMLResponse) > base64.StdEncoding.EncodedLen(1<<20) {
 		return out, sso.ErrInvalidInput
+	}
+	if request.RelayState == "" {
+		configured, selected := s.start.saml.profiles[request.ProviderID]
+		if !selected || !configured.OmitRelayState {
+			return out, sso.ErrInvalidInput
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.start.config.Coordinator.MaximumDuration)
 	defer cancel()
@@ -180,7 +186,7 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallback(ctx context.Context,
 			}
 		}
 	}()
-	found, err := s.start.lookupProviderSAMLLoginCallback(ctx, request.RelayState)
+	found, err := s.start.lookupSAMLCallbackRequest(ctx, request)
 	if err != nil {
 		return out, err
 	}
@@ -280,7 +286,7 @@ func (s *ProviderLoginService) samlCallbackCommand(found providerLoginCallbackLo
 	m := found.Binding.Metadata
 	key, ok := s.payload.StateKeys[m.StateKey]
 	if !ok || key == ([32]byte{}) || m.CallbackCommand == found.Row.StartCommandID ||
-		subtle.ConstantTimeCompare([]byte(r.RelayState), []byte(m.Public.State)) != 1 {
+		!s.matchesSAMLCallbackRelay(found, r) {
 		return identity.Command{}, sso.ErrForbidden
 	}
 	frame, err := providerLoginPayloadEncode(m)

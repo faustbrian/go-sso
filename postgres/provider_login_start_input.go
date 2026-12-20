@@ -53,6 +53,7 @@ type providerLoginStartInput struct {
 	AuthorizationPrompt                           string                                       `json:",omitempty"`
 	AuthorizationLoginHint                        string                                       `json:",omitempty"`
 	UserInfo                                      *sso.OIDCUserInfoPolicySpec                  `json:",omitempty"`
+	SAMLOmitRelayState                            bool                                         `json:",omitempty"`
 }
 
 func (i providerLoginStartInput) authorizationOptions() oauth.OIDCAuthorizationOptions {
@@ -108,7 +109,7 @@ func (i providerLoginStartInput) payload() providerLoginPayloadInput {
 		ProviderID: string(i.ProviderID), ProviderVersion: i.ProviderVersion, CredentialGeneration: i.Generation, MappingVersion: i.MappingVersion,
 		Issuer: i.Issuer, ClientID: i.ClientID, RedirectURI: i.ProtocolRedirectURI,
 		BrowserOrigin: i.BrowserOrigin, SuccessCallback: i.SuccessCallback, ErrorCallback: i.ErrorCallback, Remember: i.Remember,
-		InputFingerprint: i.Intent, IssuedAt: i.Issued, ExpiresAt: i.Expires, Link: i.Link, Protocol: i.Protocol,
+		InputFingerprint: i.Intent, IssuedAt: i.Issued, ExpiresAt: i.Expires, Link: i.Link, Protocol: i.Protocol, SAMLOmitRelayState: i.SAMLOmitRelayState,
 	}
 }
 
@@ -363,6 +364,9 @@ func (p *providerLoginPhase) PrepareRequestKey(ctx context.Context, k kernel.Req
 		AuthorizationPrompt: profile.configured.AuthorizationOptions.Prompt, AuthorizationLoginHint: profile.configured.AuthorizationOptions.LoginHint,
 		UserInfo: optionalOIDCUserInfoSpec(profile.configured.UserInfo),
 	}
+	if profile.saml != nil {
+		input.SAMLOmitRelayState = profile.saml.configured.OmitRelayState
+	}
 	if p.member != nil {
 		if err := p.freezeMember(ctx, &input, now); err != nil {
 			return nil, err
@@ -456,7 +460,7 @@ func (p *providerLoginPhase) matchesConfiguredStart(input providerLoginStartInpu
 		return found && valid && selected.OrganizationID == input.Proof.OrganizationID && selected.Domain == input.Proof.Domain &&
 			selected.ProviderVersion == input.ProviderVersion && selected.CredentialGeneration == input.Generation &&
 			selected.MappingVersion == input.MappingVersion && acsURL == input.ProtocolRedirectURI && input.ClientID == "" &&
-			input.authorizationOptions() == (oauth.OIDCAuthorizationOptions{}) && input.UserInfo == nil
+			input.authorizationOptions() == (oauth.OIDCAuthorizationOptions{}) && input.UserInfo == nil && input.SAMLOmitRelayState == selected.OmitRelayState
 	}
 	key := providerLoginProfileKey{input.Proof.OrganizationID, input.ProviderID}
 	profile, found := p.service.profiles[key]
@@ -471,10 +475,11 @@ func (p *providerLoginPhase) matchesConfiguredStart(input providerLoginStartInpu
 }
 
 func (i providerLoginStartInput) matchesSelectedRoute(route sso.DomainRouteBinding, profile providerLoginProfile) bool {
+	omitRelay := profile.saml != nil && profile.saml.configured.OmitRelayState
 	return route.Proof.Key == i.Proof && route.ProviderID == i.ProviderID && route.ProviderVersion == i.ProviderVersion &&
 		route.CredentialGeneration == i.Generation && route.PolicyVersion == i.RoutePolicy && profile.mappingVersion() == i.MappingVersion &&
 		profile.issuer == i.Issuer && profile.authorizationEndpoint == i.AuthorizationEndpoint &&
-		profile.configured.AuthorizationOptions == i.authorizationOptions() && i.matchesUserInfoPolicy(profile.configured.UserInfo)
+		profile.configured.AuthorizationOptions == i.authorizationOptions() && i.matchesUserInfoPolicy(profile.configured.UserInfo) && i.SAMLOmitRelayState == omitRelay
 }
 
 func earlierLoginTime(a, b time.Time) time.Time {

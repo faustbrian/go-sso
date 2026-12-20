@@ -173,7 +173,7 @@ func (c providerLoginPayloadConfig) validProviderLoginPendingBinding(row provide
 		return false
 	}
 	if row.Protocol == providerProtocolSAML {
-		if _, err := parseRetainedSAMLRedirect(stored.SAMLRedirect, stored.Metadata.Public.State); err != nil {
+		if _, err := parseRetainedSAMLRedirect(stored.SAMLRedirect, stored.Metadata.Input.samlWireRelay(stored.Metadata.Public.State)); err != nil {
 			return false
 		}
 	} else if stored.SAMLRedirect != "" {

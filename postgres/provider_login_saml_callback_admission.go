@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"crypto/hmac"
 	"fmt"
 	"strings"
 	"time"
@@ -44,7 +43,7 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 		found.Binding.Metadata.Input.Protocol != providerProtocolSAML || found.Binding.Metadata.Input.Link != nil ||
 		found.Row != found.Binding.Metadata.Input.rowIdentity() || found.Binding.Metadata.Input.validate() != nil ||
 		!providerID(string(r.ProviderID)) || string(r.ProviderID) != found.Row.ProviderID ||
-		len(r.RelayState) != 43 || !hmac.Equal([]byte(r.RelayState), []byte(found.Binding.Metadata.Public.State)) ||
+		!s.matchesSAMLCallbackRelay(found, r) ||
 		len(r.SAMLResponse) == 0 || len(r.SAMLResponse) > 4<<20 || !validSAMLCallbackPolicy(s, policy) {
 		return samlCallbackAdmission{}, sso.ErrForbidden
 	}

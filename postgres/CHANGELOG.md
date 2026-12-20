@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select SP-initiated SAML without wire RelayState while retaining original
+  browser, encrypted one-use capability and atomic replay/session ownership.
+  Default emitted-relay flows reject stripped state; no extra table is needed.
+
 - Admit already-installed shared OAuth2 Basic grant refresh/revocation through
   existing native custody. Keep exact encrypted metadata method equality, Post
   defaults, serialization, replay and unknown-outcome fences unchanged.

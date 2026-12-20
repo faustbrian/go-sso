@@ -51,6 +51,7 @@ type providerLoginPayloadInput struct {
 	Remember                                                  session.RememberPolicySpec
 	Link                                                      *providerLoginMemberIntent `json:",omitempty"`
 	Protocol                                                  string                     `json:",omitempty"`
+	SAMLOmitRelayState                                        bool                       `json:",omitempty"`
 }
 
 type providerLoginMemberIntent struct {
@@ -58,6 +59,13 @@ type providerLoginMemberIntent struct {
 	ConsentedAt                                            time.Time
 	OrganizationVersion, OrganizationCredentialVersion     uint64
 	MembershipVersion, AuthorizationVersion, FactorVersion uint64
+}
+
+func (i providerLoginPayloadInput) samlWireRelay(state string) string {
+	if i.SAMLOmitRelayState {
+		return ""
+	}
+	return state
 }
 
 // These values can originate from separately authenticated envelopes. Compare
@@ -193,6 +201,9 @@ func (providerLoginPayloadOutput) Format(s fmt.State, _ rune) {
 }
 
 func (i providerLoginPayloadInput) validate() error {
+	if i.SAMLOmitRelayState && i.Protocol != providerProtocolSAML {
+		return identity.ForbiddenError{}
+	}
 	op := identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.signin-start", SchemaID: "identity.sso.signin-start.oidc-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired, SubjectRequirement: identity.FeatureSubjectAnonymousFlow}
 	switch i.Protocol {
 	case providerProtocolOAuth2:
@@ -539,12 +550,13 @@ func (c providerLoginPayloadConfig) generateWithSAMLRedirect(ctx context.Context
 	if sign != nil {
 		// RSA-PSS is randomized. Store one signed URL with the original state
 		// rather than signing again when the browser recovers an acknowledgement.
-		redirect, err := sign(ctx, "_"+string(input.Command.CommandID), input.IssuedAt, metadata.Public.State)
+		wireRelay := input.samlWireRelay(metadata.Public.State)
+		redirect, err := sign(ctx, "_"+string(input.Command.CommandID), input.IssuedAt, wireRelay)
 		if err != nil {
 			return nil, err
 		}
 		stored.SAMLRedirect = redirect.String()
-		if _, err := parseRetainedSAMLRedirect(stored.SAMLRedirect, metadata.Public.State); err != nil {
+		if _, err := parseRetainedSAMLRedirect(stored.SAMLRedirect, wireRelay); err != nil {
 			return nil, err
 		}
 	}
@@ -716,12 +728,13 @@ func (c providerLoginPayloadConfig) samlRedirect(ctx context.Context, input prov
 		return url.URL{}, err
 	}
 	defer clear(stored.Proof)
-	return parseRetainedSAMLRedirect(stored.SAMLRedirect, stored.Metadata.Public.State)
+	wireRelay := input.samlWireRelay(stored.Metadata.Public.State)
+	return parseRetainedSAMLRedirect(stored.SAMLRedirect, wireRelay)
 }
 
 func parseRetainedSAMLRedirect(raw, relayState string) (url.URL, error) {
 	const maximumSAMLRedirectBytes = 8192 // Same maximum as sso.ProtocolStartResult.
-	if len(raw) == 0 || len(raw) > maximumSAMLRedirectBytes || relayState == "" {
+	if len(raw) == 0 || len(raw) > maximumSAMLRedirectBytes {
 		return url.URL{}, identity.ForbiddenError{}
 	}
 	u, err := url.Parse(raw)
@@ -733,11 +746,18 @@ func parseRetainedSAMLRedirect(raw, relayState string) (url.URL, error) {
 	if err != nil {
 		return url.URL{}, identity.ForbiddenError{}
 	}
-	for _, name := range []string{"SAMLRequest", "RelayState", "SigAlg", "Signature"} {
+	for _, name := range []string{"SAMLRequest", "SigAlg", "Signature"} {
 		values := fields[name]
 		if len(values) != 1 || values[0] == "" {
 			return url.URL{}, identity.ForbiddenError{}
 		}
+	}
+	if relayState == "" {
+		if fields.Has("RelayState") {
+			return url.URL{}, identity.ForbiddenError{}
+		}
+	} else if values := fields["RelayState"]; len(values) != 1 || values[0] != relayState {
+		return url.URL{}, identity.ForbiddenError{}
 	}
 	// Only the selected SAML wire engine verifies and signs the binding.
 	// This reader checks retained custody, not protocol signature validity.

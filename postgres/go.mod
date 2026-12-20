@@ -37,7 +37,7 @@ require (
 	github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a
 	github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734
 	github.com/faustbrian/go-sso/oidc v0.0.0-20261220084131-a7dbe74b1e10
-	github.com/faustbrian/go-sso/saml v0.0.0-20261220081640-88f98a723517
+	github.com/faustbrian/go-sso/saml v0.0.0-20261220100047-c31e78feb62a
 	github.com/faustbrian/go-transactional-outbox/postgres/identity v0.0.0-20261211145715-b84ded9a1c28
 	github.com/faustbrian/go-transactional-outbox/v2 v2.1.2
 	github.com/jackc/pgx/v5 v5.13.0

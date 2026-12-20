@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/faustbrian/go-sso"
+	"github.com/jackc/pgx/v5"
 )
 
 // A pending result is only a candidate for browser and current-authority
@@ -110,6 +111,17 @@ func (s *ProviderLoginService) lookupProviderLoginCallbackForProtocol(ctx contex
 	if err != nil {
 		return providerLoginCallbackLookup{}, storeError(ctx, err)
 	}
+	return s.readProviderLoginCallbackRows(ctx, rows, state, discriminator)
+}
+
+// Both locators authenticate the same retained row and encrypted input before
+// yielding a candidate. Only the explicit no-wire-relay SAML owner may omit the
+// inbound state comparison; it must retain the original one-use state internally.
+func (s *ProviderLoginService) readProviderLoginCallbackRows(ctx context.Context, rows pgx.Rows, state, discriminator string) (providerLoginCallbackLookup, error) {
+	deny := func() (providerLoginCallbackLookup, error) {
+		return providerLoginCallbackLookup{}, sso.ErrForbidden
+	}
+	expectedProtocol, _ := providerLoginCryptoProtocol(discriminator)
 	defer rows.Close()
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
@@ -128,7 +140,7 @@ func (s *ProviderLoginService) lookupProviderLoginCallbackForProtocol(ctx contex
 		clear(wire)
 	}()
 	row := &found.Row
-	err = rows.Scan(&row.TenantID, &row.OrganizationID, &row.ProviderID,
+	err := rows.Scan(&row.TenantID, &row.OrganizationID, &row.ProviderID,
 		&providerVersion, &generation, &mapping, &row.StartCommandID, &callback, &protocol,
 		&stateKey, &stateDigest, &pkceKey, &pkceCommitment, &wire, &row.IssuedAt, &row.ExpiresAt,
 		&found.CompletedAt, &found.ObservedAt)
@@ -196,6 +208,13 @@ func (s *ProviderLoginService) lookupProviderLoginCallbackForProtocol(ctx contex
 		return providerLoginCallbackLookup{}, providerError(ctx, err)
 	}
 	metadata := stored.Metadata
+	if state == "" {
+		if discriminator != providerProtocolSAML || !metadata.Input.SAMLOmitRelayState {
+			clear(stored.Proof)
+			return deny()
+		}
+		state = metadata.Public.State
+	}
 	if metadata.StateKey != uint32(stateKey) || metadata.PKCEKey != verifierKey ||
 		string(metadata.CallbackCommand) != callback || !hmac.Equal([]byte(metadata.Public.State), []byte(state)) ||
 		!hmac.Equal(metadata.StateDigest[:], stateDigest) ||
