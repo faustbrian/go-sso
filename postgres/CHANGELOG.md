@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added: opt in to local ciphertext erasure for one completed static OIDC
+  token deposit from the first enabled, drained and deletion-pending provider
+  lineage. Install both `ProviderOIDCLocalDispositionMigrationSource` phases
+  before selecting `NewProviderOIDCLocalDispositionService`. Exact native
+  origins, current administration, holds and the original deadline remain
+  required; this does not revoke remotely, retire provider credentials or
+  acknowledge provider deletion.
+
 - Fixed: SSO login start and callback no longer deny a valid browser when the
   application and database clocks differ by a few milliseconds in either
   direction. Each not-before check compares a time with the clock that stamped

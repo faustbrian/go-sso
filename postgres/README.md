@@ -1508,6 +1508,25 @@ same arguments. It checks the exact original callback's canonical receipt and
 preserves the unused terminal grant. It does not reconcile live or unknown
 work or accept an OIDC/OAuth2 provider-exchange failure as SAML rollback proof.
 
+For one completed static OIDC token deposit from the first credential rotation,
+enablement, drain and deletion-pending lineage, install both
+`ProviderOIDCLocalDispositionMigrationSource` phases after the native token
+vault and provider-deletion histories, in separate transactions. Then select
+`NewProviderOIDCLocalDispositionService(provider, login)` using the existing
+organization-bound deletion service and the original tenant's login owner on
+the same primary. Call `Erase` with the exact provider, cascade, generation and
+original rotation, enable, disable and callback command identities. A currently
+authorized replacement administrator may perform the erasure; historical actors
+remain bound to their own native originals.
+
+The command clears only that deposit's local token ciphertext and retains its
+original row and a native custody tombstone. Current session and organization
+authority, the exact hold version and original deadline are checked again
+inside Work. Repeat identical arguments after an unknown COMMIT; use `Failed`
+only for an exactly proved noncommit. This does not contact the provider, assert
+remote revocation, erase the provider credential, acknowledge SSO or settle the
+provider. The never-enabled credential-retirement profile remains unchanged.
+
 ### Verified-domain provider routing
 
 `NewProviderRouter` opts trusted native composition into routing. Pass a
