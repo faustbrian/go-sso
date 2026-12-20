@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in correlated RP logout provider-error categories without retaining
+  provider-controlled text or changing aggregate logout outcomes. Native state
+  admission, consumption and local revocation remain with the coordinator.
+
 - Add trusted configured authorization prompt and login hint through the
   released Golib OAuth renderer. Validate and snapshot options at construction,
   preserving zero-option redirect bytes, configured scopes, original callback,

@@ -140,13 +140,15 @@ func (p RPLogoutProfile) render(state string) url.URL {
 // RPLogoutCallback holds bounded state and the presence of a provider error.
 // It does not select a provider or contain provider-supplied error text.
 type RPLogoutCallback struct {
-	state         RPLogoutState
-	providerError bool
+	state             RPLogoutState
+	providerError     bool
+	providerErrorKind RPLogoutProviderErrorKind
 }
 
 // ParseRPLogoutCallback accepts exactly one state, optional error, and an
 // optional description only with an error. It rejects duplicate or unknown
-// fields, including inbound issuer and redirect. It discards error text.
+// fields, including inbound issuer and redirect. It retains only a closed local
+// error category and discards provider-selected error and description text.
 // Neither parsing nor matching state grants authority or consumes it.
 func ParseRPLogoutCallback(rawQuery string) (RPLogoutCallback, error) {
 	if len(rawQuery) == 0 || len(rawQuery) > maximumRPLogoutQuery || strings.Count(rawQuery, "&") > 2 || strings.Contains(rawQuery, "#") {
@@ -182,7 +184,7 @@ func ParseRPLogoutCallback(rawQuery string) (RPLogoutCallback, error) {
 		(!providerError || len(desc) > 1024 || !utf8.ValidString(desc) || strings.ContainsFunc(desc, unicode.IsControl)) {
 		return RPLogoutCallback{}, sso.ErrInvalidInput
 	}
-	return RPLogoutCallback{state: state, providerError: providerError}, nil
+	return RPLogoutCallback{state: state, providerError: providerError, providerErrorKind: classifyRPLogoutProviderError(fields.Get("error"))}, nil
 }
 
 // State returns the exact opaque value for native scoped lookup.

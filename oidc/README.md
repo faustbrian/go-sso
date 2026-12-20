@@ -80,3 +80,20 @@ may it disclose `RPLogoutProfile.Redirect`. On return,
 `RPLogoutCallback.OutcomeFor` compares exact state and trusted route.
 These helpers do not revoke or renew any session, persist or consume state,
 or expose HTTP routes.
+
+For the catalog's defensive provider-error return, opt into
+`RPLogoutCallback.ProviderErrorFor` after loading the original sealed state and
+trusted route. It returns `*RPLogoutProviderError` only after exact correlation;
+`errors.AsType` and `Kind` distinguish denied, invalid-request, unavailable and
+unknown categories without exposing provider-selected text. A correlated
+successful return yields nil; malformed, canceled or mismatched returns yield
+only the existing validation error. Native admission, lifetime, one-time
+consumption and local revocation remain mandatory and are not performed by this
+helper. No category authorizes replay or proves the provider session ended.
+
+This does not require or claim an interoperable error redirect: the
+[RP-Initiated Logout specification, section 4](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#ValidationAndErrorHandling)
+forbids post-logout redirection when the provider detects request errors. The
+closed categories defensively recognize exact
+[OAuth error names](https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2.1)
+on the already supported return; unrecognized extensions remain unknown.
