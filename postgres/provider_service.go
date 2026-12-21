@@ -85,6 +85,7 @@ type ProviderService struct {
 	deletionSSOOIDCAck          *ProviderDeletionSSOAcknowledgementConfig
 	oauthRegistration           bool
 	browserReadMetadata         bool
+	registryReadMetadata        bool
 	samlOrigin                  string
 	samlValidator               sso.SAMLRegistrationValidator
 	samlSigningValidator        sso.SAMLSigningCredentialValidator
@@ -286,7 +287,7 @@ func (s *ProviderService) admit(ctx context.Context, organizationID, action stri
 
 func (s *ProviderService) providerMetadataSelect() string {
 	const columns = `SELECT provider_id,COALESCE(metadata_mapping_version,mapping_version)::text,metadata_version::text,enabled`
-	if s.oauthRegistration || s.samlOrigin != "" || s.browserReadMetadata {
+	if s.oauthRegistration || s.samlOrigin != "" || s.browserReadMetadata || s.registryReadMetadata {
 		return columns + ",protocol"
 	}
 	return columns
@@ -310,7 +311,7 @@ func (s *ProviderService) scanProviderMetadata(row interface{ Scan(...any) error
 	var mappingVersion, providerVersion string
 	var policyVersion, policyMode *string
 	fields := []any{&p.ID, &mappingVersion, &providerVersion, &p.Enabled}
-	if s.oauthRegistration || s.samlOrigin != "" || s.browserReadMetadata {
+	if s.oauthRegistration || s.samlOrigin != "" || s.browserReadMetadata || s.registryReadMetadata {
 		fields = append(fields, &p.Protocol)
 	}
 	if s.enforcementMetadata || s.browserReadMetadata {
