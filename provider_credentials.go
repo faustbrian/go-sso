@@ -2,6 +2,8 @@ package sso
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"time"
@@ -19,6 +21,16 @@ const SAMLSigningCredentialPurpose = "sp-signing-key"
 // version, independent of the SP signing-credential generation.
 const SAMLIDPSigningCertificatesPurpose = "idp-signing-certificates"
 
+// SAMLIDPMetadataPurpose selects bounded metadata-document ingress rather than
+// an explicit certificate replacement. Parsing, overlap validation and atomic
+// installation remain with the native provider-version owner.
+const SAMLIDPMetadataPurpose = "idp-metadata"
+
+// SAMLIDPMetadataMaximumBytes leaves room in the existing 32768-byte encrypted
+// credential reference for envelope framing. Larger documents require a
+// separately selected custody profile, not relaxation of this ingress bound.
+const SAMLIDPMetadataMaximumBytes = 24 * 1024
+
 // SAMLSigningCredentialValidator validates locally borrowed signing material at
 // the selected instant and returns its original exclusive validity cutoff.
 // It is configured by trusted composition, not a request. It must honor
@@ -27,11 +39,11 @@ const SAMLIDPSigningCertificatesPurpose = "idp-signing-certificates"
 type SAMLSigningCredentialValidator func(ctx context.Context, bundle []byte, at time.Time) (validUntil time.Time, err error)
 
 // CredentialReferenceContext is the complete immutable AAD for client-secret,
-// SP-signing credential, or IdP signing-certificate ingress. It selects neither
+// SP-signing credential, IdP signing-certificate or metadata ingress. It selects neither
 // current ownership nor permission. IDs and key identity are canonical 1..128
 // printable ASCII bytes. Times must be UTC microsecond values with a positive
 // lifetime. ProviderVersion is the current optimistic provider version. For IdP
-// pins Generation must equal ProviderVersion+1 without overflow; other purposes
+// pins and metadata Generation must equal ProviderVersion+1 without overflow; other purposes
 // use their independent credential successor. The native owner must verify
 // both against current state.
 type CredentialReferenceContext struct {
@@ -40,14 +52,30 @@ type CredentialReferenceContext struct {
 	Generation, ProviderVersion          uint64
 	Audience, EnvelopeKeyID              string
 	IssuedAt, ExpiresAt                  time.Time
+	// MetadataSHA256 is required only for SAMLIDPMetadataPurpose. It must come
+	// from independent approval, not a digest computed to trust a download.
+	// Matching this digest proves consistency only, not metadata validity or
+	// approval. Omission preserves historical non-metadata JSON contexts.
+	MetadataSHA256 [32]byte `json:",omitzero"`
 }
 
 // EncryptionContext returns the exact non-secret authenticated binding for
-// trusted secret ingress. The separate credentials-rotate operation accepts
-// only OIDC/OAuth 2.0 client secrets, SAML SP-signing keys, and SAML IdP signing
-// certificate pin sets. No implicit canonicalization, issuer lookup, key lookup
-// or lifetime renewal is performed.
+// existing credential rotation: OIDC/OAuth 2.0 client secrets, SAML SP-signing
+// keys and SAML IdP certificate pin sets. Metadata ingress is rejected; it uses
+// the explicit MetadataEncryptionContext method and distinct reference type.
+// No canonicalization, issuer/key lookup or lifetime renewal is performed.
 func (c CredentialReferenceContext) EncryptionContext() (envelope.Context, error) {
+	if c.Purpose == SAMLIDPMetadataPurpose {
+		return envelope.Context{}, ErrInvalidInput
+	}
+	return c.encryptionContext()
+}
+
+func (c CredentialReferenceContext) encryptionContext() (envelope.Context, error) {
+	metadata := c.Protocol == "saml" && c.Purpose == SAMLIDPMetadataPurpose
+	if metadata != (c.MetadataSHA256 != [32]byte{}) {
+		return envelope.Context{}, ErrInvalidInput
+	}
 	for _, value := range []string{c.TenantID, c.OrganizationID, c.ProviderID, c.EnvelopeKeyID} {
 		if !providerClaimName(value) {
 			return envelope.Context{}, ErrInvalidInput
@@ -61,7 +89,7 @@ func (c CredentialReferenceContext) EncryptionContext() (envelope.Context, error
 	case "saml":
 		switch c.Purpose {
 		case SAMLSigningCredentialPurpose:
-		case SAMLIDPSigningCertificatesPurpose:
+		case SAMLIDPSigningCertificatesPurpose, SAMLIDPMetadataPurpose:
 			if c.ProviderVersion == ^uint64(0) || c.Generation != c.ProviderVersion+1 {
 				return envelope.Context{}, ErrInvalidInput
 			}
@@ -74,7 +102,7 @@ func (c CredentialReferenceContext) EncryptionContext() (envelope.Context, error
 	if c.Audience != "identity.sso.provider.credentials-rotate" || c.Generation == 0 || c.ProviderVersion == 0 || !credentialReferenceTime(c.IssuedAt) || !credentialReferenceTime(c.ExpiresAt) || !c.ExpiresAt.After(c.IssuedAt) {
 		return envelope.Context{}, ErrInvalidInput
 	}
-	return envelope.NewContext(map[string]string{
+	fields := map[string]string{
 		"owner": "sso/provider-credentials", "tenant": c.TenantID,
 		"organization": c.OrganizationID, "provider": c.ProviderID,
 		"protocol": c.Protocol, "purpose": c.Purpose,
@@ -83,7 +111,11 @@ func (c CredentialReferenceContext) EncryptionContext() (envelope.Context, error
 		"audience":         c.Audience, "key-id": c.EnvelopeKeyID,
 		"issued-at":  c.IssuedAt.Format(time.RFC3339Nano),
 		"expires-at": c.ExpiresAt.Format(time.RFC3339Nano),
-	})
+	}
+	if metadata {
+		fields["metadata-sha256"] = hex.EncodeToString(c.MetadataSHA256[:])
+	}
+	return envelope.NewContext(fields)
 }
 
 func credentialReferenceTime(at time.Time) bool {
@@ -108,13 +140,22 @@ type EncryptedCredentialReference struct {
 // It borrows wire until return and snapshots authenticated immutable state.
 // Callers must supply a bounded context; no deadline or retry is added here.
 func NewEncryptedCredentialReference(ctx context.Context, service *envelope.Service, wire []byte, binding CredentialReferenceContext) (EncryptedCredentialReference, error) {
+	// Metadata ingress has a distinct public type and explicit constructor.
+	// Legacy rotation requests must never interpret XML as signing material.
+	if binding.Purpose == SAMLIDPMetadataPurpose {
+		return EncryptedCredentialReference{}, ErrInvalidInput
+	}
+	return newEncryptedCredentialReference(ctx, service, wire, binding)
+}
+
+func newEncryptedCredentialReference(ctx context.Context, service *envelope.Service, wire []byte, binding CredentialReferenceContext) (EncryptedCredentialReference, error) {
 	if ctx == nil || service == nil || len(wire) == 0 || len(wire) > 32768 {
 		return EncryptedCredentialReference{}, ErrInvalidInput
 	}
 	if err := ctx.Err(); err != nil {
 		return EncryptedCredentialReference{}, err
 	}
-	aad, err := binding.EncryptionContext()
+	aad, err := binding.encryptionContext()
 	if err != nil {
 		return EncryptedCredentialReference{}, err
 	}
@@ -132,6 +173,11 @@ func NewEncryptedCredentialReference(ctx context.Context, service *envelope.Serv
 	}
 	if err != nil || len(plain) == 0 || len(plain) > 32768 {
 		return EncryptedCredentialReference{}, ErrForbidden
+	}
+	if binding.Purpose == SAMLIDPMetadataPurpose {
+		if len(plain) > SAMLIDPMetadataMaximumBytes || sha256.Sum256(plain) != binding.MetadataSHA256 {
+			return EncryptedCredentialReference{}, ErrForbidden
+		}
 	}
 	return EncryptedCredentialReference{sealed: sealed, binding: binding, valid: true}, nil
 }

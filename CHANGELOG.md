@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add distinct opt-in SAML metadata-document ingress with an exact approved
+  digest and bound provider context. Keep generic credential references closed
+  to this purpose; parsing, overlap validation and native refresh remain separate.
+
 - Define an optional explicit authenticated identity-endpoint role-snapshot
   policy and immutable bound freshness evidence for generic OAuth2 consumers.
   Preserve unselected OAuth2 and existing OIDC/SAML assertion validation; this
