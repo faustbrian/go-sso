@@ -44,6 +44,10 @@ type IdentityProofPolicySpec struct {
 	Issuer            string
 	SubjectKind       OAuthSubjectKind
 	EmailVerification OAuthEmailVerification
+	// RoleSnapshot optionally selects a consumer-declared authenticated identity
+	// endpoint contract for role-bearing snapshot time. Zero preserves the old
+	// profile; this does not authenticate a source or enable role synchronization.
+	RoleSnapshot OAuthRoleSnapshotPolicy `json:",omitzero"`
 }
 
 // IdentityProofPolicy is an immutable, explicitly configured trust policy for
@@ -67,9 +71,20 @@ func NewIdentityProofPolicy(spec IdentityProofPolicySpec) (IdentityProofPolicy, 
 	return IdentityProofPolicy{spec: spec}, nil
 }
 
-// Spec explicitly projects a scalar copy for trusted configuration persistence
-// or protocol composition. The projection does not establish current authority.
+// Spec projects the legacy, unselected configuration. Selected role-snapshot
+// policies fail closed so existing consumers cannot silently drop the selection.
+// Aware consumers must explicitly use SpecWithRoleSnapshot instead.
 func (p IdentityProofPolicy) Spec() (IdentityProofPolicySpec, error) {
+	if p.spec.RoleSnapshot.Enabled() {
+		return IdentityProofPolicySpec{}, ErrInvalidInput
+	}
+	return p.SpecWithRoleSnapshot()
+}
+
+// SpecWithRoleSnapshot explicitly projects the complete scalar configuration,
+// including any optional role-snapshot selection. The consumer must preserve and
+// enforce that selection. The projection does not establish current authority.
+func (p IdentityProofPolicy) SpecWithRoleSnapshot() (IdentityProofPolicySpec, error) {
 	if p.spec.Version == 0 {
 		return IdentityProofPolicySpec{}, ErrInvalidInput
 	}

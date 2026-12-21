@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Define an optional explicit authenticated identity-endpoint role-snapshot
+  policy and immutable bound freshness evidence for generic OAuth2 consumers.
+  Preserve unselected OAuth2 and existing OIDC/SAML assertion validation; this
+  root contract neither authenticates an endpoint nor applies role changes.
+
 - Retain optional redacted process-local DNS/HTTPS method and engine result
   counters without changing ownership or admission.
 

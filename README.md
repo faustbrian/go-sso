@@ -2,6 +2,10 @@
 
 Experimental, storage-neutral enterprise SSO workflows for Go 1.27.
 
+The optional [OAuth2 role-snapshot contract](docs/oauth-role-snapshot.md) defines
+bounded provider-snapshot evidence only. It does not enable a protocol adapter,
+provider guarantee or role synchronization.
+
 Selected profiles are **DNS domain proof** and explicitly opted-in **HTTPS
 well-known domain proof**: an existing authorized organization claim receives
 an SSO-issued capability-bound challenge, the selected adapter observes its

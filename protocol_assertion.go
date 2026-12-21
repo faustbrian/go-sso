@@ -40,6 +40,10 @@ type ProtocolAssertion struct {
 	ProviderProfileVersion uint64
 	MappingVersion         uint64
 	TokenReference         TokenVersion
+	// RoleSnapshot is optional immutable OAuth identity-endpoint metadata, not
+	// an OIDC/SAML issuer assertion. Selected consumers must also use the explicit
+	// policy-aware freshness check before applying their own role policy.
+	RoleSnapshot OAuthRoleSnapshotEvidence
 }
 
 // NewProtocolAssertion validates the complete bounded shape before cloning the
@@ -68,6 +72,9 @@ func (a ProtocolAssertion) Validate() error {
 		return ErrInvalidInput
 	}
 	if a.ProviderProfileVersion == 0 || a.MappingVersion == 0 || len(a.Attributes) > 256 {
+		return ErrInvalidInput
+	}
+	if a.RoleSnapshot != (OAuthRoleSnapshotEvidence{}) && !a.RoleSnapshot.matchesAssertion(a) {
 		return ErrInvalidInput
 	}
 	if a.TokenReference != (TokenVersion{}) {

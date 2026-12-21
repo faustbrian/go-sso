@@ -9,6 +9,7 @@ not proof of whole-unit or platform completion.
 ## Choose and adopt
 
 - [Goal: planned go-sso boundary](goal.md).
+- [Optional OAuth2 role-snapshot evidence](oauth-role-snapshot.md).
 - [Selected DNS implementation](../domain-verification/README.md).
 - [Native encrypted challenge custody](../postgres/README.md).
 
