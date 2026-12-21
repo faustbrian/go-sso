@@ -117,6 +117,7 @@ func newService(cfg Config, proof sso.IdentityProofPolicySpec, proofErr error) (
 	if err := validateIdentitySelection(mapping, proof, details.SubjectEncoding); err != nil {
 		return nil, err
 	}
+	//glippy:ignore context/no-background -- Constructor-only static validation performs no I/O and owns no lifecycle.
 	if _, err := oauth.SharedOAuth2Authorization(context.Background(), cfg.Profile, cfg.Authorization); err != nil {
 		return nil, err
 	}
