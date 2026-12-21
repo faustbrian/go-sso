@@ -47,6 +47,9 @@ func (p *ProviderCredentialsContributor) operation() identity.FeatureOperation {
 	if p.replacesSAMLIDPPins() {
 		op.SchemaID = "sso-" + samlIDPPinsRotationProfile
 	}
+	if p.refreshesSAMLMetadata() {
+		op.SchemaID = "sso-active-saml-approved-metadata-overlap-v1"
+	}
 	return op
 }
 
@@ -60,6 +63,7 @@ func (p *ProviderCredentialsContributor) replacesSAMLIDPPins() bool {
 type ProviderCredentialsContributor struct {
 	service                            *ProviderCredentialsService
 	request                            sso.ProviderCredentialsRotateRequest
+	ingress                            providerCredentialIngress
 	admission                          providerAdmission
 	intent                             identity.RequestIntent
 	binding                            identity.CommandBinding
@@ -68,6 +72,7 @@ type ProviderCredentialsContributor struct {
 	registry                           *kernel.ContributorRegistry
 	coordinator                        *kernel.Coordinator
 	metadata, credentialWire           []byte
+	enablementProof                    []byte
 	mappingVersion, previousGeneration uint64
 	commitment, outputHash             [32]byte
 	generation                         uint64
@@ -141,6 +146,9 @@ func (p *ProviderCredentialsContributor) requestContext(b kernel.RequestKeyPrepa
 	}
 	if p.replacesSAMLIDPPins() {
 		profile = samlIDPPinsRotationProfile
+	}
+	if p.refreshesSAMLMetadata() {
+		profile = "active-saml-approved-metadata-overlap-v1"
 	}
 	return envelope.NewContext(map[string]string{"owner": "sso/provider-credentials-request", "profile": profile, "binding": hex.EncodeToString(digest[:])})
 }
@@ -220,13 +228,15 @@ func (p *ProviderCredentialsContributor) prepare(ctx context.Context, b kernel.R
 	// The public factory's service is not native authority: authenticate again
 	// using only this configured owner, exact immutable ingress key/profile and
 	// original primary-time window before any native command is admitted.
-	native := p.request.CredentialReference
+	native := p.credentialIngress()
 	binding := native.Context()
 	if binding.Protocol != providerProtocolSAML {
-		native, err = sso.NewEncryptedCredentialReference(ctx, s.config.Envelope, p.credentialWire, binding)
+		var reference sso.EncryptedCredentialReference
+		reference, err = sso.NewEncryptedCredentialReference(ctx, s.config.Envelope, p.credentialWire, binding)
 		if err != nil {
 			return providerError(ctx, err)
 		}
+		native = credentialIngress{reference}
 	}
 	// The caller stamped the reference on its application clock, so validate
 	// it on the application clock; database time still bounds the work through
@@ -240,7 +250,7 @@ func (p *ProviderCredentialsContributor) prepare(ctx context.Context, b kernel.R
 	if err = p.loadConfiguration(ctx); err != nil {
 		return err
 	}
-	if binding.Protocol == providerProtocolSAML && !p.replacesSAMLIDPPins() {
+	if binding.Protocol == providerProtocolSAML && !p.updatesSAMLIDPTrust() {
 		contextWire, err := json.Marshal(binding)
 		if err != nil {
 			return sso.ErrInvalidInput
@@ -265,6 +275,10 @@ func (p *ProviderCredentialsContributor) prepare(ctx context.Context, b kernel.R
 		return sso.ErrInvalidInput
 	}
 	metadataHash, credentialHash := sha256.Sum256(p.metadata), sha256.Sum256(p.credentialWire)
+	var proofHash [32]byte
+	if p.refreshesSAMLMetadata() {
+		proofHash = sha256.Sum256(p.enablementProof)
+	}
 	frame, err := json.Marshal(struct {
 		Binding              providerStoredBinding
 		Metadata, Credential [32]byte
@@ -272,7 +286,8 @@ func (p *ProviderCredentialsContributor) prepare(ctx context.Context, b kernel.R
 		Organization         string
 		Admission            providerCredentialsAdmissionFrame
 		Network              string
-	}{providerStoredBinding(p.binding), metadataHash, credentialHash, native.Context(), s.updateOrganization, credentialsAdmissionFrame(p.admission), s.network})
+		EnablementProof      [32]byte `json:",omitzero"`
+	}{providerStoredBinding(p.binding), metadataHash, credentialHash, native.Context(), s.updateOrganization, credentialsAdmissionFrame(p.admission), s.network, proofHash})
 	if err != nil {
 		return sso.ErrInvalidInput
 	}
@@ -302,13 +317,26 @@ func credentialsAdmissionFrame(a providerAdmission) providerCredentialsAdmission
 	return providerCredentialsAdmissionFrame{a.status, a.organization, a.started, a.verified, a.until}
 }
 
+const providerCredentialsConfigurationColumnsSQL = `SELECT p.metadata_version::text,COALESCE(p.metadata_mapping_version,p.mapping_version)::text,COALESCE(p.metadata_configuration_envelope,p.configuration_envelope),p.pending_domains,p.enabled,COALESCE(c.generation,0)::text`
+const providerCredentialsConfigurationFromSQL = ` FROM sso_providers.providers p LEFT JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3`
+const providerCredentialsConfigurationSQL = providerCredentialsConfigurationColumnsSQL + providerCredentialsConfigurationFromSQL
+
 func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) error {
 	s := p.service.base
 	var versionText, mappingText, generationText string
 	var ciphertext []byte
+	var originalProof []byte
 	var pending int32
 	var enabled bool
-	err := s.pool.Raw().QueryRow(ctx, `SELECT p.metadata_version::text,COALESCE(p.metadata_mapping_version,p.mapping_version)::text,COALESCE(p.metadata_configuration_envelope,p.configuration_envelope),p.pending_domains,p.enabled,COALESCE(c.generation,0)::text FROM sso_providers.providers p LEFT JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3`, string(s.authentication.TenantID), s.updateOrganization, p.request.ProviderID).Scan(&versionText, &mappingText, &ciphertext, &pending, &enabled, &generationText)
+	query := providerCredentialsConfigurationSQL
+	values := []any{&versionText, &mappingText, &ciphertext, &pending, &enabled, &generationText}
+	if p.refreshesSAMLMetadata() {
+		// Generic credentials predate enablement storage. Only the selected
+		// active refresh profile may require its additional proof column.
+		query = providerCredentialsConfigurationColumnsSQL + `,p.enablement_proof` + providerCredentialsConfigurationFromSQL
+		values = append(values, &originalProof)
+	}
+	err := s.pool.Raw().QueryRow(ctx, query, string(s.authentication.TenantID), s.updateOrganization, p.request.ProviderID).Scan(values...)
 	if err != nil {
 		return providerError(ctx, err)
 	}
@@ -319,7 +347,9 @@ func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) 
 	if version != p.request.ExpectedVersion {
 		return sso.ErrConflict
 	}
-	if enabled {
+	// Ordinary rotations stay disabled-only; approved overlap refresh stays active.
+	expectedEnabled := p.refreshesSAMLMetadata()
+	if enabled != expectedEnabled {
 		return sso.ErrInvalidInput
 	}
 	p.previousGeneration, err = strconv.ParseUint(generationText, 10, 64)
@@ -328,11 +358,11 @@ func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) 
 	}
 	// The credential row holds the SP signer (or client secret), never IdP
 	// trust. Pin rotation uses the successor metadata version as its generation.
-	if !p.replacesSAMLIDPPins() {
+	if !p.updatesSAMLIDPTrust() {
 		if p.previousGeneration == math.MaxUint64 {
 			return sso.ErrUnavailable
 		}
-		if p.request.CredentialReference.Context().Generation != p.previousGeneration+1 {
+		if p.credentialIngress().Context().Generation != p.previousGeneration+1 {
 			return sso.ErrConflict
 		}
 	}
@@ -353,9 +383,12 @@ func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) 
 	if pending < 1 || pending > 128 {
 		return sso.ErrUnavailable
 	}
-	protocol := p.request.CredentialReference.Context().Protocol
+	protocol := p.credentialIngress().Context().Protocol
 	if protocol == providerProtocolSAML {
 		current, err := s.readProviderSAMLConfiguration(p.metadata, p.mappingVersion, int(pending))
+		if err == nil && p.refreshesSAMLMetadata() {
+			return p.prepareSAMLMetadataRefresh(ctx, current, originalProof)
+		}
 		if err == nil && p.replacesSAMLIDPPins() {
 			return p.prepareSAMLIDPPins(ctx, current)
 		}
@@ -370,7 +403,7 @@ func (p *ProviderCredentialsContributor) configurationContext(version string) (e
 	return envelope.NewContext(map[string]string{
 		"owner": "sso/provider", "tenant": string(s.authentication.TenantID),
 		"organization": s.updateOrganization, "provider": p.request.ProviderID,
-		"protocol": p.request.CredentialReference.Context().Protocol,
+		"protocol": p.credentialIngress().Context().Protocol,
 		"purpose":  "static-configuration", "version": version,
 	})
 }
@@ -535,7 +568,7 @@ func (p *ProviderCredentialsContributor) admit(ctx context.Context, w kernel.Wor
 		return err
 	}
 	lifetime, err := a.session.Session.Lifetime(at)
-	if err != nil || !lifetime.Fresh || !a.sessionValid() || at.Before(a.verified) || !at.Before(a.until) || !a.credentialReferenceValid(p.request.CredentialReference) {
+	if err != nil || !lifetime.Fresh || !a.sessionValid() || at.Before(a.verified) || !at.Before(a.until) || a.clock == nil || p.credentialIngress().ValidateAt(a.clock.Now()) != nil {
 		return identity.ForbiddenError{}
 	}
 	return nil
@@ -545,7 +578,7 @@ func (p *ProviderCredentialsContributor) requireProvider(ctx context.Context, w 
 	version, generation := p.request.ExpectedVersion, p.previousGeneration
 	if after {
 		version++
-		if !p.replacesSAMLIDPPins() {
+		if !p.updatesSAMLIDPTrust() {
 			generation++
 		}
 	}
@@ -562,8 +595,12 @@ func (p *ProviderCredentialsContributor) requireProvider(ctx context.Context, w 
 	if err = rows.Scan(&actualVersion, &enabled, &actualGeneration); err != nil {
 		return err
 	}
-	if rows.Next() || rows.Err() != nil || enabled || actualVersion != strconv.FormatUint(version, 10) || actualGeneration != strconv.FormatUint(generation, 10) {
+	if rows.Next() || rows.Err() != nil || enabled != p.refreshesSAMLMetadata() || actualVersion != strconv.FormatUint(version, 10) || actualGeneration != strconv.FormatUint(generation, 10) {
 		return identity.ConflictError{}
+	}
+	rows.Close()
+	if p.refreshesSAMLMetadata() && !after {
+		return p.requireNoLiveSAMLRefreshCustody(ctx, w)
 	}
 	return nil
 }
@@ -607,11 +644,12 @@ func (p *ProviderCredentialsContributor) GenerateFeaturePreparation(ctx context.
 		return nil, sso.ErrUnavailable
 	}
 	plain, err := json.Marshal(struct {
-		Generation     uint64
-		Commitment     [32]byte
-		Metadata       []byte
-		MappingVersion uint64
-	}{generation, p.commitment, metadata, p.mappingVersion})
+		Generation      uint64
+		Commitment      [32]byte
+		Metadata        []byte
+		MappingVersion  uint64
+		EnablementProof []byte `json:",omitempty"`
+	}{generation, p.commitment, metadata, p.mappingVersion, p.enablementProof})
 	defer clear(plain)
 	if err != nil || len(plain) > credentialPreparationMaximumBytes {
 		return nil, sso.ErrUnavailable
@@ -637,14 +675,19 @@ func (p *ProviderCredentialsContributor) RestoreFeaturePreparation(ctx context.C
 		return identity.Command{}, kernel.CommandPlan{}, err
 	}
 	var output struct {
-		Generation     uint64
-		Commitment     [32]byte
-		Metadata       []byte
-		MappingVersion uint64
+		Generation      uint64
+		Commitment      [32]byte
+		Metadata        []byte
+		MappingVersion  uint64
+		EnablementProof []byte `json:",omitempty"`
 	}
 	if json.Unmarshal(plain, &output) != nil || output.Generation != generation || output.Commitment != p.commitment || output.MappingVersion != p.mappingVersion || len(output.Metadata) == 0 || len(output.Metadata) > providerConfigurationEnvelopeMaximumBytes {
 		return identity.Command{}, kernel.CommandPlan{}, sso.ErrUnavailable
 	}
+	if (p.refreshesSAMLMetadata() && (len(output.EnablementProof) == 0 || len(output.EnablementProof) > providerEnableProofMaximumBytes)) || (!p.refreshesSAMLMetadata() && len(output.EnablementProof) != 0) {
+		return identity.Command{}, kernel.CommandPlan{}, sso.ErrUnavailable
+	}
+	p.enablementProof = output.EnablementProof
 	clear(p.metadata)
 	p.metadata = output.Metadata
 	p.generation, p.outputHash = generation, sha256.Sum256(wire)
@@ -672,14 +715,19 @@ func (p *ProviderCredentialsContributor) ApplyFeature(ctx context.Context, w ker
 		return identity.FeatureReceipt{}, err
 	}
 	s := p.service.base
-	n, err := w.Exec(ctx, `UPDATE sso_providers.providers SET metadata_version=$4::numeric,metadata_configuration_envelope=$5,metadata_mapping_version=$6::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND metadata_version=$7::numeric AND NOT enabled`, string(b.TenantID), s.updateOrganization, b.RecordID, strconv.FormatUint(p.request.ExpectedVersion+1, 10), p.metadata, strconv.FormatUint(p.mappingVersion, 10), strconv.FormatUint(p.request.ExpectedVersion, 10))
+	var n int64
+	if p.refreshesSAMLMetadata() {
+		n, err = w.Exec(ctx, refreshProviderSAMLMetadataSQL, string(b.TenantID), s.updateOrganization, b.RecordID, strconv.FormatUint(p.request.ExpectedVersion+1, 10), p.metadata, strconv.FormatUint(p.mappingVersion, 10), strconv.FormatUint(p.request.ExpectedVersion, 10), p.enablementProof)
+	} else {
+		n, err = w.Exec(ctx, `UPDATE sso_providers.providers SET metadata_version=$4::numeric,metadata_configuration_envelope=$5,metadata_mapping_version=$6::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND metadata_version=$7::numeric AND NOT enabled`, string(b.TenantID), s.updateOrganization, b.RecordID, strconv.FormatUint(p.request.ExpectedVersion+1, 10), p.metadata, strconv.FormatUint(p.mappingVersion, 10), strconv.FormatUint(p.request.ExpectedVersion, 10))
+	}
 	if err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	if n != 1 {
 		return identity.FeatureReceipt{}, identity.ConflictError{}
 	}
-	if !p.replacesSAMLIDPPins() {
+	if !p.updatesSAMLIDPTrust() {
 		if err := p.writeInstalledCredential(ctx, w, b); err != nil {
 			return identity.FeatureReceipt{}, err
 		}

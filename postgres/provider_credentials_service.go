@@ -57,9 +57,10 @@ type ProviderCredentialsConfig struct {
 // Concurrent calls use independent native contributors; the caller owns all
 // existing pool/key/policy resources for the complete recovery lifetime.
 type ProviderCredentialsService struct {
-	base       *ProviderService
-	profile    ProviderCredentialsConfig
-	browserKey bool
+	base             *ProviderService
+	profile          ProviderCredentialsConfig
+	browserKey       bool
+	metadataApproval *SAMLMetadataRefreshApproval
 }
 
 // NewProviderCredentialsService snapshots the organization-bound native service
@@ -159,8 +160,13 @@ func (s *ProviderCredentialsService) ProviderCredentialsRotate(ctx context.Conte
 }
 
 func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderCredentialsRotateRequest, key identity.IdempotencyKey) (out sso.ProviderCredentialsRotateResult, err error) {
+	return s.rotateIngress(ctx, r, key, credentialIngress{r.CredentialReference})
+}
+
+func (s *ProviderCredentialsService) rotateIngress(ctx context.Context, r sso.ProviderCredentialsRotateRequest, key identity.IdempotencyKey, ingress providerCredentialIngress) (out sso.ProviderCredentialsRotateResult, err error) {
 	_, commandErr := identity.ParseCommandID(string(r.CommandID))
-	if s == nil || s.base == nil || ctx == nil || !providerID(r.ProviderID) || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 || r.OverlapPolicy.Validate() != nil {
+	refresh := ingress.metadataRefresh()
+	if s == nil || s.base == nil || ctx == nil || !providerID(r.ProviderID) || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 || (!refresh && r.OverlapPolicy.Validate() != nil) || (refresh && (s.metadataApproval == nil || s.browserKey)) {
 		return out, sso.ErrInvalidInput
 	}
 	if s.browserKey {
@@ -176,15 +182,15 @@ func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderC
 			return out, sso.ErrInvalidInput
 		}
 	}
-	reference := r.CredentialReference.Context()
-	if _, contextErr := reference.EncryptionContext(); contextErr != nil || reference.ProviderID != r.ProviderID || reference.ProviderVersion != r.ExpectedVersion || reference.TenantID != string(s.base.authentication.TenantID) || reference.OrganizationID != s.base.updateOrganization || reference.EnvelopeKeyID != s.profile.IngressKeyID || reference.ExpiresAt.Sub(reference.IssuedAt) > s.profile.MaximumReferenceLifetime {
+	reference := ingress.Context()
+	if _, contextErr := ingress.encryptionContext(); contextErr != nil || reference.ProviderID != r.ProviderID || reference.ProviderVersion != r.ExpectedVersion || reference.TenantID != string(s.base.authentication.TenantID) || reference.OrganizationID != s.base.updateOrganization || reference.EnvelopeKeyID != s.profile.IngressKeyID || reference.ExpiresAt.Sub(reference.IssuedAt) > s.profile.MaximumReferenceLifetime {
 		return out, sso.ErrForbidden
 	}
 	if reference.Protocol == providerProtocolOAuth2 && !s.base.oauthRegistration {
 		return out, sso.ErrForbidden
 	}
 	if reference.Protocol == providerProtocolSAML {
-		if reference.Purpose == sso.SAMLIDPSigningCertificatesPurpose {
+		if reference.Purpose == sso.SAMLIDPSigningCertificatesPurpose || refresh {
 			if s.base.samlValidator == nil || s.base.samlOrigin == "" {
 				return out, sso.ErrForbidden
 			}
@@ -192,7 +198,7 @@ func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderC
 			return out, sso.ErrForbidden
 		}
 	}
-	wire, err := r.CredentialReference.EncryptedEnvelope().MarshalBinary()
+	wire, err := ingress.EncryptedEnvelope().MarshalBinary()
 	if err != nil || len(wire) == 0 || len(wire) > 32768 {
 		return out, sso.ErrInvalidInput
 	}
@@ -202,11 +208,11 @@ func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderC
 	if err != nil {
 		return out, err
 	}
-	intent, err := s.rotationIntent(r, wire)
+	intent, err := s.rotationIntentIngress(r, wire, ingress)
 	if err != nil {
 		return out, sso.ErrInvalidInput
 	}
-	p := &ProviderCredentialsContributor{service: s, request: r, admission: a, intent: intent, credentialWire: wire}
+	p := &ProviderCredentialsContributor{service: s, request: r, ingress: ingress, admission: a, intent: intent, credentialWire: wire}
 	defer func() { clear(p.metadata) }()
 	if err = p.compose(); err != nil {
 		return out, err
@@ -217,8 +223,30 @@ func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderC
 	caller := s.base.kernelDecision(bound.UserID, "identity.request-admission", op.OperationID)
 	caller.Request.Action = authorization.Action(op.OperationID)
 	registration := kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: op}
-	keyBinding, retained, err := p.coordinator.ResolvePreparedRequestKey(ctx, scope, key, intent, caller, registration, p)
-	defer clear(retained)
+	var keyBinding kernel.RequestKeyPreparationBinding
+	var retained []byte
+	defer func() { clear(retained) }()
+	found := false
+	if refresh {
+		// Existing mappings must always reach native recovery, even when the
+		// current provider has advanced. This read-only owner API distinguishes
+		// them without admitting a new key or re-preparing old input.
+		keyBinding, retained, found, err = p.coordinator.ReadPreparedRequestKey(ctx, scope, key, intent, caller, registration, p)
+		if err != nil {
+			return out, providerError(ctx, err)
+		}
+		if !found {
+			if ingress.ValidateAt(s.base.config.Clock.Now()) != nil {
+				return out, sso.ErrForbidden
+			}
+			if err := s.preflightSAMLMetadataRefresh(ctx, reference); err != nil {
+				return out, err
+			}
+		}
+	}
+	if !found {
+		keyBinding, retained, err = p.coordinator.ResolvePreparedRequestKey(ctx, scope, key, intent, caller, registration, p)
+	}
 	if err != nil {
 		if p.failure != nil {
 			return out, p.failure
@@ -235,15 +263,25 @@ func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderC
 	if err != nil {
 		return out, providerError(ctx, err)
 	}
-	if p.binding != original {
-		query := s.base.kernelDecision(bound.UserID, "identity.user", string(bound.UserID))
-		query.Request.Action = authorization.Action(op.OperationID)
-		out.Completion, err = p.coordinator.RecoverPreparedFeatureCommand(ctx, providerRecovery(original), query, registration, p)
-	} else {
+	if p.binding == original {
 		var plan kernel.CommandPlan
 		plan, err = p.plan(false)
 		if err == nil {
 			out.Completion, err = p.coordinator.ExecutePreparedFeature(ctx, p.command, plan)
+		}
+	}
+	if p.binding != original || (refresh && err != nil) {
+		// A mapped refresh whose final eligibility check loses a race is not
+		// a known pre-admission refusal. Ask the existing owner for its outcome;
+		// an absent claim remains Unknown and never authorizes fresh execution.
+		if refresh && err != nil {
+			out.ReconciliationRequired = true
+		}
+		query := s.base.kernelDecision(bound.UserID, "identity.user", string(bound.UserID))
+		query.Request.Action = authorization.Action(op.OperationID)
+		out.Completion, err = p.coordinator.RecoverPreparedFeatureCommand(ctx, providerRecovery(original), query, registration, p)
+		if refresh && err == nil {
+			out.ReconciliationRequired = false
 		}
 	}
 	if out.Completion.Outcome == identity.CommitOutcomeUnknown || out.Completion.Outcome == identity.CommitOutcomeInProgress {
@@ -262,8 +300,16 @@ func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderC
 }
 
 func (s *ProviderCredentialsService) rotationIntent(r sso.ProviderCredentialsRotateRequest, wire []byte) (identity.RequestIntent, error) {
-	contextWire, _ := json.Marshal(r.CredentialReference.Context())
+	return s.rotationIntentIngress(r, wire, credentialIngress{r.CredentialReference})
+}
+
+func (s *ProviderCredentialsService) rotationIntentIngress(r sso.ProviderCredentialsRotateRequest, wire []byte, ingress providerCredentialIngress) (identity.RequestIntent, error) {
+	contextWire, _ := json.Marshal(ingress.Context())
 	contextHash, credentialHash := sha256.Sum256(contextWire), sha256.Sum256(wire)
+	overlap := "none"
+	if ingress.metadataRefresh() {
+		overlap = "approved-metadata-overlap"
+	}
 	fields := []identity.FeatureField{
 		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.base.updateOrganization}},
 		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.ProviderID}},
@@ -275,7 +321,7 @@ func (s *ProviderCredentialsService) rotationIntent(r sso.ProviderCredentialsRot
 		identity.FeatureField{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strconv.FormatUint(r.ExpectedVersion, 10)}},
 		identity.FeatureField{Name: "credential", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: credentialHash[:]}},
 		identity.FeatureField{Name: "credential-context", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: contextHash[:]}},
-		identity.FeatureField{Name: "overlap", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "none"}},
+		identity.FeatureField{Name: "overlap", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: overlap}},
 		identity.FeatureField{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.base.config.PolicyID}},
 	)
 	if s.browserKey {

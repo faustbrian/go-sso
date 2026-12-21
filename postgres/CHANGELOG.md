@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Select independently approved overlapping SAML metadata refresh through the
+  existing native credential owner. Keep active provider state and original
+  enablement-proof freshness, refuse live predecessor sign-in custody, and
+  preserve ordinary disabled-only no-overlap rotation.
+
 - Add explicit generic OAuth2 enterprise first-login provisioning through the
   existing identity, organization, MFA and session owners. Preserve default-off
   selection, original callback/recovery custody and existing linked sign-in.

@@ -1,0 +1,9 @@
+//go:build integration
+
+package postgres
+
+const SAMLRefreshProviderPreflightForTest = preflightSAMLRefreshProviderSQL
+const SAMLRefreshProviderPreparationForTest = providerCredentialsConfigurationColumnsSQL + `,p.enablement_proof` + providerCredentialsConfigurationFromSQL
+const SAMLRefreshLiveLoginForTest = liveSAMLRefreshLoginSQL
+const SAMLRefreshLiveIDPConfirmationForTest = liveSAMLRefreshIDPConfirmationSQL
+const SAMLRefreshApplyForTest = refreshProviderSAMLMetadataSQL
