@@ -63,10 +63,14 @@ func (s *ProviderService) ProviderRegisterOauth(ctx context.Context, r sso.Provi
 	if s == nil || ctx == nil || r.Validate() != nil {
 		return sso.ProviderRegisterOauthResult{}, sso.ErrInvalidInput
 	}
+	proof, _ := r.IdentityProofPolicy.Spec()
+	return s.registerOAuthProvider(ctx, r, proof)
+}
+
+func (s *ProviderService) registerOAuthProvider(ctx context.Context, r sso.ProviderRegisterOauthRequest, proof sso.IdentityProofPolicySpec) (sso.ProviderRegisterOauthResult, error) {
 	if !s.oauthRegistration {
 		return sso.ProviderRegisterOauthResult{}, sso.ErrForbidden
 	}
-	proof, _ := r.IdentityProofPolicy.Spec()
 	request := providerCommandInput{CommandID: r.CommandID, OrganizationID: r.OrganizationID,
 		Issuer: proof.Issuer, Domains: r.Domains, Mapping: r.Mapping, protocol: providerProtocolOAuth2}
 	result, err := s.registerDisabledProvider(ctx, request, r.IdempotencyKey, func(context.Context) ([]byte, error) {

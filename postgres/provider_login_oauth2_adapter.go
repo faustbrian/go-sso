@@ -46,6 +46,7 @@ type OAuth2ProtocolAdapterConfig struct {
 	Profile                oauth.OAuth2UserInfoProfile
 	IdentityProof          sso.IdentityProofPolicy
 	Mapping                sso.AttributeMapping
+	RoleClaimNames         []string
 	Authorization          oauth.AuthorizationParameters
 	CapabilityExpiresAt    time.Time
 	Clock                  oauth.Clock
@@ -118,6 +119,10 @@ func (p *providerLoginCallbackPhase) generateOAuth2AdapterAccepted(ctx context.C
 	if err := validateProviderOAuth2ExchangeProfile(p.original, selected, *p.oauth2, material.configuration); err != nil {
 		return nil, err
 	}
+	if p.oauthRoleMapping == nil && material.configuration.Proof.RoleSnapshot.Enabled() || p.oauthRoleMapping != nil &&
+		(material.configuration.Proof != p.oauthRoleMapping.proofSpec || material.configuration.Mapping != p.oauthRoleMapping.mapping) {
+		return p.sealProviderLoginCallbackRefusal(ctx, generation)
+	}
 	tx, err := binding.protocolTransaction(p.original)
 	if err != nil {
 		return nil, err
@@ -132,6 +137,9 @@ func (p *providerLoginCallbackPhase) generateOAuth2AdapterAccepted(ctx context.C
 	}
 	config := newOAuth2ProtocolAdapterConfig(tx, binding.Public, selected.CredentialGeneration, *p.oauth2, clock, proof, mapping)
 	config.ObservedAt, config.ValidUntil = p.found.ObservedAt, p.authority.deadline
+	if p.oauthRoleMapping != nil {
+		config.RoleClaimNames = slices.Clone(p.oauthRoleMapping.claimNames)
+	}
 	return p.completeOAuth2WithAdapter(ctx, config, material, generation, admission, aad)
 }
 
@@ -210,7 +218,7 @@ func (p *providerLoginCallbackPhase) completeOAuth2WithAdapter(ctx context.Conte
 			recipientErr = err
 			return sso.TokenVersion{}, err
 		}
-		output, err = p.sealAcceptedOutput(call, generation, admission, aad, recipient, jit, evidence.ExpiresAt, oauth.ExchangeResult{Tokens: tokens})
+		output, err = p.sealAcceptedOutput(call, generation, admission, aad, recipient, jit, evidence.ExpiresAt, oauth.ExchangeResult{Tokens: tokens}, &evidence.Assertion)
 		if err != nil {
 			return sso.TokenVersion{}, err
 		}

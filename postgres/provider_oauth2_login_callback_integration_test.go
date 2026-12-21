@@ -90,6 +90,7 @@ type nativeOAuth2JourneyFixture struct {
 	transport        ssopg.StaticOAuth2CompletionProfile
 	lookup           session.DigestKey
 	csrf             session.CSRFKey
+	roleSnapshot     *nativeOAuth2RoleSnapshotIssuer
 }
 
 func newNativeOAuth2JourneyFixture(t *testing.T, mode string, traces ...*providerTrace) nativeOAuth2JourneyFixture {
@@ -102,6 +103,7 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 	basic := strings.HasPrefix(mode, "basic-")
 	mode = strings.TrimPrefix(mode, "basic-")
 	jitFixture := strings.HasPrefix(mode, "jit-")
+	snapshotFixture := strings.HasPrefix(mode, "role-snapshot")
 	var revocation url.URL
 	if strings.HasPrefix(mode, "restorable-vault-revoke") || strings.HasPrefix(mode, "restorable-vault-refresh") {
 		revocation = url.URL{Scheme: "https", Host: "provider.example.com", Path: "/revoke"}
@@ -112,7 +114,7 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 		authentication = oauth.ClientSecretBasic
 		installedAuthentication = sso.OAuthClientSecretBasic
 	}
-	x := newProviderOAuthLoginStartFixtureConfigured(t, revocation, installedAuthentication, jitFixture)
+	x := newProviderOAuthLoginStartFixtureSelected(t, revocation, installedAuthentication, jitFixture, snapshotFixture)
 	x.config.RestorableOAuth2Vault = strings.HasPrefix(mode, "restorable-vault")
 	if mode == "restorable-vault-revoke-local-outcome" {
 		k, err := keyring.New(map[string][]byte{x.config.KeyReference: bytes.Repeat([]byte{0x94}, 32)})
@@ -124,9 +126,14 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 			t.Fatal(err)
 		}
 	}
-	installNativeOAuth2JourneyMigrations(t, x.enable.f)
+	if !snapshotFixture {
+		installNativeOAuth2JourneyMigrations(t, x.enable.f)
+	}
 	if jitFixture {
 		installNativeOAuth2JITJourneyMigrations(t, x.enable.f)
+	}
+	if snapshotFixture {
+		prepareNativeCallbackRoleForOrganization(t, x.providerLoginStartFixture, x.profile.OrganizationID, nativeOAuth2SnapshotRole)
 	}
 	policy := kernel.CommandQueryPolicy{Authorization: nativeOAuth2JourneyPolicy{}, Clock: clock.System{}, PolicyVersion: 1}
 	x.config.Coordinator.AdmissionPolicy, x.config.Coordinator.QueryPolicy = &policy, &policy
@@ -164,6 +171,10 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 		}
 	}
 	challenge := started.RedirectURI.Query().Get("code_challenge")
+	var roleSnapshot *nativeOAuth2RoleSnapshotIssuer
+	if snapshotFixture {
+		roleSnapshot = &nativeOAuth2RoleSnapshotIssuer{challenge: challenge, observation: "grant"}
+	}
 	posts, identities, revokes, refreshes := &atomic.Int32{}, &atomic.Int32{}, &atomic.Int32{}, &atomic.Int32{}
 	refreshEntered, refreshRelease := make(chan struct{}, 1), make(chan struct{})
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -251,9 +262,13 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 			} else if r.Header.Get("Authorization") != "" {
 				t.Error("Post authentication unexpectedly sent a credential header")
 			}
+			expectedChallenge := challenge
+			if roleSnapshot != nil {
+				expectedChallenge = roleSnapshot.expectedChallenge()
+			}
 			if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != nativeOAuth2JourneyCode ||
 				clientID != x.profile.ClientID || secret != strings.Repeat("9", 32) ||
-				r.PostForm.Get("redirect_uri") != x.profile.ProtocolRedirectURI || base64.RawURLEncoding.EncodeToString(verifier[:]) != challenge {
+				r.PostForm.Get("redirect_uri") != x.profile.ProtocolRedirectURI || base64.RawURLEncoding.EncodeToString(verifier[:]) != expectedChallenge {
 				t.Error("provider exchange changed installed credentials or original code/redirect/PKCE")
 				http.Error(w, "invalid grant", http.StatusBadRequest)
 				return
@@ -282,6 +297,10 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 					mail = "new-member@elsewhere.example"
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"stable_id": nativeOAuth2JourneySubject, "email": mail, "email_verified": mode != "jit-unverified"})
+				return
+			}
+			if roleSnapshot != nil {
+				_ = json.NewEncoder(w).Encode(roleSnapshot.identity())
 				return
 			}
 			if mode == "late-member-removal" {
@@ -388,8 +407,14 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 			t.Fatal("select native OAuth2 first-login policy", err)
 		}
 	}
+	if snapshotFixture && mode != "role-snapshot-disabled" {
+		completion, err = completion.WithRoleSnapshot([]ssopg.StaticOAuth2RoleSnapshotMapping{nativeOAuth2RoleSnapshotMapping(t, x)})
+		if err != nil {
+			t.Fatal("select native OAuth2 linked-member role snapshot", err)
+		}
+	}
 	query := url.Values{"code": {nativeOAuth2JourneyCode}, "state": {started.RedirectURI.Query().Get("state")}, "iss": {nativeOAuth2JourneyIssuer}}
-	return nativeOAuth2JourneyFixture{start: x, completion: completion, completionConfig: completionConfig, request: ssopg.ProviderOAuth2LoginCallbackRequest{RawQuery: query.Encode(), Browser: x.browser, ReceivedRedirectURI: x.profile.ProtocolRedirectURI}, startedID: started.TransactionID, posts: posts, identities: identities, revokes: revokes, refreshes: refreshes, refreshEntered: refreshEntered, refreshRelease: refreshRelease, transport: completionProfiles[0], lookup: lookup, csrf: csrf}
+	return nativeOAuth2JourneyFixture{start: x, completion: completion, completionConfig: completionConfig, request: ssopg.ProviderOAuth2LoginCallbackRequest{RawQuery: query.Encode(), Browser: x.browser, ReceivedRedirectURI: x.profile.ProtocolRedirectURI}, startedID: started.TransactionID, posts: posts, identities: identities, revokes: revokes, refreshes: refreshes, refreshEntered: refreshEntered, refreshRelease: refreshRelease, transport: completionProfiles[0], lookup: lookup, csrf: csrf, roleSnapshot: roleSnapshot}
 }
 
 type nativeRevocationManagedKeyFixture struct{ *keyring.Provider }

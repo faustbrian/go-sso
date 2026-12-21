@@ -49,8 +49,17 @@ func newProviderOAuthLoginStartFixtureWithAuthentication(t *testing.T, revocatio
 
 func newProviderOAuthLoginStartFixtureConfigured(t *testing.T, revocation url.URL, authentication sso.OAuthClientAuthentication, jit bool) providerOAuthLoginStartFixture {
 	t.Helper()
+	return newProviderOAuthLoginStartFixtureSelected(t, revocation, authentication, jit, false)
+}
+
+func newProviderOAuthLoginStartFixtureSelected(t *testing.T, revocation url.URL, authentication sso.OAuthClientAuthentication, jit, snapshot bool) providerOAuthLoginStartFixture {
+	t.Helper()
 	x := newProviderLoginStartFixture(t)
 	installProviderOAuthLoginStartHistory(t, x.enable.f)
+	if snapshot {
+		installNativeOAuth2JourneyMigrations(t, x.enable.f)
+		installNativeOAuth2RoleSnapshotHistory(t, x.enable.f)
+	}
 	providers, err := x.enable.service.WithOAuthRegistration()
 	if err != nil {
 		t.Fatal("select native OAuth registry", err)
@@ -72,7 +81,33 @@ func newProviderOAuthLoginStartFixtureConfigured(t *testing.T, revocation url.UR
 			t.Fatal(err)
 		}
 	}
-	registered, err := providers.ProviderRegisterOauth(x.enable.f.ctx, request)
+	var registered sso.ProviderRegisterOauthResult
+	if snapshot {
+		request.IdentityProofPolicy = nativeOAuth2RoleSnapshotProof(t)
+		providerCount := func() int {
+			var count int
+			if err := x.enable.f.pool.Raw().QueryRow(x.enable.f.ctx, `SELECT count(*) FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2`, string(x.config.TenantID), request.OrganizationID).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		before := providerCount()
+		if _, ordinaryErr := providers.ProviderRegisterOauth(x.enable.f.ctx, request); !errors.Is(ordinaryErr, sso.ErrInvalidInput) {
+			t.Fatal("ordinary registration accepted selected snapshot metadata", ordinaryErr)
+		}
+		if providerCount() != before {
+			t.Fatal("ordinary registration wrote selected metadata before rejecting it")
+		}
+		registered, err = providers.ProviderRegisterOauthWithRoleSnapshot(x.enable.f.ctx, request)
+		if err == nil {
+			replayed, retryErr := providers.ProviderRegisterOauthWithRoleSnapshot(x.enable.f.ctx, request)
+			if retryErr != nil || replayed.Provider.ID != registered.Provider.ID || replayed.Provider.Enabled || replayed.Provider.Version != registered.Provider.Version || providerCount() != before+1 {
+				t.Fatal("selected registration retry changed its original disabled provider", retryErr)
+			}
+		}
+	} else {
+		registered, err = providers.ProviderRegisterOauth(x.enable.f.ctx, request)
+	}
 	if err != nil || registered.Completion.Outcome != identity.CommitOutcomeCommitted || registered.Provider.Protocol != "oauth2" || registered.Provider.Enabled {
 		t.Fatal("commit disabled OAuth provider", err)
 	}

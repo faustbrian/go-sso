@@ -74,7 +74,8 @@ func (s *ProviderOAuth2LoginCompletionService) WithJIT(c ProviderOAuth2LoginJITC
 		_, transport := s.profiles[key]
 		original, started := s.start.oauthProfiles[key]
 		_, duplicate := selected.jitPolicies[key]
-		if !transport || !started || duplicate || policy.MappingVersion != original.MappingVersion ||
+		_, roleSnapshot := s.roleSnapshots[key]
+		if !transport || !started || duplicate || roleSnapshot || policy.MappingVersion != original.MappingVersion ||
 			policy.Version == 0 || policy.MembershipVersion == 0 ||
 			policy.MaximumMembers < 1 || policy.MaximumMembers > 100000 || policy.MaximumPerUser < 1 || policy.MaximumPerUser > 1000 {
 			return nil, sso.ErrInvalidInput

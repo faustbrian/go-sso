@@ -14,10 +14,10 @@ require (
 	github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220090830-f3d12263605d
 	github.com/faustbrian/go-clock v1.2.1
 	github.com/faustbrian/go-identifier/v2 v2.1.0
-	github.com/faustbrian/go-identity v0.0.0-20261220133515-350b06cacdc1
+	github.com/faustbrian/go-identity v0.0.0-20261221031708-0d46176e408f
 	github.com/faustbrian/go-identity/email v0.0.0-20261130091526-b13c306ed19c
 	github.com/faustbrian/go-identity/mfa/postgres v0.0.0-20261221034703-e6d124af6b50
-	github.com/faustbrian/go-identity/oauth v0.0.0-20261220090203-44f30798dba0
+	github.com/faustbrian/go-identity/oauth v0.0.0-20261221041809-e96faccca907
 	github.com/faustbrian/go-identity/password/postgres v0.0.0-20261130100526-40c4f1038ccf
 	github.com/faustbrian/go-identity/postgres v0.0.0-20261221032739-9fa771a5be84
 	github.com/faustbrian/go-identity/risk v0.0.0-20261220060228-0938c5bf38b8
@@ -26,15 +26,15 @@ require (
 	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261221031808-07d8af85c595
 	github.com/faustbrian/go-identity/session/valkey v0.0.0-20261130022610-bd61ce6a057a
 	github.com/faustbrian/go-migrations/v3 v3.2.2
-	github.com/faustbrian/go-organization v0.0.0-20261221022016-c000548ea573
-	github.com/faustbrian/go-organization/postgres v0.0.0-20261221034011-03304e8ca67a
+	github.com/faustbrian/go-organization v0.0.0-20261221041957-07e948fa8e85
+	github.com/faustbrian/go-organization/postgres v0.0.0-20261221063923-8c36a760e12c
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/faustbrian/go-rate-limit/v2 v2.1.0
 	github.com/faustbrian/go-scim v0.0.0-20261215123140-6d24855d18b0
 	github.com/faustbrian/go-scim/organization v0.0.0-20261213014213-10b656a85436
 	github.com/faustbrian/go-scim/postgres v0.0.0-20261216134755-1360d91dd6fe
 	github.com/faustbrian/go-secret-envelope/v2 v2.0.3
-	github.com/faustbrian/go-sso v0.0.0-20261221044552-052a5bf3c147
+	github.com/faustbrian/go-sso v0.0.0-20261221070703-4151171568de
 	github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734
 	github.com/faustbrian/go-sso/oidc v0.0.0-20261220084131-a7dbe74b1e10
 	github.com/faustbrian/go-sso/saml v0.0.0-20261220120144-c9030c5362cb
@@ -63,7 +63,7 @@ require (
 	github.com/faustbrian/go-identity/username v0.0.0-20261220062139-e8b912bba3be // indirect
 	github.com/faustbrian/go-migrations/v2 v2.0.0 // indirect
 	github.com/faustbrian/go-password/v2 v2.1.0 // indirect
-	github.com/faustbrian/go-sso/oauth2 v0.0.0-20261220142427-82b72ff3f5b0 // indirect
+	github.com/faustbrian/go-sso/oauth2 v0.0.0-20261221070703-4151171568de // indirect
 	github.com/faustbrian/go-webauthn v0.0.0-20261128045753-8003cc30c990 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect

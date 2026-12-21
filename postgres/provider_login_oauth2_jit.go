@@ -144,14 +144,20 @@ func (p *providerLoginCallbackPhase) applyOAuth2JIT(ctx context.Context, w kerne
 }
 
 // UpdateSSOOAuth2Organization implements the existing native session effect's
-// synchronous original-Work port. The membership owner alone consumes the
-// OAuth2 creation receipt and applies the already bound ordinary-member intent.
+// synchronous original-Work port. Exactly one selected existing organization
+// owner applies ordinary JIT membership or existing-member snapshot roles.
 func (p *providerLoginCallbackPhase) UpdateSSOOAuth2Organization(ctx context.Context, w kernel.Work, owner kernel.FeatureExecutionContributor, command identity.Command, record session.Session) error {
-	if p == nil || p.oauth2 == nil || p.execution == nil || p.execution.jit == nil || p.execution.jit.oauth2Intent == nil ||
+	if p == nil || p.oauth2 == nil || p.execution == nil ||
 		owner != p || command != p.execution.command || !equalProviderOAuth2JITSession(record, p.execution.record) {
 		return identity.ForbiddenError{}
 	}
-	return p.service.router.organizations.ApplyOAuth2ProviderJITMembership(ctx, w, owner, command, p.execution.jit.membership)
+	if p.execution.jit != nil && p.execution.jit.oauth2Intent != nil && p.oauthRoleMapping == nil {
+		return p.service.router.organizations.ApplyOAuth2ProviderJITMembership(ctx, w, owner, command, p.execution.jit.membership)
+	}
+	if p.execution.jit == nil && p.oauthRoleMapping != nil {
+		return p.service.router.organizations.ApplyOAuth2ProviderRoleSnapshotUpdate(ctx, w, owner, command, p.execution.oauthRoleUpdate)
+	}
+	return identity.ForbiddenError{}
 }
 
 func equalProviderOAuth2JITSession(a, b session.Session) bool {

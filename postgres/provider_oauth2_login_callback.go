@@ -57,14 +57,15 @@ func (ProviderOAuth2LoginCallbackRequest) MarshalText() ([]byte, error) {
 // sign-ins; WithJIT explicitly selects ordinary first-login provisioning.
 // It owns no pool, HTTP route, lifecycle worker or token reveal surface.
 type ProviderOAuth2LoginCompletionService struct {
-	start       *ProviderLoginService
-	profiles    map[providerLoginProfileKey]StaticOAuth2CompletionProfile
-	policy      sessionpg.IdentifierAdmissionConfig
-	effect      *sessionpg.SSOOAuth2SigninEffect
-	issuer      session.IssuerConfig
-	csrfKey     session.CSRFKey
-	adapter     OAuth2ProtocolAdapterFactory
-	jitPolicies map[providerLoginProfileKey]providerOAuth2JITPolicy
+	start         *ProviderLoginService
+	profiles      map[providerLoginProfileKey]StaticOAuth2CompletionProfile
+	policy        sessionpg.IdentifierAdmissionConfig
+	effect        *sessionpg.SSOOAuth2SigninEffect
+	issuer        session.IssuerConfig
+	csrfKey       session.CSRFKey
+	adapter       OAuth2ProtocolAdapterFactory
+	jitPolicies   map[providerLoginProfileKey]providerOAuth2JITPolicy
+	roleSnapshots map[providerLoginProfileKey]providerOAuth2RoleSnapshotMapping
 }
 
 // NewProviderOAuth2LoginCompletionService selects static enterprise OAuth2
@@ -234,12 +235,26 @@ func (s *ProviderOAuth2LoginCompletionService) SigninCallbackOAuth2(ctx context.
 	if selected, ok := s.jitPolicies[key]; ok {
 		jit = &selected
 	}
+	var roleSnapshot *providerOAuth2RoleSnapshotMapping
+	if selected, ok := s.roleSnapshots[key]; ok {
+		roleSnapshot = &selected
+	}
 	phase := &providerLoginCallbackPhase{
 		providerLoginCallbackInvocation: providerLoginCallbackInvocation{service: s.start, found: found, original: original, authority: authority, flow: flow, browser: request.Browser, command: command},
-		grant:                           grant, oauth2: &transport, oauthCallback: callback, oauthInputRefused: parseErr != nil, oauthEffect: s.effect, policy: s.policy, oauthJITPolicy: jit,
+		grant:                           grant, oauth2: &transport, oauthCallback: callback, oauthInputRefused: parseErr != nil, oauthEffect: s.effect, policy: s.policy, oauthJITPolicy: jit, oauthRoleMapping: roleSnapshot,
 	}
-	if s.adapter != nil && parseErr == nil && !callback.Denied() {
-		phase.oauthAdapter, phase.oauthRawQuery = s.adapter, request.RawQuery
+	if parseErr == nil && !callback.Denied() {
+		if roleSnapshot != nil {
+			phase.oauthAdapter = s.adapter
+			if phase.oauthAdapter == nil {
+				phase.oauthAdapter = newProviderOAuth2RoleSnapshotAdapter
+			}
+		} else {
+			phase.oauthAdapter = s.adapter
+		}
+		if phase.oauthAdapter != nil {
+			phase.oauthRawQuery = request.RawQuery
+		}
 	}
 	defer func() {
 		if phase.refusal != nil {

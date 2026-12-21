@@ -28,16 +28,17 @@ import (
 // only the session lookup and other tokenless projections, not the browser
 // bearer or CSRF secret. Those remain local to the original SessionIssuer.
 type providerLoginCallbackOutput struct {
-	Schema     uint8
-	Fields     []identity.FeatureField
-	Risk       providerLoginStoredAdmission
-	ObservedAt time.Time
-	ValidUntil time.Time
-	Terminal   []byte
-	Tokens     providerLoginPreparedTokens
-	RoleUpdate *providerLoginRoleUpdateWire `json:",omitempty"`
-	JIT        *providerLoginJITWire        `json:",omitempty"`
-	Link       *identity.AccountLinkChange  `json:",omitempty"`
+	Schema             uint8
+	Fields             []identity.FeatureField
+	Risk               providerLoginStoredAdmission
+	ObservedAt         time.Time
+	ValidUntil         time.Time
+	Terminal           []byte
+	Tokens             providerLoginPreparedTokens
+	RoleUpdate         *providerLoginRoleUpdateWire         `json:",omitempty"`
+	OAuth2RoleSnapshot *providerLoginOAuth2RoleSnapshotWire `json:",omitempty"`
+	JIT                *providerLoginJITWire                `json:",omitempty"`
+	Link               *identity.AccountLinkChange          `json:",omitempty"`
 }
 
 const providerLoginCallbackCipherLimit = 192 << 10
@@ -59,13 +60,18 @@ func (p *providerLoginCallbackPhase) callbackOutputContext(generation uint64, pu
 		return envelope.Context{}, identity.ForbiddenError{}
 	}
 	if p.oauth2 != nil {
+		var roleDigest *[32]byte
+		if p.oauthRoleMapping != nil {
+			roleDigest = &p.oauthRoleMapping.digest
+		}
 		encoded, err := providerLoginPayloadEncode(struct {
 			Original                  identity.FeatureCommandSpec
 			StartProfile              [32]byte
 			Generation                uint64
 			Audience, PolicyNamespace string
 			Profile                   oauth.OAuth2UserInfoProfile
-		}{f, p.service.oauthDigest, generation, p.policy.Audience, p.policy.PolicyNamespace, p.oauth2.Profile})
+			RoleSnapshotDigest        *[32]byte `json:",omitempty"`
+		}{f, p.service.oauthDigest, generation, p.policy.Audience, p.policy.PolicyNamespace, p.oauth2.Profile, roleDigest})
 		defer clear(encoded)
 		if err != nil {
 			return envelope.Context{}, identity.ForbiddenError{}
@@ -127,7 +133,7 @@ func (p *providerLoginCallbackPhase) generateAccepted(ctx context.Context, gener
 	}
 	defer result.Tokens.Destroy()
 	if err != nil {
-		if terminalProviderExchangeRefusal(ctx, err, p.oauth2 != nil) {
+		if terminalProviderExchangeRefusal(ctx, err, p.oauth2 != nil) || errors.Is(err, errOAuth2RoleSnapshotUnselected) {
 			return p.sealProviderLoginCallbackRefusal(ctx, generation)
 		}
 		return nil, err
@@ -143,7 +149,7 @@ func (p *providerLoginCallbackPhase) prepareSigninAccepted(ctx context.Context, 
 		}
 		return nil, err
 	}
-	return p.sealAcceptedOutput(ctx, generation, admission, aad, recipient, jitWire, result.Identity.EvidenceExpiresAt(), result.ExchangeResult)
+	return p.sealAcceptedOutput(ctx, generation, admission, aad, recipient, jitWire, result.Identity.EvidenceExpiresAt(), result.ExchangeResult, nil)
 }
 
 func terminalProviderExchangeRefusal(ctx context.Context, err error, oauth2 bool) bool {
@@ -156,7 +162,7 @@ func terminalProviderRecipientRefusal(ctx context.Context, err error, oauth2 boo
 	return ctx.Err() == nil && (errors.Is(err, errProviderLoginRecipientIneligible) || oauth2 && (errors.Is(err, sso.ErrForbidden) || errors.As(err, &forbidden)))
 }
 
-func (p *providerLoginCallbackPhase) sealAcceptedOutput(ctx context.Context, generation uint64, admission risk.AuthenticationAdmission, aad envelope.Context, recipient providerLoginCallbackRecipient, jitWire *providerLoginJITWire, proofExpires time.Time, result oauth.ExchangeResult) ([]byte, error) {
+func (p *providerLoginCallbackPhase) sealAcceptedOutput(ctx context.Context, generation uint64, admission risk.AuthenticationAdmission, aad envelope.Context, recipient providerLoginCallbackRecipient, jitWire *providerLoginJITWire, proofExpires time.Time, result oauth.ExchangeResult, roleAssertion *sso.ProtocolAssertion) ([]byte, error) {
 	now := p.service.router.config.Clock.Now().UTC().Truncate(time.Microsecond)
 	if err := p.checkOriginal(now); err != nil {
 		return nil, err
@@ -174,13 +180,30 @@ func (p *providerLoginCallbackPhase) sealAcceptedOutput(ctx context.Context, gen
 	}
 	organizationVersion := recipient.member.Version
 	var roleUpdate *providerLoginRoleUpdateWire
+	var oauthRoleSnapshot *providerLoginOAuth2RoleSnapshotWire
 	var effectFields []identity.FeatureField
 	if jitWire != nil {
+		if p.oauthRoleMapping != nil {
+			return nil, identity.ForbiddenError{}
+		}
 		jit, fields, err := p.restoreProviderLoginJIT(jitWire, recipient.account, until)
 		if err != nil {
 			return nil, err
 		}
 		organizationVersion, effectFields = jit.membership.ExpectedOrganizationVersion(), fields
+	} else if p.oauthRoleMapping != nil {
+		if roleAssertion == nil {
+			return nil, identity.ForbiddenError{}
+		}
+		var field *identity.FeatureField
+		oauthRoleSnapshot, field, err = p.prepareOAuth2RoleSnapshot(ctx, *roleAssertion, recipient)
+		if errors.Is(err, sso.ErrForbidden) {
+			return p.sealProviderLoginCallbackRefusal(ctx, generation)
+		}
+		if err != nil {
+			return nil, err
+		}
+		organizationVersion, effectFields = oauthRoleSnapshot.ExpectedOrganizationVersion, []identity.FeatureField{*field}
 	} else {
 		var roleField *identity.FeatureField
 		roleUpdate, roleField, err = p.prepareProviderLoginRoleUpdate(ctx, result, recipient)
@@ -209,7 +232,7 @@ func (p *providerLoginCallbackPhase) sealAcceptedOutput(ctx context.Context, gen
 	}
 	defer clear(terminal)
 	plain, err := providerLoginPayloadEncode(providerLoginCallbackOutput{Schema: 1, Fields: fields, Risk: providerLoginStoredAdmission(admission.Prepared()),
-		ObservedAt: p.found.ObservedAt, ValidUntil: until, Terminal: terminal, Tokens: tokens, RoleUpdate: roleUpdate, JIT: jitWire})
+		ObservedAt: p.found.ObservedAt, ValidUntil: until, Terminal: terminal, Tokens: tokens, RoleUpdate: roleUpdate, JIT: jitWire, OAuth2RoleSnapshot: oauthRoleSnapshot})
 	defer clear(plain)
 	if err != nil || len(plain) > providerLoginCallbackPlainLimit {
 		return nil, identity.UnavailableError{}
@@ -406,7 +429,7 @@ func (p *providerLoginCallbackPhase) restoreAccepted(ctx context.Context, genera
 		owned = true
 		return nil
 	}
-	if saved.Link != nil || p.oauth2 != nil && saved.RoleUpdate != nil {
+	if saved.Link != nil || p.oauth2 != nil && saved.RoleUpdate != nil || p.oauth2 == nil && saved.OAuth2RoleSnapshot != nil {
 		return identity.ForbiddenError{}
 	}
 	command, err := p.callbackCommandWithOutput(saved.Fields)
@@ -434,9 +457,10 @@ func (p *providerLoginCallbackPhase) restoreAccepted(ctx context.Context, genera
 		return err
 	}
 	var roleUpdate organizationpg.ProviderRoleGrantUpdate
+	var oauthRoleUpdate organizationpg.OAuth2ProviderRoleSnapshotUpdate
 	organizationVersion := p.authority.organization.Version
 	if jit != nil {
-		if saved.RoleUpdate != nil {
+		if saved.RoleUpdate != nil || saved.OAuth2RoleSnapshot != nil {
 			return identity.ForbiddenError{}
 		}
 		fields = append(fields, jitFields...)
@@ -449,6 +473,14 @@ func (p *providerLoginCallbackPhase) restoreAccepted(ctx context.Context, genera
 		if err != nil || authority.Authorization.Version != 1 || authority.Factor.Binding.Version != 1 {
 			return identity.ForbiddenError{}
 		}
+	} else if p.oauthRoleMapping != nil || saved.OAuth2RoleSnapshot != nil {
+		var field *identity.FeatureField
+		oauthRoleUpdate, field, err = p.restoreOAuth2RoleSnapshot(saved.OAuth2RoleSnapshot, account)
+		if err != nil {
+			return err
+		}
+		fields = append(fields, *field)
+		organizationVersion = oauthRoleUpdate.ExpectedOrganizationVersion()
 	} else {
 		var roleField *identity.FeatureField
 		roleUpdate, roleField, err = p.restoreProviderLoginRoleUpdate(saved.RoleUpdate, account.Account.UserID)
@@ -478,7 +510,7 @@ func (p *providerLoginCallbackPhase) restoreAccepted(ctx context.Context, genera
 	if err != nil {
 		return err
 	}
-	p.execution = &providerLoginCallbackExecution{command: command, record: record, admission: admission, tokens: saved.Tokens, terminal: saved.Terminal, roleUpdate: roleUpdate, jit: jit,
+	p.execution = &providerLoginCallbackExecution{command: command, record: record, admission: admission, tokens: saved.Tokens, terminal: saved.Terminal, roleUpdate: roleUpdate, oauthRoleUpdate: oauthRoleUpdate, jit: jit,
 		generation: generation, digest: digest, validUntil: earlierLoginTime(saved.ValidUntil, p.authority.deadline)}
 	owned = true
 	return nil

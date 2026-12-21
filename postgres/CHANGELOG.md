@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Select scoped OAuth2 role snapshot synchronization through the existing
+  registered callback and original organization Work. Retain ordinary linked
+  login and fail closed for incomplete or malformed selected observations.
+
 - Preserve the selected enterprise OAuth2 first-login terminal conflict on
   original callback recovery. Reuse the retained result without repeating
   exchange or child effects; unknown and ordinary paths are unchanged.

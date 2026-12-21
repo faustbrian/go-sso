@@ -42,22 +42,24 @@ type providerLoginCallbackPhase struct {
 	roleMapping       *providerLoginRoleMapping
 	jitPolicy         *providerLoginJITPolicy
 	oauthJITPolicy    *providerOAuth2JITPolicy
+	oauthRoleMapping  *providerOAuth2RoleSnapshotMapping
 	acknowledged      identity.CommandResult
 	canDisclose       bool
 }
 
 type providerLoginCallbackExecution struct {
-	command    identity.Command
-	record     session.Session
-	admission  risk.AuthenticationAdmission
-	tokens     providerLoginPreparedTokens
-	roleUpdate organizationpg.ProviderRoleGrantUpdate
-	jit        *providerLoginJITExecution
-	link       *kernel.SSOOIDCExplicitLinkIntent
-	terminal   []byte
-	generation uint64
-	digest     [32]byte
-	validUntil time.Time
+	command         identity.Command
+	record          session.Session
+	admission       risk.AuthenticationAdmission
+	tokens          providerLoginPreparedTokens
+	roleUpdate      organizationpg.ProviderRoleGrantUpdate
+	oauthRoleUpdate organizationpg.OAuth2ProviderRoleSnapshotUpdate
+	jit             *providerLoginJITExecution
+	link            *kernel.SSOOIDCExplicitLinkIntent
+	terminal        []byte
+	generation      uint64
+	digest          [32]byte
+	validUntil      time.Time
 }
 
 func providerLoginCallbackDescriptor() kernel.ContributorDescriptor {
@@ -348,6 +350,8 @@ func (p *providerLoginCallbackPhase) checkProviderCurrent(ctx context.Context, w
 	if p.execution.jit != nil {
 		owner = p.execution.jit.owner
 		owner.Version = p.execution.jit.membership.ExpectedOrganizationVersion()
+	} else if p.oauthRoleMapping != nil {
+		owner.Version = p.execution.oauthRoleUpdate.ExpectedOrganizationVersion()
 	} else if p.roleMapping != nil || (p.saml != nil && p.saml.admitted.roles != nil) {
 		// Apply already checked the predecessor and the bound successor in
 		// this Work. Preserve the original observation's freshness window.
@@ -384,7 +388,7 @@ func (p *providerLoginCallbackPhase) ApplyFeature(ctx context.Context, work kern
 	}
 	var receipt identity.FeatureReceipt
 	if p.oauth2 != nil {
-		if p.execution.jit != nil {
+		if p.execution.jit != nil || p.oauthRoleMapping != nil {
 			receipt, err = p.oauthEffect.ApplyWithOrganizationUpdate(ctx, work, p, command, p.flow, p)
 		} else {
 			receipt, err = p.oauthEffect.Apply(ctx, work, p, command, p.flow)

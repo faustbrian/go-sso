@@ -17,13 +17,18 @@ import (
 
 func prepareNativeCallbackRole(t *testing.T, x providerLoginStartFixture, role organization.ID) {
 	t.Helper()
+	prepareNativeCallbackRoleForOrganization(t, x, x.config.Profiles[0].OrganizationID, role)
+}
+
+func prepareNativeCallbackRoleForOrganization(t *testing.T, x providerLoginStartFixture, organizationID, role organization.ID) {
+	t.Helper()
 	f := x.enable.f
 	f.dynamicRoles = organization.DynamicRoleConfig{Version: 1, MaximumRoles: 2,
 		Catalog: []organization.Permission{{ID: "project-view", Action: "project.view", ResourceType: "project"}}}
 	f.compose(t)
 	auth := f.auth(string(x.config.TenantID), "owner")
 	view, err := f.service.Get(f.ctx, organization.ReadRequest{Authentication: auth,
-		OrganizationID: x.config.Profiles[0].OrganizationID, CorrelationID: "enterprise-role-fixture"})
+		OrganizationID: organizationID, CorrelationID: "enterprise-role-fixture"})
 	if err != nil {
 		t.Fatal("observe organization before configuring an application role", err)
 	}

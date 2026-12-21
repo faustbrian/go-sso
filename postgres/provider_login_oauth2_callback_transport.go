@@ -97,6 +97,9 @@ func (c providerLoginPayloadConfig) exchangeProviderLoginOAuth2(ctx context.Cont
 	if err := validateProviderOAuth2ExchangeProfile(request.original, request.selected, request.transport, request.material.configuration); err != nil {
 		return oauth.ExchangeResult{}, err
 	}
+	if request.material.configuration.Proof.RoleSnapshot.Enabled() {
+		return oauth.ExchangeResult{}, errOAuth2RoleSnapshotUnselected
+	}
 	transaction, err := request.binding.protocolTransaction(request.original)
 	if err != nil {
 		return oauth.ExchangeResult{}, err
