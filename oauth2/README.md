@@ -7,6 +7,11 @@ exact RFC 9207 issuer on a shared callback. A separate configured HTTPS
 identity endpoint provides the stable subject; an access token is not proof
 of identity.
 
+An explicitly root-selected [role-snapshot consumer](role_snapshot.md) uses
+`NewWithRoleSnapshot` to retain the upstream identity-response owner's exact
+snapshot evidence. Ordinary `New` remains unselected and rejects selected proof
+policies; neither constructor applies roles or membership policy.
+
 The shared profile supports an explicit `oauth.ClientSecretBasic` or
 `oauth.ClientSecretPost` selection. Basic form-escapes each credential as
 required by [RFC 6749 section 2.3.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.3.1)

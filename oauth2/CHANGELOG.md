@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add explicit `NewWithRoleSnapshot` consumption of root-selected policy and
+  owner-issued generic OAuth2 identity snapshot evidence, preserving original
+  resource/callback deadlines and the existing custody/handoff owner. Legacy
+  `New` remains unselected; no role mapping or native synchronization is added.
+
 - Prove explicitly selected client-secret Basic exchange through the standalone
   adapter without form credential duplication or changing Post behavior.
 

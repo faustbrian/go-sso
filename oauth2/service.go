@@ -84,6 +84,8 @@ type Service struct {
 	proof   sso.IdentityProofPolicySpec
 	claims  []string
 	attempt *atomic.Bool
+
+	roleSnapshot oauth.OAuth2RoleSnapshotPolicy
 }
 
 var _ sso.ProtocolAdapter = (*Service)(nil)
@@ -92,6 +94,11 @@ var _ sso.ProtocolAdapter = (*Service)(nil)
 // secret access. HTTPClient and Clock are borrowed; do not mutate shared client
 // configuration while in use. The wire provider clones the HTTP transport.
 func New(cfg Config) (*Service, error) {
+	proof, proofErr := cfg.IdentityProof.Spec()
+	return newService(cfg, proof, proofErr)
+}
+
+func newService(cfg Config, proof sso.IdentityProofPolicySpec, proofErr error) (*Service, error) {
 	if cfg.Clock == nil {
 		return nil, sso.ErrInvalidInput
 	}
@@ -102,7 +109,6 @@ func New(cfg Config) (*Service, error) {
 		return nil, sso.ErrInvalidInput
 	}
 	base, details := cfg.Profile.Profile, cfg.Profile.Details
-	proof, proofErr := cfg.IdentityProof.Spec()
 	mapping, mappingErr := cfg.Mapping.Spec()
 	if proofErr != nil || mappingErr != nil || base.Version != cfg.Transaction.ProviderVersion || base.RedirectURI != cfg.Transaction.Callback.String() ||
 		base.Issuer != proof.Issuer || mapping.Version != cfg.Transaction.MappingVersion || mapping.SubjectClaim != details.SubjectClaim {
@@ -224,6 +230,10 @@ func (s *Service) Complete(ctx context.Context, callback sso.ProtocolCallback) (
 	if err != nil {
 		return sso.ProtocolAssertion{}, ErrExchangeUnsettled
 	}
+	assertion, err = s.withRoleSnapshot(result, assertion, expires, at)
+	if err != nil {
+		return sso.ProtocolAssertion{}, ErrExchangeUnsettled
+	}
 	delivery, cancelDelivery := context.WithTimeout(work, expires.Sub(at))
 	defer cancelDelivery()
 	return s.handoff(delivery, assertion, expires, result.Tokens)
@@ -339,18 +349,25 @@ func (s *Service) exchange(ctx context.Context, parsed oauth.QueryCallback) (res
 
 func (s *Service) provider(secret []byte) (*oauth.SharedOAuth2UserInfoProvider, error) {
 	base, details := s.config.Profile.Profile, s.config.Profile.Details
-	provider, err := oauth.NewSharedOAuth2UserInfoProvider(oauth.OAuth2UserInfoConfig{
+	config := oauth.OAuth2UserInfoConfig{
 		ID: base.ID, Version: base.Version, Issuer: base.Issuer, AuthorizationEndpoint: base.AuthorizationEndpoint,
 		TokenEndpoint: base.TokenEndpoint, UserInfoEndpoint: details.UserInfoEndpoint, RedirectURI: base.RedirectURI,
 		ClientID: base.ClientID, ClientSecret: secret, ClientAuthentication: base.ClientAuthentication, Scopes: base.Scopes,
 		SubjectClaim: details.SubjectClaim, SubjectEncoding: details.SubjectEncoding, ProofLifetime: details.ProofLifetime,
 		Clock: s.config.Clock, HTTPClient: s.config.HTTPClient, Timeout: base.Timeout, MaxResponseBytes: base.MaxResponseBytes,
 		MaxTokenBytes: base.MaxTokenBytes, MaxCodeBytes: base.MaxCodeBytes,
-	}, s.claims)
+	}
+	var provider *oauth.SharedOAuth2UserInfoProvider
+	var err error
+	if s.roleSnapshot.Enabled() {
+		provider, err = oauth.NewSharedOAuth2UserInfoProviderWithRoleSnapshot(config, s.claims, s.roleSnapshot)
+	} else {
+		provider, err = oauth.NewSharedOAuth2UserInfoProvider(config, s.claims)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !reflect.DeepEqual(provider.Profile(), base) {
+	if !reflect.DeepEqual(provider.Profile(), base) || provider.RoleSnapshotPolicy() != s.roleSnapshot {
 		provider.Close()
 		return nil, sso.ErrForbidden
 	}
