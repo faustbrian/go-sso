@@ -269,6 +269,9 @@ func (s *ProviderOAuth2LoginCompletionService) SigninCallbackOAuth2(ctx context.
 	entered = found.Binding.Metadata.CallbackCommand
 	result, err := coordinator.ExecutePreparedFeature(ctx, command, plan)
 	out.Completion = result
+	if err == nil && phase.oauthJITPolicy != nil && phase.execution == nil && result.Outcome == identity.CommitOutcomeNotCommitted {
+		return out, phase.recoverOAuth2JITReplayFailure(ctx, coordinator, result)
+	}
 	if err != nil {
 		var conflict identity.ConflictError
 		if phase.execution != nil && phase.execution.jit != nil && ctx.Err() == nil &&

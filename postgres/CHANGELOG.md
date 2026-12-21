@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preserve the selected enterprise OAuth2 first-login terminal conflict on
+  original callback recovery. Reuse the retained result without repeating
+  exchange or child effects; unknown and ordinary paths are unchanged.
+
 - Select independently approved overlapping SAML metadata refresh through the
   existing native credential owner. Keep active provider state and original
   enablement-proof freshness, refuse live predecessor sign-in custody, and

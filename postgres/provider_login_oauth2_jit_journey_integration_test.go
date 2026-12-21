@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"encoding/base64"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/faustbrian/go-audit"
@@ -120,7 +121,25 @@ SELECT $1,'owner','occupied-oauth2-account',provider,issuer,subject,sha256(conve
 			if nativeOAuth2JITCounts(t, x) != before {
 				t.Fatal("denied first login retained a partial identity/member/factor/session/token graph")
 			}
-			replayed, _ := x.completion.SigninCallbackOAuth2(x.start.enable.f.ctx, x.request)
+			completion := x.completion
+			if mode == "jit-mailbox-conflict" {
+				start, err := ssopg.NewProviderLoginServiceWithOAuth2(x.start.router, x.start.config, []ssopg.StaticOAuth2LoginProfile{x.start.profile})
+				if err != nil {
+					t.Fatal("reconstruct original callback owner after terminal mailbox denial", err)
+				}
+				completion, err = ssopg.NewProviderOAuth2LoginCompletionService(start, x.completionConfig, []ssopg.StaticOAuth2CompletionProfile{x.transport})
+				if err != nil {
+					t.Fatal(err)
+				}
+				completion, err = completion.WithJIT(nativeOAuth2JITConfig(t, x.start))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			replayed, replayErr := completion.SigninCallbackOAuth2(x.start.enable.f.ctx, x.request)
+			if mode == "jit-mailbox-conflict" && (!errors.Is(replayErr, sso.ErrForbidden) || !reflect.DeepEqual(replayed.Completion, got.Completion)) {
+				t.Fatal("reconstructed owner lost the original typed mailbox denial or exact terminal receipt", replayErr)
+			}
 			assertNativeOAuth2JourneyNoDisclosure(t, replayed)
 			if x.posts.Load() != 1 || x.identities.Load() != 1 || nativeOAuth2JITCounts(t, x) != before {
 				t.Fatal("denied original replay repeated exchange or durable work")
