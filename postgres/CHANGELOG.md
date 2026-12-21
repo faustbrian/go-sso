@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add explicit generic OAuth2 enterprise first-login provisioning through the
+  existing identity, organization, MFA and session owners. Preserve default-off
+  selection, original callback/recovery custody and existing linked sign-in.
+
 - Record selected domain engine results before native typed-error translation
   using the same redacted process-local observation counters.
 

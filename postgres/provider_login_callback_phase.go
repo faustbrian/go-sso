@@ -41,6 +41,7 @@ type providerLoginCallbackPhase struct {
 	execution         *providerLoginCallbackExecution
 	roleMapping       *providerLoginRoleMapping
 	jitPolicy         *providerLoginJITPolicy
+	oauthJITPolicy    *providerOAuth2JITPolicy
 	acknowledged      identity.CommandResult
 	canDisclose       bool
 }
@@ -383,7 +384,11 @@ func (p *providerLoginCallbackPhase) ApplyFeature(ctx context.Context, work kern
 	}
 	var receipt identity.FeatureReceipt
 	if p.oauth2 != nil {
-		receipt, err = p.oauthEffect.Apply(ctx, work, p, command, p.flow)
+		if p.execution.jit != nil {
+			receipt, err = p.oauthEffect.ApplyWithOrganizationUpdate(ctx, work, p, command, p.flow, p)
+		} else {
+			receipt, err = p.oauthEffect.Apply(ctx, work, p, command, p.flow)
+		}
 	} else if p.roleMapping == nil && p.execution.jit == nil {
 		receipt, err = p.effect.Apply(ctx, work, p, command, p.flow)
 	} else {
@@ -426,7 +431,11 @@ func (p *providerLoginCallbackPhase) CheckFeatureCommit(ctx context.Context, wor
 		return p.requireMemberCallbackAuthority(ctx, work, p, command, false)
 	}
 	if p.execution.jit != nil {
-		if _, err := work.SSOOIDCJITUser(ctx, p, command); err != nil {
+		readUser := kernel.Work.SSOOIDCJITUser
+		if p.oauth2 != nil {
+			readUser = kernel.Work.SSOOAuth2JITUser
+		}
+		if _, err := readUser(work, ctx, p, command); err != nil {
 			return err
 		}
 	}

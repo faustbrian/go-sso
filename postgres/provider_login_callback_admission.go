@@ -182,6 +182,7 @@ type providerLoginCallbackExchange struct {
 	oauth.ExchangeResult
 	mapping         sso.AttributeMappingSpec
 	providerEnabled bool
+	oauth2Proof     sso.IdentityProofPolicySpec
 }
 
 // Called by FeaturePreparationAdmission.Generate only, after acknowledgment of

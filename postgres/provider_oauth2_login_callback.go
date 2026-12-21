@@ -53,17 +53,18 @@ func (ProviderOAuth2LoginCallbackRequest) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 
-// ProviderOAuth2LoginCompletionService completes only existing linked member
-// sign-ins against its configured active provider. It owns no pool, HTTP
-// route, lifecycle worker, JIT admission or provider-token reveal surface.
+// ProviderOAuth2LoginCompletionService defaults to existing linked member
+// sign-ins; WithJIT explicitly selects ordinary first-login provisioning.
+// It owns no pool, HTTP route, lifecycle worker or token reveal surface.
 type ProviderOAuth2LoginCompletionService struct {
-	start    *ProviderLoginService
-	profiles map[providerLoginProfileKey]StaticOAuth2CompletionProfile
-	policy   sessionpg.IdentifierAdmissionConfig
-	effect   *sessionpg.SSOOAuth2SigninEffect
-	issuer   session.IssuerConfig
-	csrfKey  session.CSRFKey
-	adapter  OAuth2ProtocolAdapterFactory
+	start       *ProviderLoginService
+	profiles    map[providerLoginProfileKey]StaticOAuth2CompletionProfile
+	policy      sessionpg.IdentifierAdmissionConfig
+	effect      *sessionpg.SSOOAuth2SigninEffect
+	issuer      session.IssuerConfig
+	csrfKey     session.CSRFKey
+	adapter     OAuth2ProtocolAdapterFactory
+	jitPolicies map[providerLoginProfileKey]providerOAuth2JITPolicy
 }
 
 // NewProviderOAuth2LoginCompletionService selects static enterprise OAuth2
@@ -228,9 +229,14 @@ func (s *ProviderOAuth2LoginCompletionService) SigninCallbackOAuth2(ctx context.
 	if err != nil {
 		return out, err
 	}
+	var jit *providerOAuth2JITPolicy
+	key := providerLoginProfileKey{organization: organization.ID(found.Row.OrganizationID), provider: sso.ProviderID(found.Row.ProviderID)}
+	if selected, ok := s.jitPolicies[key]; ok {
+		jit = &selected
+	}
 	phase := &providerLoginCallbackPhase{
 		providerLoginCallbackInvocation: providerLoginCallbackInvocation{service: s.start, found: found, original: original, authority: authority, flow: flow, browser: request.Browser, command: command},
-		grant:                           grant, oauth2: &transport, oauthCallback: callback, oauthInputRefused: parseErr != nil, oauthEffect: s.effect, policy: s.policy,
+		grant:                           grant, oauth2: &transport, oauthCallback: callback, oauthInputRefused: parseErr != nil, oauthEffect: s.effect, policy: s.policy, oauthJITPolicy: jit,
 	}
 	if s.adapter != nil && parseErr == nil && !callback.Denied() {
 		phase.oauthAdapter, phase.oauthRawQuery = s.adapter, request.RawQuery
@@ -264,6 +270,11 @@ func (s *ProviderOAuth2LoginCompletionService) SigninCallbackOAuth2(ctx context.
 	result, err := coordinator.ExecutePreparedFeature(ctx, command, plan)
 	out.Completion = result
 	if err != nil {
+		var conflict identity.ConflictError
+		if phase.execution != nil && phase.execution.jit != nil && ctx.Err() == nil &&
+			(errors.As(err, &conflict) || errors.Is(err, organization.ErrConflict)) {
+			return out, sso.ErrForbidden
+		}
 		return out, providerError(ctx, err)
 	}
 	if result.Validate() != nil || result.Binding.CommandID != entered || result.Outcome != identity.CommitOutcomeCommitted {

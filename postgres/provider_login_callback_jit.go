@@ -24,12 +24,16 @@ type providerLoginJITWire struct {
 }
 
 type providerLoginJITExecution struct {
-	intent     kernel.SSOOIDCJITIntent
-	owner      organization.CredentialAuthorityObservation
-	membership organizationpg.ProviderJITMembership
+	intent       kernel.SSOOIDCJITIntent
+	oauth2Intent *kernel.SSOOAuth2JITIntent
+	owner        organization.CredentialAuthorityObservation
+	membership   organizationpg.ProviderJITMembership
 }
 
 func (p *providerLoginCallbackPhase) callbackRecipient(ctx context.Context, result providerLoginCallbackExchange) (providerLoginCallbackRecipient, *providerLoginJITWire, error) {
+	if p.oauth2 != nil {
+		return p.oauth2NativeRecipient(ctx, result)
+	}
 	recipient, err := p.service.resolveProviderLoginCallbackRecipient(ctx, p.original, result.Identity, p.policy.PolicyNamespace)
 	if !errors.Is(err, errProviderLoginRecipientLinkUnavailable) {
 		return recipient, nil, err
@@ -83,6 +87,9 @@ func (p *providerLoginCallbackPhase) restoreProviderLoginJIT(wire *providerLogin
 	if wire == nil {
 		return nil, nil, nil
 	}
+	if p.oauth2 != nil {
+		return p.restoreOAuth2JIT(wire, account, until)
+	}
 	policy := p.jitPolicy
 	if policy == nil || policy.MappingVersion != p.found.Row.MappingVersion || wire.PolicyDigest != policy.digest {
 		return nil, nil, identity.ForbiddenError{}
@@ -118,6 +125,9 @@ func (p *providerLoginCallbackPhase) restoreProviderLoginJIT(wire *providerLogin
 }
 
 func (p *providerLoginCallbackPhase) applyProviderLoginJIT(ctx context.Context, work kernel.Work, command identity.Command) error {
+	if p.oauth2 != nil {
+		return p.applyOAuth2JIT(ctx, work, command)
+	}
 	user, err := p.jitPolicy.directory.Apply(ctx, work, p, command, p.execution.jit.intent)
 	if err != nil {
 		return err

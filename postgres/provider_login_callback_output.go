@@ -406,7 +406,7 @@ func (p *providerLoginCallbackPhase) restoreAccepted(ctx context.Context, genera
 		owned = true
 		return nil
 	}
-	if saved.Link != nil || p.oauth2 != nil && (saved.JIT != nil || saved.RoleUpdate != nil) {
+	if saved.Link != nil || p.oauth2 != nil && saved.RoleUpdate != nil {
 		return identity.ForbiddenError{}
 	}
 	command, err := p.callbackCommandWithOutput(saved.Fields)

@@ -201,17 +201,16 @@ func (p *providerLoginCallbackPhase) completeOAuth2WithAdapter(ctx context.Conte
 		if err := validateOAuth2ProtocolEvidence(config.Transaction, input.Issuer, config.Clock.Now().UTC(), config.ValidUntil, evidence); err != nil {
 			return sso.TokenVersion{}, err
 		}
-		recipient, err := s.readLinkedProviderRecipient(call, p.original, evidence.Assertion.ProviderSubject, evidence.ExpiresAt, p.policy.PolicyNamespace)
+		recipient, jit, err := p.oauth2AdapterRecipient(call, evidence, config)
 		if err != nil {
-			// This OAuth2 profile can sign in only an existing link. As in the
-			// native path with JIT disabled, no usable link is a settled denial.
+			// Unselected or ineligible first login remains a settled denial.
 			if errors.Is(err, errProviderLoginRecipientLinkUnavailable) {
 				err = errProviderLoginRecipientIneligible
 			}
 			recipientErr = err
 			return sso.TokenVersion{}, err
 		}
-		output, err = p.sealAcceptedOutput(call, generation, admission, aad, recipient, nil, evidence.ExpiresAt, oauth.ExchangeResult{Tokens: tokens})
+		output, err = p.sealAcceptedOutput(call, generation, admission, aad, recipient, jit, evidence.ExpiresAt, oauth.ExchangeResult{Tokens: tokens})
 		if err != nil {
 			return sso.TokenVersion{}, err
 		}

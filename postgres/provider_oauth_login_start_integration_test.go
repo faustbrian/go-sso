@@ -44,6 +44,10 @@ func newProviderOAuthLoginStartFixtureWithRevocation(t *testing.T, revocation ur
 }
 
 func newProviderOAuthLoginStartFixtureWithAuthentication(t *testing.T, revocation url.URL, authentication sso.OAuthClientAuthentication) providerOAuthLoginStartFixture {
+	return newProviderOAuthLoginStartFixtureConfigured(t, revocation, authentication, false)
+}
+
+func newProviderOAuthLoginStartFixtureConfigured(t *testing.T, revocation url.URL, authentication sso.OAuthClientAuthentication, jit bool) providerOAuthLoginStartFixture {
 	t.Helper()
 	x := newProviderLoginStartFixture(t)
 	installProviderOAuthLoginStartHistory(t, x.enable.f)
@@ -58,6 +62,16 @@ func newProviderOAuthLoginStartFixtureWithAuthentication(t *testing.T, revocatio
 	request := providerOAuthRegistrationRequest(t, string(x.enable.proof.OrganizationID))
 	request.RevocationEndpoint = revocation
 	request.ClientAuthentication = authentication
+	if jit {
+		request.Mapping, err = sso.NewAttributeMapping(sso.AttributeMappingSpec{Version: 2, SubjectClaim: "stable_id", EmailClaim: "email", VerifiedEmailClaim: "email_verified"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.IdentityProofPolicy, err = sso.NewIdentityProofPolicy(sso.IdentityProofPolicySpec{Version: 1, Issuer: nativeOAuth2JourneyIssuer, SubjectKind: sso.OAuthSubjectString, EmailVerification: sso.OAuthEmailBooleanClaim})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	registered, err := providers.ProviderRegisterOauth(x.enable.f.ctx, request)
 	if err != nil || registered.Completion.Outcome != identity.CommitOutcomeCommitted || registered.Provider.Protocol != "oauth2" || registered.Provider.Enabled {
 		t.Fatal("commit disabled OAuth provider", err)

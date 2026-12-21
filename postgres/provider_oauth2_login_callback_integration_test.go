@@ -101,6 +101,7 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 	t.Helper()
 	basic := strings.HasPrefix(mode, "basic-")
 	mode = strings.TrimPrefix(mode, "basic-")
+	jitFixture := strings.HasPrefix(mode, "jit-")
 	var revocation url.URL
 	if strings.HasPrefix(mode, "restorable-vault-revoke") || strings.HasPrefix(mode, "restorable-vault-refresh") {
 		revocation = url.URL{Scheme: "https", Host: "provider.example.com", Path: "/revoke"}
@@ -111,7 +112,7 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 		authentication = oauth.ClientSecretBasic
 		installedAuthentication = sso.OAuthClientSecretBasic
 	}
-	x := newProviderOAuthLoginStartFixtureWithAuthentication(t, revocation, installedAuthentication)
+	x := newProviderOAuthLoginStartFixtureConfigured(t, revocation, installedAuthentication, jitFixture)
 	x.config.RestorableOAuth2Vault = strings.HasPrefix(mode, "restorable-vault")
 	if mode == "restorable-vault-revoke-local-outcome" {
 		k, err := keyring.New(map[string][]byte{x.config.KeyReference: bytes.Repeat([]byte{0x94}, 32)})
@@ -124,6 +125,9 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 		}
 	}
 	installNativeOAuth2JourneyMigrations(t, x.enable.f)
+	if jitFixture {
+		installNativeOAuth2JITJourneyMigrations(t, x.enable.f)
+	}
 	policy := kernel.CommandQueryPolicy{Authorization: nativeOAuth2JourneyPolicy{}, Clock: clock.System{}, PolicyVersion: 1}
 	x.config.Coordinator.AdmissionPolicy, x.config.Coordinator.QueryPolicy = &policy, &policy
 	x.config.RequestKeys.Policy = policy
@@ -136,13 +140,15 @@ func newNativeOAuth2JourneyFixtureWithAdapter(t *testing.T, mode string, factory
 	if err != nil {
 		t.Fatal(err)
 	}
-	nativeCallbackJourneyExec(t, x.providerLoginStartFixture, `INSERT INTO identity.credential_references(tenant_id,user_id,credential_id,kind,owner,version,enabled) VALUES($1,'owner','enterprise-provider-credential',3,'sso',1,true)`, string(x.config.TenantID))
-	nativeCallbackJourneyExec(t, x.providerLoginStartFixture, `WITH a AS (SELECT $2::text AS provider,$3::text AS issuer,$4::text AS subject)
+	if !jitFixture || mode == "jit-linked" {
+		nativeCallbackJourneyExec(t, x.providerLoginStartFixture, `INSERT INTO identity.credential_references(tenant_id,user_id,credential_id,kind,owner,version,enabled) VALUES($1,'owner','enterprise-provider-credential',3,'sso',1,true)`, string(x.config.TenantID))
+		nativeCallbackJourneyExec(t, x.providerLoginStartFixture, `WITH a AS (SELECT $2::text AS provider,$3::text AS issuer,$4::text AS subject)
 INSERT INTO identity.accounts(tenant_id,user_id,account_id,provider,issuer,subject,subject_key,version,social_link_version,linked)
 SELECT $1,'owner','enterprise-linked-account',provider,issuer,subject,
 sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issuer)::text||':'||issuer||octet_length(subject)::text||':'||subject,'UTF8')),1,1,true FROM a`, string(x.config.TenantID), namespace, nativeOAuth2JourneyIssuer, nativeOAuth2JourneySubject)
-	nativeCallbackJourneyExec(t, x.providerLoginStartFixture, `INSERT INTO identity.account_credentials(tenant_id,user_id,credential_id,account_id) VALUES($1,'owner','enterprise-provider-credential','enterprise-linked-account')`, string(x.config.TenantID))
-	seedNativeCallbackJourneyFactors(t, x.providerLoginStartFixture, "owner")
+		nativeCallbackJourneyExec(t, x.providerLoginStartFixture, `INSERT INTO identity.account_credentials(tenant_id,user_id,credential_id,account_id) VALUES($1,'owner','enterprise-provider-credential','enterprise-linked-account')`, string(x.config.TenantID))
+		seedNativeCallbackJourneyFactors(t, x.providerLoginStartFixture, "owner")
+	}
 	started, err := x.service.SigninStartOAuth2(x.enable.f.ctx, x.request, x.browser)
 	if err != nil || started.Completion.Outcome != identity.CommitOutcomeCommitted {
 		t.Fatal("commit original OAuth2 browser authorization", err)
@@ -270,6 +276,14 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 				http.Error(w, "invalid bearer", http.StatusUnauthorized)
 				return
 			}
+			if jitFixture {
+				mail := nativeOAuth2JITMailbox
+				if mode == "jit-wrong-domain" {
+					mail = "new-member@elsewhere.example"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"stable_id": nativeOAuth2JourneySubject, "email": mail, "email_verified": mode != "jit-unverified"})
+				return
+			}
 			if mode == "late-member-removal" {
 				updated, err := x.enable.f.pool.Raw().Exec(r.Context(), `UPDATE organization.memberships SET state='removed',version=version+1 WHERE tenant_id=$1 AND organization_id=$2 AND user_id='owner'`, string(x.config.TenantID), string(x.profile.OrganizationID))
 				if err != nil || updated.RowsAffected() != 1 {
@@ -363,6 +377,16 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 	}
 	if err != nil {
 		t.Fatal("compose explicit installed OAuth2 linked-member completion", err)
+	}
+	if jitFixture && mode != "jit-disabled" {
+		jit := nativeOAuth2JITConfig(t, x)
+		if mode == "jit-at-capacity" {
+			jit.Profiles[0].MaximumMembers = 1
+		}
+		completion, err = completion.WithJIT(jit)
+		if err != nil {
+			t.Fatal("select native OAuth2 first-login policy", err)
+		}
 	}
 	query := url.Values{"code": {nativeOAuth2JourneyCode}, "state": {started.RedirectURI.Query().Get("state")}, "iss": {nativeOAuth2JourneyIssuer}}
 	return nativeOAuth2JourneyFixture{start: x, completion: completion, completionConfig: completionConfig, request: ssopg.ProviderOAuth2LoginCallbackRequest{RawQuery: query.Encode(), Browser: x.browser, ReceivedRedirectURI: x.profile.ProtocolRedirectURI}, startedID: started.TransactionID, posts: posts, identities: identities, revokes: revokes, refreshes: refreshes, refreshEntered: refreshEntered, refreshRelease: refreshRelease, transport: completionProfiles[0], lookup: lookup, csrf: csrf}

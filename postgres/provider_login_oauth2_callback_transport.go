@@ -53,7 +53,7 @@ func (p *providerLoginCallbackInvocation) exchangeOAuth2Acknowledged(ctx context
 			return admission.CheckAt(ctx, at)
 		},
 	})
-	return providerLoginCallbackExchange{ExchangeResult: result, mapping: material.configuration.Mapping, providerEnabled: err == nil}, err
+	return providerLoginCallbackExchange{ExchangeResult: result, mapping: material.configuration.Mapping, providerEnabled: err == nil, oauth2Proof: material.configuration.Proof}, err
 }
 
 type providerLoginOAuth2ExchangeInput struct {
