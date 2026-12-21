@@ -72,6 +72,11 @@ func newSAMLStartFixtureWithBundle(t *testing.T, signingBundle []byte, idpCertif
 	// The canonical risk audit accepts opaque tenant IDs, not the legacy
 	// human-readable tenant label used in the activation-only fixture.
 	x := newProviderSAMLActivationFixtureWithBundle(t, discoveryFixtureTenant, signingBundle, idpCertificates...)
+	return newSAMLStartFixtureWithActivation(t, x, signingBundle)
+}
+
+func newSAMLStartFixtureWithActivation(t *testing.T, x providerEnableFixture, signingBundle []byte) *samlStartFixture {
+	t.Helper()
 	installSAMLStartHistory(t, x.f)
 	enabled, err := x.service.ProviderEnable(x.f.ctx, x.request)
 	if err != nil || enabled.Completion.Outcome != identity.CommitOutcomeCommitted || !enabled.Provider.Enabled {

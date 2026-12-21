@@ -92,6 +92,13 @@ SELECT $1,$5,'saml-linked-account',provider,issuer,subject,
 sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issuer)::text||':'||issuer||octet_length(subject)::text||':'||subject,'UTF8')),1,1,true FROM a`, tenant, provider, nativeSAMLCallbackIssuer, nativeSAMLCallbackSubject, string(user))
 	nativeCallbackJourneyExec(t, x.start, `INSERT INTO identity.account_credentials(tenant_id,user_id,credential_id,account_id) VALUES($1,$2,'saml-provider-credential','saml-linked-account')`, tenant, string(user))
 	seedNativeCallbackJourneyFactors(t, x.start, user)
+	return newNativeSAMLCallbackFixtureOnInstalledHistory(t, x)
+}
+
+func newNativeSAMLCallbackFixtureOnInstalledHistory(t *testing.T, x *samlStartFixture) *nativeSAMLCallbackFixture {
+	t.Helper()
+	profile := x.profiles[0]
+	var err error
 	policy := kernel.CommandQueryPolicy{Authorization: nativeSAMLCallbackPolicy{tenant: x.start.config.TenantID}, Clock: clock.System{}, PolicyVersion: 1}
 	x.start.config.Coordinator.AdmissionPolicy, x.start.config.Coordinator.QueryPolicy = &policy, &policy
 	x.start.service, err = ssopg.NewProviderLoginServiceWithSAML(x.router, x.start.config, x.profiles, x.sign)

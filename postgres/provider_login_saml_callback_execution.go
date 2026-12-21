@@ -21,6 +21,7 @@ type samlLoginCallbackPhase struct {
 	logoutSubject  *samlStoredLogoutSubject
 	logoutCustody  *SAMLLogoutSubjectCustody
 	preparedLogout *samlPreparedLogoutSubject
+	jit            *samlLoginJITExecution
 }
 
 // Persist the replay commitment and the original reconciliation cutoff, not
@@ -41,14 +42,21 @@ type samlCallbackOutput struct {
 	LogoutSubject          *samlStoredLogoutSubject     `json:",omitempty"`
 	LogoutCustody          *samlPreparedLogoutSubject   `json:",omitempty"`
 	RoleUpdate             *providerLoginRoleUpdateWire `json:",omitempty"`
+	JIT                    *providerLoginJITWire        `json:",omitempty"`
 }
 
 func encodeSAMLCallbackOutput(saved samlCallbackOutput, subject *samlStoredLogoutSubject) ([]byte, error) {
+	if saved.JIT != nil && saved.RoleUpdate != nil {
+		return nil, identity.ForbiddenError{}
+	}
 	if subject != nil {
 		saved.Schema, saved.LogoutSubject = 2, subject
 	}
 	if saved.RoleUpdate != nil {
 		saved.Schema += 2
+	}
+	if saved.JIT != nil {
+		saved.Schema += 4
 	}
 	return providerLoginPayloadEncode(saved)
 }
@@ -66,7 +74,10 @@ func decodeSAMLCallbackOutput(plain []byte, selected *samlStoredLogoutSubject) (
 	if saved.RoleUpdate != nil {
 		expectedSchema += 2
 	}
-	valid := saved.Schema == expectedSchema && ((selected == nil && saved.LogoutSubject == nil) ||
+	if saved.JIT != nil {
+		expectedSchema += 4
+	}
+	valid := !(saved.JIT != nil && saved.RoleUpdate != nil) && saved.Schema == expectedSchema && ((selected == nil && saved.LogoutSubject == nil) ||
 		(selected != nil && saved.LogoutSubject != nil && *saved.LogoutSubject == *selected))
 	if !valid {
 		clearSAMLCallbackOutput(saved)
@@ -125,7 +136,18 @@ func (p *providerLoginCallbackPhase) generateSAMLAccepted(ctx context.Context, g
 	organizationVersion := selected.recipient.member.Version
 	var wireRole *providerLoginRoleUpdateWire
 	var effectFields []identity.FeatureField
-	if selected.roles != nil {
+	recipient, jitWire, err := p.prepareSAMLJITRecipient()
+	if err != nil {
+		return nil, err
+	}
+	if jitWire != nil {
+		jit, fields, err := p.restoreSAMLJIT(jitWire, recipient.account, until)
+		if err != nil {
+			return nil, err
+		}
+		effectFields, organizationVersion = fields, jit.membership.ExpectedOrganizationVersion()
+		p.saml.admitted.recipient = recipient
+	} else if selected.roles != nil {
 		wireRole, err = p.prepareSAMLRoleUpdate(ctx)
 		if err != nil {
 			return nil, err
@@ -140,7 +162,7 @@ func (p *providerLoginCallbackPhase) generateSAMLAccepted(ctx context.Context, g
 		}
 		effectFields, organizationVersion = []identity.FeatureField{field}, update.ExpectedOrganizationVersion()
 	}
-	fields, command, err := p.prepareCallbackSession(selected.recipient, now, until, organizationVersion, effectFields)
+	fields, command, err := p.prepareCallbackSession(recipient, now, until, organizationVersion, effectFields)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +190,7 @@ func (p *providerLoginCallbackPhase) generateSAMLAccepted(ctx context.Context, g
 	}
 	defer clear(terminal)
 	plain, err := encodeSAMLCallbackOutput(samlCallbackOutput{Schema: 1, Fields: fields, Risk: providerLoginStoredAdmission(admission.Prepared()),
-		ObservedAt: p.found.ObservedAt, ValidUntil: until, Replay: replay, Terminal: terminal, LogoutCustody: logout, RoleUpdate: wireRole}, p.saml.logoutSubject)
+		ObservedAt: p.found.ObservedAt, ValidUntil: until, Replay: replay, Terminal: terminal, LogoutCustody: logout, RoleUpdate: wireRole, JIT: jitWire}, p.saml.logoutSubject)
 	defer clear(plain)
 	if err != nil || len(plain) > providerLoginCallbackPlainLimit {
 		return nil, identity.UnavailableError{}
@@ -221,14 +243,29 @@ func (p *providerLoginCallbackPhase) restoreSAMLAccepted(ctx context.Context, ge
 		return err
 	}
 	account, err := kernel.SSOSAMLSigninAccount(command)
-	if err != nil || !reflect.DeepEqual(account, selected.recipient.account) {
+	if err != nil {
 		return identity.ForbiddenError{}
+	}
+	jit, jitFields, err := p.restoreSAMLJIT(saved.JIT, account, saved.ValidUntil)
+	if err != nil {
+		return err
+	}
+	if jit == nil {
+		if !reflect.DeepEqual(account, selected.recipient.account) {
+			return identity.ForbiddenError{}
+		}
+	} else {
+		selected.recipient = providerLoginCallbackRecipient{account: account, member: jit.owner, factorVersion: 1, policyVersion: 1}
+		p.saml.admitted.recipient = selected.recipient
 	}
 	fields, err := p.callbackAccountSessionFields(record, account)
 	if err != nil {
 		return identity.ForbiddenError{}
 	}
 	organizationVersion := selected.recipient.member.Version
+	if jit != nil {
+		fields, organizationVersion = append(fields, jitFields...), jit.membership.ExpectedOrganizationVersion()
+	}
 	update, err := p.restoreSAMLRoleUpdate(saved.RoleUpdate)
 	if err != nil {
 		return err
@@ -279,6 +316,7 @@ func (p *providerLoginCallbackPhase) restoreSAMLAccepted(ctx context.Context, ge
 	p.saml.replay = saved.Replay
 	p.saml.logoutSubject = saved.LogoutSubject
 	p.saml.preparedLogout = saved.LogoutCustody
+	p.saml.jit = jit
 	owned = true
 	return nil
 }
@@ -295,8 +333,13 @@ func (p *providerLoginCallbackPhase) applySAMLCallback(ctx context.Context, work
 	if err := reserveSAMLReplayInWork(ctx, work, p, claim); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
+	if p.saml.jit != nil {
+		if err := p.applySAMLJIT(ctx, work, command); err != nil {
+			return identity.FeatureReceipt{}, err
+		}
+	}
 	var receipt identity.FeatureReceipt
-	if p.saml.admitted.roles == nil {
+	if p.saml.admitted.roles == nil && p.saml.jit == nil {
 		receipt, err = p.saml.effect.Apply(ctx, work, p, command, p.flow)
 	} else {
 		receipt, err = p.saml.effect.ApplyWithOrganizationUpdate(ctx, work, p, command, p.flow, p)

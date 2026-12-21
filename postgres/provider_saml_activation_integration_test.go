@@ -33,6 +33,11 @@ func newProviderSAMLActivationFixtureForTenant(t *testing.T, tenant identity.Ten
 
 func newProviderSAMLActivationFixtureWithBundle(t *testing.T, tenant identity.TenantID, signingBundle []byte, idpCertificates ...[]byte) providerEnableFixture {
 	t.Helper()
+	return newProviderSAMLActivationFixtureWithMapping(t, tenant, signingBundle, nil, idpCertificates...)
+}
+
+func newProviderSAMLActivationFixtureWithMapping(t *testing.T, tenant identity.TenantID, signingBundle []byte, mapping *sso.AttributeMapping, idpCertificates ...[]byte) providerEnableFixture {
+	t.Helper()
 	f, base, config := newProviderFixtureForTenant(t, tenant, false,
 		organizationpg.DomainClaimMigrationSource{Version: 316},
 		organizationpg.DomainEvidenceMigrationSource{Version: 317})
@@ -55,6 +60,9 @@ func newProviderSAMLActivationFixtureWithBundle(t *testing.T, tenant identity.Te
 		t.Fatal("select SAML registration", err)
 	}
 	registration := providerSAMLRegistrationRequest(t, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if mapping != nil {
+		registration.Mapping = *mapping
+	}
 	if len(idpCertificates) != 0 {
 		configuration, err := sso.NewSAMLConfiguration(sso.SAMLConfigurationSpec{
 			EntityID: nativeSAMLCallbackIssuer, RedirectEndpoint: "https://idp.example.com/saml/redirect?tenant=enterprise",

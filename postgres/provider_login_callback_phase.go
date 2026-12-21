@@ -347,7 +347,10 @@ func (p *providerLoginCallbackPhase) checkProviderCurrent(ctx context.Context, w
 	// The session effect acquires its session locks before organization. Keep
 	// the same ordering, then retain the exact provider disposition lock.
 	owner := p.authority.organization
-	if p.execution.jit != nil {
+	if p.saml != nil && p.saml.jit != nil {
+		owner = p.saml.jit.owner
+		owner.Version = p.saml.jit.membership.ExpectedOrganizationVersion()
+	} else if p.execution.jit != nil {
 		owner = p.execution.jit.owner
 		owner.Version = p.execution.jit.membership.ExpectedOrganizationVersion()
 	} else if p.oauthRoleMapping != nil {
@@ -360,7 +363,7 @@ func (p *providerLoginCallbackPhase) checkProviderCurrent(ctx context.Context, w
 	if err := p.service.router.organizations.RequireCredentialAuthority(ctx, work, p, owner); err != nil {
 		return err
 	}
-	if p.oauth2 != nil || p.execution.jit != nil || (p.saml != nil && p.saml.admitted.roles != nil) {
+	if p.oauth2 != nil || p.execution.jit != nil || (p.saml != nil && (p.saml.admitted.roles != nil || p.saml.jit != nil)) {
 		return requireProviderLoginCallbackDispositionAt(ctx, work, p.found, p.execution.validUntil, false)
 	}
 	return requireProviderLoginCallbackDisposition(ctx, work, p.found, p.execution.validUntil)
@@ -440,6 +443,11 @@ func (p *providerLoginCallbackPhase) CheckFeatureCommit(ctx context.Context, wor
 			readUser = kernel.Work.SSOOAuth2JITUser
 		}
 		if _, err := readUser(work, ctx, p, command); err != nil {
+			return err
+		}
+	}
+	if p.saml != nil && p.saml.jit != nil {
+		if _, err := work.SSOSAMLJITUser(ctx, p, command); err != nil {
 			return err
 		}
 	}

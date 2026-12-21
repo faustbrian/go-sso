@@ -75,6 +75,7 @@ type ProviderSAMLLoginCompletionService struct {
 	logoutCustody       *SAMLLogoutSubjectCustody
 	effect              *sessionpg.SSOSAMLSigninEffect
 	roleSync            *samlRoleSyncProfile
+	jitPolicies         map[sso.ProviderID]providerSAMLJITPolicy
 }
 
 func (SAMLSigninCallbackRequest) Format(f fmt.State, _ rune) {
@@ -210,14 +211,18 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallback(ctx context.Context,
 			return verified.Evidence, nil
 		}
 	}
-	admitted, err := s.start.admitSAMLCallback(ctx, found, request, verify, s.policy, s.roleSync)
+	var jitPolicy *providerSAMLJITPolicy
+	if configured, ok := s.jitPolicies[request.ProviderID]; ok {
+		jitPolicy = &configured
+	}
+	admitted, err := s.start.admitSAMLCallback(ctx, found, request, verify, s.policy, s.roleSync, jitPolicy)
 	if err != nil {
 		return out, err
 	}
-	if admitted.roles != nil && s.verifyLogoutSubject != nil {
+	if admitted.logoutSubject != nil && s.verifyLogoutSubject != nil {
 		logoutSubject = admitted.logoutSubject
 	}
-	command, err := s.start.samlCallbackCommand(found, request, admitted.roles)
+	command, err := s.start.samlCallbackCommand(found, request, admitted.roles, jitPolicy)
 	if err != nil {
 		return out, providerError(ctx, err)
 	}
@@ -285,7 +290,7 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallback(ctx context.Context,
 
 // Retain only a keyed digest of the exact submitted response and original
 // request/browser. A different signed response cannot replace a reserved one.
-func (s *ProviderLoginService) samlCallbackCommand(found providerLoginCallbackLookup, r SAMLSigninCallbackRequest, roles *samlRoleSelection) (identity.Command, error) {
+func (s *ProviderLoginService) samlCallbackCommand(found providerLoginCallbackLookup, r SAMLSigninCallbackRequest, roles *samlRoleSelection, jit *providerSAMLJITPolicy) (identity.Command, error) {
 	m := found.Binding.Metadata
 	key, ok := s.payload.StateKeys[m.StateKey]
 	if !ok || key == ([32]byte{}) || m.CallbackCommand == found.Row.StartCommandID ||
@@ -305,6 +310,9 @@ func (s *ProviderLoginService) samlCallbackCommand(found providerLoginCallbackLo
 	}}
 	if roles != nil {
 		fields = append(fields, identity.FeatureField{Name: "sso.saml.role-mapping", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: roles.policyDigest[:]}})
+	}
+	if jit != nil {
+		fields = append(fields, identity.FeatureField{Name: "sso.saml.jit-policy", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: jit.digest[:]}})
 	}
 	return newProviderLoginCallbackCommand(found, r.Browser, fields)
 }

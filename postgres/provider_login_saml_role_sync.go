@@ -25,7 +25,7 @@ type samlRoleSyncProfile struct {
 // providers keep the original verifier. Install the provider-role source and
 // grants history first; changing a rule requires a new mapping version.
 func (s *ProviderSAMLLoginCompletionService) WithRoleSync(mappings []StaticSAMLRoleMapping, clockSkew time.Duration) (*ProviderSAMLLoginCompletionService, error) {
-	if s == nil || s.start == nil || s.start.saml == nil || s.effect == nil || s.roleSync != nil ||
+	if s == nil || s.start == nil || s.start.saml == nil || s.effect == nil || s.roleSync != nil || len(s.jitPolicies) != 0 ||
 		len(mappings) == 0 || len(mappings) > len(s.start.saml.profiles) || clockSkew < 0 || clockSkew > 5*time.Minute {
 		return nil, sso.ErrInvalidInput
 	}
@@ -164,8 +164,14 @@ func (p *providerLoginCallbackPhase) restoreSAMLRoleUpdate(wire *providerLoginRo
 }
 
 func (p *providerLoginCallbackPhase) UpdateSSOSAMLOrganization(ctx context.Context, work kernel.Work, owner kernel.FeatureExecutionContributor, command identity.Command, record session.Session) error {
-	if p.saml == nil || p.saml.admitted.roles == nil || p.execution == nil || owner != p || command != p.execution.command ||
+	if p.saml == nil || p.execution == nil || owner != p || command != p.execution.command ||
 		!equalProviderLoginSessionWithFields(record, p.execution.record, sessionpg.SSOSAMLSigninSessionFields) {
+		return identity.ForbiddenError{}
+	}
+	if p.saml.jit != nil {
+		return p.service.router.organizations.ApplySAMLProviderJITMembership(ctx, work, p, command, p.saml.jit.membership)
+	}
+	if p.saml.admitted.roles == nil {
 		return identity.ForbiddenError{}
 	}
 	return p.service.router.organizations.ApplySAMLProviderRoleGrantUpdate(ctx, work, p, command, p.execution.roleUpdate)

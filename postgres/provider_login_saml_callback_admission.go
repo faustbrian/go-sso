@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -28,6 +29,8 @@ type samlCallbackAdmission struct {
 	evidence                SAMLVerifiedResponse
 	roles                   *samlRoleSelection
 	logoutSubject           *samlStoredLogoutSubject
+	jit                     *samlJITCandidate
+	jitPolicy               *providerSAMLJITPolicy
 	validatedAt, validUntil time.Time
 }
 
@@ -35,7 +38,7 @@ func (samlCallbackAdmission) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("postgres.samlCallbackAdmission(redacted)"))
 }
 
-func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found providerLoginCallbackLookup, r SAMLSigninCallbackRequest, verify SAMLResponseVerifier, policy sessionpg.IdentifierAdmissionConfig, roleSync *samlRoleSyncProfile) (samlCallbackAdmission, error) {
+func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found providerLoginCallbackLookup, r SAMLSigninCallbackRequest, verify SAMLResponseVerifier, policy sessionpg.IdentifierAdmissionConfig, roleSync *samlRoleSyncProfile, jitPolicy *providerSAMLJITPolicy) (samlCallbackAdmission, error) {
 	if err := s.checkLinkedProviderRecipientContext(ctx); err != nil {
 		return samlCallbackAdmission{}, err
 	}
@@ -126,7 +129,10 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 	var evidence SAMLVerifiedResponse
 	var roles *samlRoleSelection
 	var logoutSubject *samlStoredLogoutSubject
-	if roleSync != nil {
+	var assertion sso.ProtocolAssertion
+	if jitPolicy != nil {
+		evidence, logoutSubject, assertion, err = jitPolicy.verify(ctx, profile, input)
+	} else if roleSync != nil {
 		if mapping, ok := roleSync.mappings[r.ProviderID]; ok {
 			evidence, logoutSubject, roles, err = roleSync.verify(ctx, profile, input, mapping)
 		} else {
@@ -147,7 +153,18 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 	}
 	deadline = earlierLoginTime(authority.deadline, evidence.ValidUntil)
 	deadline = earlierLoginTime(deadline, grant.ExpiresAt)
+	admitted := samlCallbackAdmission{original: original, authority: authority, flow: flow,
+		grant: grant, evidence: evidence, roles: roles, logoutSubject: logoutSubject, jitPolicy: jitPolicy, validatedAt: validatedAt}
 	recipient, err := s.readLinkedProviderRecipient(ctx, original, evidence.ProviderSubject, deadline, policy.PolicyNamespace)
+	// Legacy SAML deliberately hides absent, retired and unusable subjects
+	// behind one refusal. Only this explicit selection may consider absence,
+	// and selectSAMLJITCandidate independently checks live/retained occupancy.
+	if errors.Is(err, sso.ErrForbidden) && jitPolicy != nil {
+		admitted.jit, err = s.selectSAMLJITCandidate(ctx, admitted, profile, material.enabled, assertion)
+		if err == nil {
+			recipient = providerLoginCallbackRecipient{member: authority.organization, factorVersion: 1, policyVersion: 1}
+		}
+	}
 	if err != nil {
 		return samlCallbackAdmission{}, err
 	}
@@ -168,8 +185,8 @@ func (s *ProviderLoginService) admitSAMLCallback(ctx context.Context, found prov
 	if err := ctx.Err(); err != nil {
 		return samlCallbackAdmission{}, err
 	}
-	return samlCallbackAdmission{original: original, authority: authority, flow: flow, recipient: recipient,
-		grant: grant, evidence: evidence, roles: roles, logoutSubject: logoutSubject, validatedAt: validatedAt, validUntil: deadline}, nil
+	admitted.recipient, admitted.validUntil = recipient, deadline
+	return admitted, nil
 }
 
 func validSAMLCallbackPolicy(s *ProviderLoginService, p sessionpg.IdentifierAdmissionConfig) bool {

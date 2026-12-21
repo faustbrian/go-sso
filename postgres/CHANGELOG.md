@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add explicit SP-initiated SAML first-login JIT from the installed signed
+  mapping, retaining original browser, preparation and replay custody. Create
+  identity, ordinary membership, known-empty MFA and session in the same Work;
+  default linked-only and separate protocol/role profiles remain unchanged.
+
 - Select scoped OAuth2 role snapshot synchronization through the existing
   registered callback and original organization Work. Retain ordinary linked
   login and fail closed for incomplete or malformed selected observations.
