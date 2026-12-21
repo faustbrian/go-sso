@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Adapt an existing native Group directory generation to the public
+  `DirectorySyncContributor` port with `ForGeneration`. Preserve original
+  service-account admission, registered child Work and source checkpoint
+  recovery without introducing another grant writer or journal.
+
 - Add explicit SP-initiated SAML first-login JIT from the installed signed
   mapping, retaining original browser, preparation and replay custody. Create
   identity, ordinary membership, known-empty MFA and session in the same Work;

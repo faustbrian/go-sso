@@ -83,6 +83,14 @@ Directory withdrawal does not remove local or other-source grants. Dry-run
 execution, nested groups, role sync and HTTP/Reference composition are not
 selected by this adapter.
 
+When a consumer needs the root `sso.DirectorySyncContributor` port, call
+`worker.ForGeneration(generation.ID)` and pass the retained complete batch to
+`ApplyDirectoryDelta`. Binding the opaque ID performs no admission or I/O;
+execution still delegates to the same native `Apply`, including service-account
+authority, original registered child Work and checkpoint settlement. Keep the
+same generation, batch, predecessor and child IDs after an unknown outcome.
+The caller retains the service and source lifetimes; no route or worker starts.
+
 For a pending standalone managed SCIM deletion, call
 `DirectorySyncService.ObserveSCIMDeletionDirectoryWork` on the exact
 `WithManagedSCIMSource` selection with its original
