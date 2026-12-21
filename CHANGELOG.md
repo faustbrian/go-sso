@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add explicit enabled-provider no-overlap credential rotation policy.
+  Existing disabled-provider validation remains unchanged; active native
+  cutover and generation fencing require a separately selected consumer.
+
 - Add explicit registration validation for selected OAuth2 role-snapshot
   policy while retaining ordinary registration profile rejection and framing.
 

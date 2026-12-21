@@ -83,6 +83,12 @@ Original command retries return their exact historical result, never credential
 bytes or a renewed lifetime. This boundary does not enable a provider, authorize
 active-use overlap or drain, or make provider-network calls.
 
+The root additionally exposes an explicit
+[`NewEnabledNoCredentialOverlapPolicy`](ENABLED_CREDENTIAL_ROTATION.md) selection
+for a separately aware native immediate-cutover consumer. The original
+`Validate` and disabled-only consumers reject it. This root contract alone
+does not implement or opt into enabled-provider credential rotation.
+
 ### Enablement-checkpoint boundary
 
 `ProviderEnableRequest` is distinct from registration, metadata updates and

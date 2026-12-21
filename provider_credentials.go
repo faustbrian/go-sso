@@ -212,10 +212,14 @@ func (EncryptedCredentialReference) MarshalText() ([]byte, error) {
 	return nil, ErrSensitiveSerialization
 }
 
-// CredentialOverlapPolicy is an explicit closed rotation profile. The selected
-// profile permits no overlap and only a disabled static provider. It grants
-// no enablement, active-use, grace, drain or provider-network authority.
-type CredentialOverlapPolicy struct{ noOverlap bool }
+// CredentialOverlapPolicy is an immutable closed no-overlap selection.
+// Validate accepts only the original disabled-provider profile; enabled-provider
+// cutover requires its explicit constructor and aware validator. Neither grants
+// enablement, current authority, grace, drain or provider-network permission.
+type CredentialOverlapPolicy struct {
+	noOverlap        bool
+	enabledNoOverlap bool
+}
 
 // NewNoCredentialOverlapPolicy selects immediate replacement with no retained
 // usable predecessor. The zero policy is deliberately not a default selection.
@@ -223,9 +227,10 @@ func NewNoCredentialOverlapPolicy() CredentialOverlapPolicy {
 	return CredentialOverlapPolicy{noOverlap: true}
 }
 
-// Validate rejects an unselected policy; it does not check provider readiness.
+// Validate accepts only the original disabled-provider selection, so existing
+// consumers reject enabled cutover. It does not check current provider state.
 func (p CredentialOverlapPolicy) Validate() error {
-	if !p.noOverlap {
+	if !p.noOverlap || p.enabledNoOverlap {
 		return ErrInvalidInput
 	}
 	return nil
@@ -244,6 +249,8 @@ func (CredentialOverlapPolicy) MarshalText() ([]byte, error) { return nil, ErrSe
 // authorization and current provider ownership/version are mandatory at the
 // native transition. Preserve the complete original command across retries;
 // there is deliberately no external idempotency key or implicit overlap policy.
+// Enabled-provider cutover additionally requires an explicitly aware consumer
+// and NewEnabledNoCredentialOverlapPolicy; ordinary consumers reject it.
 type ProviderCredentialsRotateRequest struct {
 	CommandID           identity.CommandID
 	ProviderID          string

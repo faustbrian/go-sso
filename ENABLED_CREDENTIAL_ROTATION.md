@@ -1,0 +1,41 @@
+# Explicit enabled-provider immediate cutover
+
+`NewEnabledNoCredentialOverlapPolicy` is a root policy prerequisite, not a
+rotation implementation or current authority. It selects no grace or usable
+predecessor. Only an explicitly aware native credential owner may use it on an
+already-enabled provider. Existing disabled-only consumers still reject it.
+
+```go
+policy := sso.NewEnabledNoCredentialOverlapPolicy()
+if err := policy.ValidateForEnabledProvider(); err != nil {
+    return err
+}
+// policy.Validate() deliberately returns sso.ErrInvalidInput, preserving the
+// existing disabled-provider consumer boundary. Do not ignore that denial.
+```
+
+The aware native owner must retain the original privileged credential-rotation
+operation, authorization and immutable command recovery. It must compare exact
+provider ownership/current version, current installed credential version and
+strictly next generation against the scoped encrypted reference. The provider
+version, current credential generation, encrypted configuration/enablement
+proof, audit/outbox and original result must change atomically or not at all.
+Fresh credential borrow or exchange admission after committed cutover must
+reject obsolete provider/generation bindings; newly admitted logins must bind
+the current successor. Already submitted external outcomes remain with their
+original owner/reconciliation and are not reclassified or remotely revoked by
+this policy. Historical replay returns its original result, never a fresh
+credential.
+
+Construction and either validator do no I/O and grant no permission or
+readiness. Zero is invalid, and a disabled policy fails the enabled-aware
+validator. Both policies remain immutable, redacted and unserializable.
+The request, encrypted-reference contexts, public errors and existing disabled
+policy semantics are unchanged. No new store, transaction, network operation,
+positive-overlap/grace variant or provider enablement is introduced.
+
+This root slice does not implement a native enabled rotation consumer or select
+any protocol. It does not widen existing disabled OIDC/OAuth2/SAML rotation or
+the separately approved SAML metadata-overlap profile. Native composition must
+use a published compatible root pin and prove old/current login behavior before
+claiming the selected end-to-end profile is supported.
