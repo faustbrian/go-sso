@@ -24,6 +24,22 @@ original transaction, profile, mapping, state/S256, capability, clock and
 callback-custody requirements are unchanged. Start-only composition remains
 possible, and selection does not change authorization request bytes or expiry.
 
+`Config.RoleClaimNames` optionally selects up to 100 distinct role fields
+from that same complete response. Names cannot collide with the stable subject,
+identity mapping fields or snapshot timestamp; the existing wire owner retains
+its exact claim-name and sensitive-field exclusions. Ordinary `New` rejects a
+nonempty selection. The selected constructor snapshots the names without I/O.
+Nil preserves the existing evidence-only snapshot profile.
+
+After original snapshot validation, actual booleans (including false) retain
+exact endpoint provenance and are marked verified and authoritative for the
+consumer's mapping. Explicit absent, null and string observations are preserved
+without those flags or coercion to false. The native role-mapping owner must
+require complete booleans and retain its terminal refusal in the original
+callback handoff; the adapter cannot replace that policy with an unsettled
+exchange error. Structurally missing/duplicate/foreign projections still fail.
+No role ID, grant or current membership authority is projected or inferred.
+
 ## Existing owner, exact projection
 
 The same service retains the original local attempt guard, callback admission,
@@ -54,9 +70,10 @@ Ordinary assertions retain absent snapshot evidence and their previous path.
 
 ## Authority and proof limits
 
-The existing mapping still projects only its email/display profile fields.
-This consumer adds no role-claim selection, role replacement, membership,
-routing, JIT, session, token-vault or persistence authority. Native selection,
+The identity mapping retains its existing email/display semantics; additional
+selected booleans are distinct observations, not identity or privilege updates.
+This consumer adds no role replacement, membership, routing, JIT, session,
+token-vault or persistence authority. Native role mapping/selection,
 current-policy comparison, atomic application and role synchronization remain
 separate owners. No named provider guarantee or interoperability is claimed.
 

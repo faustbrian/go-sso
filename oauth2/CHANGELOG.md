@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Project explicitly selected bounded role-boolean observations through the
+  existing snapshot owner. Preserve unverified representable nonboolean
+  observations for native policy without granting role authority.
+
 - Add explicit `NewWithRoleSnapshot` consumption of root-selected policy and
   owner-issued generic OAuth2 identity snapshot evidence, preserving original
   resource/callback deadlines and the existing custody/handoff owner. Legacy

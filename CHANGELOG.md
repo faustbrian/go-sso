@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add explicit registration validation for selected OAuth2 role-snapshot
+  policy while retaining ordinary registration profile rejection and framing.
+
 - Add distinct opt-in SAML metadata-document ingress with an exact approved
   digest and bound provider context. Keep generic credential references closed
   to this purpose; parsing, overlap validation and native refresh remain separate.

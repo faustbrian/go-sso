@@ -39,6 +39,9 @@ func NewWithRoleSnapshot(cfg Config) (*Service, error) {
 		return nil, sso.ErrInvalidInput
 	}
 	service.roleSnapshot = wire
+	if err := service.selectRoleClaims(cfg.RoleClaimNames, selection.SnapshotClaim); err != nil {
+		return nil, err
+	}
 	return service, nil
 }
 
@@ -94,5 +97,5 @@ func (s *Service) projectRoleSnapshotSpec(metadata oauth.OAuth2RoleSnapshotEvide
 	if assertion.ValidateOAuthRoleSnapshotAt(s.config.IdentityProof, now) != nil {
 		return sso.ProtocolAssertion{}, sso.ErrInvalidInput
 	}
-	return assertion, nil
+	return s.projectRoleClaims(assertion)
 }

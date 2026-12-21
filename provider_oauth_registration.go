@@ -127,13 +127,20 @@ type ProviderRegisterOauthRequest struct {
 // Validate rejects incomplete or ambiguous input before any native work.
 // It authenticates no caller, proves no domain, and performs no I/O.
 func (r ProviderRegisterOauthRequest) Validate() error {
+	if r.validateCommand() != nil {
+		return ErrInvalidInput
+	}
+	return r.ValidateConfiguration()
+}
+
+func (r ProviderRegisterOauthRequest) validateCommand() error {
 	if _, err := identity.ParseCommandID(string(r.CommandID)); err != nil {
 		return ErrInvalidInput
 	}
 	if !providerClaimName(r.OrganizationID) || r.IdempotencyKey == (identity.IdempotencyKey{}) {
 		return ErrInvalidInput
 	}
-	return r.ValidateConfiguration()
+	return nil
 }
 
 // ValidateConfiguration validates the complete static endpoint, identity-proof,
@@ -141,12 +148,19 @@ func (r ProviderRegisterOauthRequest) Validate() error {
 // CommandID, OrganizationID and IdempotencyKey and grants no command custody or
 // authority. Direct command callers must still use Validate. No I/O occurs.
 func (r ProviderRegisterOauthRequest) ValidateConfiguration() error {
+	policy, err := r.IdentityProofPolicy.Spec()
+	if err != nil {
+		return ErrInvalidInput
+	}
+	return r.validateConfiguration(policy)
+}
+
+func (r ProviderRegisterOauthRequest) validateConfiguration(policy IdentityProofPolicySpec) error {
 	if len(r.Domains) == 0 || len(r.Domains) > 128 || !r.ClientAuthentication.valid() {
 		return ErrInvalidInput
 	}
-	policy, proofErr := r.IdentityProofPolicy.Spec()
 	mapping, mappingErr := r.Mapping.Spec()
-	if proofErr != nil || mappingErr != nil || !oauthProofMapping(policy, mapping) {
+	if mappingErr != nil || !oauthProofMapping(policy, mapping) {
 		return ErrInvalidInput
 	}
 	for _, endpoint := range [...]url.URL{r.AuthorizationEndpoint, r.TokenEndpoint, r.IdentityEndpoint} {

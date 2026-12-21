@@ -74,3 +74,15 @@ downstream paths are not implemented by this root change.
 Evidence/spec formatting is redacted and implicit JSON/text persistence is
 refused. Explicit projections are immutable scalar copies for trusted consumers.
 No token, credential, service, network or background resource is owned here.
+
+## Explicit disabled registration validation
+
+`ProviderRegisterOauthRequest.ValidateWithRoleSnapshot` and
+`ValidateConfigurationWithRoleSnapshot` admit only an explicitly selected
+snapshot policy while retaining the ordinary command, static endpoint,
+identity-mapping and pending-domain boundaries. The timestamp claim must be
+distinct from the stable subject and every selected identity claim. Neither
+method authenticates a caller/provider, serializes policy, activates a provider
+or grants a role. Ordinary `Validate` and `ValidateConfiguration` remain closed
+to selected snapshot policy; native registration must explicitly preserve and
+consume the full policy before accepting this profile.

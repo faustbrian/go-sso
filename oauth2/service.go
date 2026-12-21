@@ -67,11 +67,15 @@ type Config struct {
 	Profile              oauth.OAuth2UserInfoProfile
 	IdentityProof        sso.IdentityProofPolicy
 	Mapping              sso.AttributeMapping
-	Authorization        oauth.AuthorizationParameters
-	CapabilityExpiresAt  time.Time
-	Clock                oauth.Clock
-	HTTPClient           *http.Client
-	Callback             *CallbackCustody
+	// RoleClaimNames selects response observations only with NewWithRoleSnapshot.
+	// Consumers must require complete booleans; absent/null/string observations
+	// remain explicit and unverified. It selects no role IDs or local authority.
+	RoleClaimNames      []string
+	Authorization       oauth.AuthorizationParameters
+	CapabilityExpiresAt time.Time
+	Clock               oauth.Clock
+	HTTPClient          *http.Client
+	Callback            *CallbackCustody
 }
 
 // Service implements one command-scoped SSO protocol adapter. It never owns a
@@ -94,6 +98,9 @@ var _ sso.ProtocolAdapter = (*Service)(nil)
 // secret access. HTTPClient and Clock are borrowed; do not mutate shared client
 // configuration while in use. The wire provider clones the HTTP transport.
 func New(cfg Config) (*Service, error) {
+	if len(cfg.RoleClaimNames) != 0 {
+		return nil, sso.ErrInvalidInput
+	}
 	proof, proofErr := cfg.IdentityProof.Spec()
 	return newService(cfg, proof, proofErr)
 }
@@ -227,7 +234,7 @@ func (s *Service) Complete(ctx context.Context, callback sso.ProtocolCallback) (
 	if result.Identity.ProviderID() != s.config.Profile.Profile.ID {
 		return sso.ProtocolAssertion{}, ErrExchangeUnsettled
 	}
-	assertion, err := projectAssertion(result, s.config.Transaction, s.mapping, s.proof)
+	assertion, err := projectAssertion(result, s.config.Transaction, s.mapping, s.proof, s.claims)
 	if err != nil {
 		return sso.ProtocolAssertion{}, ErrExchangeUnsettled
 	}

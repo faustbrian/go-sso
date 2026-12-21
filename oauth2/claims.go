@@ -5,13 +5,12 @@ import (
 	"github.com/faustbrian/go-sso"
 )
 
-func projectAssertion(exchange oauth.ExchangeResult, transaction sso.LoginTransaction, mapping sso.AttributeMappingSpec, proof sso.IdentityProofPolicySpec) (sso.ProtocolAssertion, error) {
+func projectAssertion(exchange oauth.ExchangeResult, transaction sso.LoginTransaction, mapping sso.AttributeMappingSpec, proof sso.IdentityProofPolicySpec, names []string) (sso.ProtocolAssertion, error) {
 	if transaction.Protocol != "oauth2" || mapping.Version != transaction.MappingVersion ||
 		exchange.Identity.Subject() == "" || exchange.Identity.Issuer() != proof.Issuer {
 		return sso.ProtocolAssertion{}, sso.ErrInvalidInput
 	}
 
-	names := selectedClaims(mapping)
 	claims := exchange.ObservedOAuth2Claims()
 	if len(claims) != len(names) {
 		return sso.ProtocolAssertion{}, sso.ErrInvalidInput
