@@ -77,6 +77,8 @@ func newProviderOAuth2RoleSnapshotMapping(c StaticOAuth2RoleSnapshotMapping, con
 		request.ClientAuthentication = sso.OAuthClientSecretPost
 	case oauth.ClientSecretBasic:
 		request.ClientAuthentication = sso.OAuthClientSecretBasic
+	case oauth.PublicClient:
+		return invalid, sso.ErrInvalidInput
 	default:
 		return invalid, sso.ErrInvalidInput
 	}
