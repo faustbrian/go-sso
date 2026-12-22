@@ -1,8 +1,15 @@
 package sso
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -75,5 +82,67 @@ func TestV1UnavailableVariantsKeepBoundedRetryGuidance(t *testing.T) {
 	}
 	if strings.Contains(guided.Error(), "1m") {
 		t.Fatal("retry guidance leaked into the message")
+	}
+}
+
+// v1ServiceErrorsSHA256 pins the vendored v1 contract slice. Changing the
+// slice requires rerunning scripts/generate-v1-errors.rb and this constant.
+const v1ServiceErrorsSHA256 = "e159506a3544880ef9e9d5018a6953326741a74d21b4c73f3039692c67d0da0e"
+
+func TestV1OperationErrorsMatchVendoredContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "v1", "sso-service-errors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != v1ServiceErrorsSHA256 {
+		t.Fatal("vendored v1 slice changed without updating its pinned sha256")
+	}
+	generated, err := os.ReadFile("operation_errors_v1.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(generated, []byte("sha256 "+v1ServiceErrorsSHA256+"\n")) {
+		t.Fatal("operation_errors_v1.go was not generated from the pinned slice")
+	}
+	var slice struct {
+		Operations []struct {
+			ID     string
+			Errors struct {
+				Variants []struct {
+					Type, Identity string
+					Fields         []struct{ Name string }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &slice); err != nil {
+		t.Fatal(err)
+	}
+	classes := map[string]Error{
+		"invalid_request": ErrInvalidInput, "authorization_denied": ErrForbidden, "replayed": ErrConflict,
+		"unavailable": ErrUnavailable, "unknown_completion": errUnknownCompletion,
+	}
+	var want []string
+	for _, op := range slice.Operations {
+		for _, v := range op.Errors.Variants {
+			kind := v.Identity[strings.LastIndex(v.Identity, ".")+1:]
+			if _, ok := classes[kind]; !ok || !strings.HasPrefix(v.Identity, op.ID+".") {
+				t.Fatalf("vendored variant %q has no known kind or another operation", v.Identity)
+			}
+			want = append(want, v.Type+" "+v.Identity+" "+kind)
+		}
+	}
+	if len(want) != len(v1OperationErrorVariants) {
+		t.Fatalf("vendored %d variants, generated %d", len(want), len(v1OperationErrorVariants))
+	}
+	for i, row := range v1OperationErrorVariants {
+		got := reflect.TypeOf(row.variant).Name() + " " + row.identity + " " + row.kind
+		if got != want[i] || row.variant.Error() != row.identity {
+			t.Fatalf("generated %q, vendored %q", got, want[i])
+		}
+		class, ok := row.variant.(errorClass)
+		if !ok || class.ssoErrorClass() != classes[row.kind] {
+			t.Fatalf("%s has the wrong class", row.identity)
+		}
 	}
 }

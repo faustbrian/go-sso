@@ -1,0 +1,950 @@
+{
+ "operations": [
+  {
+   "errors": {
+    "name": "BreakGlassConsumeErrors",
+    "schema_id": "identity.sso.break-glass.consume.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.consume.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "BreakGlassConsumeInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.consume.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "BreakGlassConsumeAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.consume.replayed",
+      "semantics": "The exact one-use state, code, assertion, capability, continuation, or callback was already consumed.",
+      "type": "BreakGlassConsumeReplayError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.consume.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "BreakGlassConsumeUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso break-glass consume error BreakGlassConsumeUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.break-glass.consume.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "BreakGlassConsumeUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.break-glass.consume",
+   "method": "BreakGlassConsume"
+  },
+  {
+   "errors": {
+    "name": "BreakGlassIssueErrors",
+    "schema_id": "identity.sso.break-glass.issue.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.issue.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "BreakGlassIssueInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.issue.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "BreakGlassIssueAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.issue.replayed",
+      "semantics": "The exact one-use state, code, assertion, capability, continuation, or callback was already consumed.",
+      "type": "BreakGlassIssueReplayError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.break-glass.issue.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "BreakGlassIssueUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso break-glass issue error BreakGlassIssueUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.break-glass.issue.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "BreakGlassIssueUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.break-glass.issue",
+   "method": "BreakGlassIssue"
+  },
+  {
+   "errors": {
+    "name": "DirectorySyncApplyErrors",
+    "schema_id": "identity.sso.directory-sync-apply.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-apply.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "DirectorySyncApplyInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-apply.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "DirectorySyncApplyAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-apply.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "DirectorySyncApplyUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso directory-sync-apply error DirectorySyncApplyUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.directory-sync-apply.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "DirectorySyncApplyUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.directory-sync-apply",
+   "method": "DirectorySyncApply"
+  },
+  {
+   "errors": {
+    "name": "DirectorySyncCancelErrors",
+    "schema_id": "identity.sso.directory-sync-cancel.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-cancel.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "DirectorySyncCancelInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-cancel.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "DirectorySyncCancelAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-cancel.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "DirectorySyncCancelUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso directory-sync-cancel error DirectorySyncCancelUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.directory-sync-cancel.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "DirectorySyncCancelUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.directory-sync-cancel",
+   "method": "DirectorySyncCancel"
+  },
+  {
+   "errors": {
+    "name": "DirectorySyncStartErrors",
+    "schema_id": "identity.sso.directory-sync-start.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-start.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "DirectorySyncStartInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-start.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "DirectorySyncStartAuthorizationDeniedError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso directory-sync-start error DirectorySyncStartUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.directory-sync-start.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "DirectorySyncStartUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.directory-sync-start",
+   "method": "DirectorySyncStart"
+  },
+  {
+   "errors": {
+    "name": "DirectorySyncStatusErrors",
+    "schema_id": "identity.sso.directory-sync-status.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-status.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "DirectorySyncStatusInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-status.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "DirectorySyncStatusAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.directory-sync-status.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "DirectorySyncStatusUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso directory-sync-status error DirectorySyncStatusUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.directory-sync-status.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "DirectorySyncStatusUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.directory-sync-status",
+   "method": "DirectorySyncStatus"
+  },
+  {
+   "errors": {
+    "name": "DiscoverErrors",
+    "schema_id": "identity.sso.discover.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.discover.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "DiscoverInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.discover.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "DiscoverAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.discover.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "DiscoverUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso discover error DiscoverUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.discover.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "DiscoverUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.discover",
+   "method": "Discover"
+  },
+  {
+   "errors": {
+    "name": "DomainChallengeErrors",
+    "schema_id": "identity.sso.domain-challenge.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.domain-challenge.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "DomainChallengeInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.domain-challenge.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "DomainChallengeAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.domain-challenge.replayed",
+      "semantics": "The exact one-use state, code, assertion, capability, continuation, or callback was already consumed.",
+      "type": "DomainChallengeReplayError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.domain-challenge.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "DomainChallengeUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso domain-challenge error DomainChallengeUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.domain-challenge.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "DomainChallengeUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.domain-challenge",
+   "method": "DomainChallenge"
+  },
+  {
+   "errors": {
+    "name": "DomainVerifyErrors",
+    "schema_id": "identity.sso.domain-verify.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.domain-verify.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "DomainVerifyInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.domain-verify.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "DomainVerifyAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.domain-verify.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "DomainVerifyUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso domain-verify error DomainVerifyUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.domain-verify.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "DomainVerifyUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.domain-verify",
+   "method": "DomainVerify"
+  },
+  {
+   "errors": {
+    "name": "EnforcementUpdateErrors",
+    "schema_id": "identity.sso.enforcement.update.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.enforcement.update.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "EnforcementUpdateInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.enforcement.update.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "EnforcementUpdateAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.enforcement.update.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "EnforcementUpdateUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso enforcement update error EnforcementUpdateUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.enforcement.update.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "EnforcementUpdateUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.enforcement.update",
+   "method": "EnforcementUpdate"
+  },
+  {
+   "errors": {
+    "name": "ProviderCredentialsRotateErrors",
+    "schema_id": "identity.sso.provider.credentials-rotate.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.credentials-rotate.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderCredentialsRotateInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.credentials-rotate.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderCredentialsRotateAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.credentials-rotate.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderCredentialsRotateUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider credentials-rotate error ProviderCredentialsRotateUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.credentials-rotate.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderCredentialsRotateUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.credentials-rotate",
+   "method": "ProviderCredentialsRotate"
+  },
+  {
+   "errors": {
+    "name": "ProviderDeleteErrors",
+    "schema_id": "identity.sso.provider.delete.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.delete.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderDeleteInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.delete.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderDeleteAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.delete.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderDeleteUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider delete error ProviderDeleteUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.delete.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderDeleteUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.delete",
+   "method": "ProviderDelete"
+  },
+  {
+   "errors": {
+    "name": "ProviderDisableErrors",
+    "schema_id": "identity.sso.provider.disable.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.disable.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderDisableInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.disable.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderDisableAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.disable.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderDisableUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider disable error ProviderDisableUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.disable.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderDisableUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.disable",
+   "method": "ProviderDisable"
+  },
+  {
+   "errors": {
+    "name": "ProviderEnableErrors",
+    "schema_id": "identity.sso.provider.enable.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.enable.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderEnableInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.enable.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderEnableAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.enable.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderEnableUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider enable error ProviderEnableUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.enable.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderEnableUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.enable",
+   "method": "ProviderEnable"
+  },
+  {
+   "errors": {
+    "name": "ProviderGetErrors",
+    "schema_id": "identity.sso.provider.get.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.get.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderGetInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.get.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderGetAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.get.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderGetUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider get error ProviderGetUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.get.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderGetUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.get",
+   "method": "ProviderGet"
+  },
+  {
+   "errors": {
+    "name": "ProviderListErrors",
+    "schema_id": "identity.sso.provider.list.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.list.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderListInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.list.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderListAuthorizationDeniedError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider list error ProviderListUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.list.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderListUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.list",
+   "method": "ProviderList"
+  },
+  {
+   "errors": {
+    "name": "ProviderRegisterOauthErrors",
+    "schema_id": "identity.sso.provider.register-oauth.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-oauth.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderRegisterOauthInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-oauth.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderRegisterOauthAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-oauth.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderRegisterOauthUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider register-oauth error ProviderRegisterOauthUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.register-oauth.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderRegisterOauthUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.register-oauth",
+   "method": "ProviderRegisterOauth"
+  },
+  {
+   "errors": {
+    "name": "ProviderRegisterOidcErrors",
+    "schema_id": "identity.sso.provider.register-oidc.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-oidc.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderRegisterOidcInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-oidc.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderRegisterOidcAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-oidc.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderRegisterOidcUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider register-oidc error ProviderRegisterOidcUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.register-oidc.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderRegisterOidcUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.register-oidc",
+   "method": "ProviderRegisterOidc"
+  },
+  {
+   "errors": {
+    "name": "ProviderRegisterSamlErrors",
+    "schema_id": "identity.sso.provider.register-saml.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-saml.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderRegisterSamlInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-saml.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderRegisterSamlAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.register-saml.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderRegisterSamlUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider register-saml error ProviderRegisterSamlUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.register-saml.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderRegisterSamlUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.register-saml",
+   "method": "ProviderRegisterSaml"
+  },
+  {
+   "errors": {
+    "name": "ProviderUpdateErrors",
+    "schema_id": "identity.sso.provider.update.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.update.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "ProviderUpdateInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.update.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "ProviderUpdateAuthorizationDeniedError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.provider.update.unknown_completion",
+      "semantics": "Durable or external completion is unknown and requires authoritative reconciliation.",
+      "type": "ProviderUpdateUnknownCompletionError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso provider update error ProviderUpdateUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.provider.update.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "ProviderUpdateUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.provider.update",
+   "method": "ProviderUpdate"
+  },
+  {
+   "errors": {
+    "name": "SigninStartErrors",
+    "schema_id": "identity.sso.signin-start.errors.v1",
+    "variants": [
+     {
+      "fields": [],
+      "identity": "identity.sso.signin-start.invalid_request",
+      "semantics": "Operation-specific malformed, duplicate, bounded-input, unsupported-profile, or policy error.",
+      "type": "SigninStartInvalidRequestError"
+     },
+     {
+      "fields": [],
+      "identity": "identity.sso.signin-start.authorization_denied",
+      "semantics": "Operation-specific actor, owner, credential, session, tenant, organization, subject, audience, origin, or purpose denial without enumeration.",
+      "type": "SigninStartAuthorizationDeniedError"
+     },
+     {
+      "fields": [
+       {
+        "bounds": "0..1 hour",
+        "name": "RetryAfter",
+        "required": false,
+        "semantics": "Optional retry after in identity sso signin-start error SigninStartUnavailableError; absence is an explicit no-value state, while presence is validated and bound to the same owner, lifetime and authorization decision as the containing value.",
+        "type": "time.Duration",
+        "zero_valid": true,
+        "zero_value": "0 is valid",
+        "zero_value_detail": "absent when zero"
+       }
+      ],
+      "identity": "identity.sso.signin-start.unavailable",
+      "semantics": "The exact provider or authority is unavailable; never converted to success.",
+      "type": "SigninStartUnavailableError"
+     }
+    ]
+   },
+   "id": "identity.sso.signin-start",
+   "method": "SigninStart"
+  }
+ ],
+ "source": "PUBLIC_CONTRACTS.json v1 (sso Service operation errors subset)"
+}
