@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the closed static SAML provider-update profile,
+  `NewStaticSAMLProviderConfiguration`, carrying only the IdP HTTP-Redirect
+  endpoint. Entity ID, pinned IdP certificates, SP keys, origin and domains
+  remain owned by the registered provider.
+
 - Add explicit enabled-provider no-overlap credential rotation policy.
   Existing disabled-provider validation remains unchanged; active native
   cutover and generation fencing require a separately selected consumer.
