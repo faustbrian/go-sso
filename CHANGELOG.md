@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add the v1 typed errors `ConflictError`, `InvalidArgumentError`,
+  `UnauthorizedError` and `UnavailableError` (with bounded `RetryAfter`).
+  `errors.Is` matches each against `ErrConflict`, `ErrInvalidInput`,
+  `ErrForbidden` and `ErrUnavailable` in both directions, so existing callers
+  keep working.
+
 - Add the storage-neutral `identity.sso.break-glass.issue` contract:
   `BreakGlassIssueRequest`, `BreakGlassIssueResult`, the reveal-once
   `BreakGlassCredential` and `ValidateBreakGlassReason`. The grant lifetime
