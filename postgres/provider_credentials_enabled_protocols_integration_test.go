@@ -5,7 +5,12 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"errors"
+	"math/big"
 	"net/http"
 	"reflect"
 	"testing"
@@ -47,15 +52,17 @@ func enabledCutoverReference(t *testing.T, x providerEnableFixture, tenant ident
 type enabledProtocolCutoverState struct {
 	version, enabledGeneration, generation string
 	enabled                                bool
-	effects                                int
+	effects, audits, events                int
 }
 
 func enabledProtocolCutoverSnapshot(t *testing.T, x providerEnableFixture, provider string) enabledProtocolCutoverState {
 	t.Helper()
 	var s enabledProtocolCutoverState
 	if err := x.f.pool.Raw().QueryRow(x.f.ctx, `SELECT p.metadata_version::text,p.enabled,COALESCE(p.enablement_credential_generation,0)::text,c.generation::text,
- (SELECT count(*) FROM sso_providers.credential_effects WHERE provider_id=$1)
- FROM sso_providers.providers p JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.provider_id=$1`, provider).Scan(&s.version, &s.enabled, &s.enabledGeneration, &s.generation, &s.effects); err != nil {
+ (SELECT count(*) FROM sso_providers.credential_effects WHERE provider_id=$1),
+ (SELECT count(*) FROM audit.records WHERE action='identity.sso.provider.credentials-rotate' AND outcome=1 AND subject_id=$1),
+ (SELECT count(*) FROM outbox_messages WHERE topic='sso.provider_credentials_rotated.v1')
+ FROM sso_providers.providers p JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.provider_id=$1`, provider).Scan(&s.version, &s.enabled, &s.enabledGeneration, &s.generation, &s.effects, &s.audits, &s.events); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -79,7 +86,8 @@ func TestNativeEnabledOAuth2CredentialCutoverDeniesPredecessorAndAdmitsSuccessor
 		t.Fatal("enabled OAuth2 cutover did not commit", err)
 	}
 	after := enabledProtocolCutoverSnapshot(t, x.start.enable, provider)
-	if after.version != "4" || !after.enabled || after.enabledGeneration != "2" || after.generation != "2" || after.effects != before.effects+1 {
+	if after.version != "4" || !after.enabled || after.enabledGeneration != "2" || after.generation != "2" || after.effects != before.effects+1 ||
+		after.audits != before.audits+1 || after.events != before.events+1 {
 		t.Fatal("OAuth2 cutover did not install exactly one enabled successor", after)
 	}
 	// The predecessor-bound callback is refused before any provider exchange.
@@ -144,13 +152,33 @@ func TestNativeEnabledSAMLSignerCutoverDeniesPredecessorAndAdmitsSuccessor(t *te
 		t.Fatal(err)
 	}
 	org := string(x.start.profiles[0].OrganizationID)
+	// IdP trust is never an installed credential: the aware copy refuses an
+	// enabled-policy pins request before any I/O.
+	pinKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinTemplate := &x509.Certificate{SerialNumber: big.NewInt(9), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+	pinDER, err := x509.CreateCertificate(rand.Reader, pinTemplate, pinTemplate, &pinKey.PublicKey, pinKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := nativeSAMLIDPPinRequest(t, enable, 3, 4, pinDER)
+	pins.OverlapPolicy = sso.NewEnabledNoCredentialOverlapPolicy()
+	if denied, err := aware.ProviderCredentialsRotate(ctx, pins); !errors.Is(err, sso.ErrInvalidInput) || denied.Active {
+		t.Fatal("enabled cutover accepted a SAML IdP pins request", err)
+	}
+	if !reflect.DeepEqual(before, enabledProtocolCutoverSnapshot(t, enable, provider)) {
+		t.Fatal("refused pins cutover changed provider state")
+	}
 	request := enabledCutoverReference(t, enable, x.start.start.config.TenantID, org, provider, "saml", sso.SAMLSigningCredentialPurpose, successor, 3, 2)
 	rotated, err := aware.ProviderCredentialsRotate(ctx, request)
 	if err != nil || !rotated.Active || rotated.Version != 4 || rotated.Completion.Outcome != identity.CommitOutcomeCommitted {
 		t.Fatal("enabled SAML signer cutover did not commit", err)
 	}
 	after := enabledProtocolCutoverSnapshot(t, enable, provider)
-	if after.version != "4" || !after.enabled || after.enabledGeneration != "2" || after.generation != "2" || after.effects != before.effects+1 {
+	if after.version != "4" || !after.enabled || after.enabledGeneration != "2" || after.generation != "2" || after.effects != before.effects+1 ||
+		after.audits != before.audits+1 || after.events != before.events+1 {
 		t.Fatal("SAML cutover did not install exactly one enabled successor signer", after)
 	}
 	// The predecessor-bound callback is refused before response verification.

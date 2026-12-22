@@ -5,7 +5,10 @@
 - Extend enabled immediate credential cutover to OAuth 2.0 client secrets and
   SAML SP signing keys. Predecessor-bound callbacks and starts are refused, the
   successor selection signs in with the new credential, and SAML IdP trust
-  stays with pin rotation and metadata refresh.
+  stays with pin rotation and metadata refresh. OAuth 2.0 grants stored before
+  a cutover can no longer be refreshed or revoked, and their upstream tokens
+  stay valid at the IdP: revoke them before cutting over. The HTTP and browser
+  route stays OIDC-only until the reference mounts OAuth 2.0 and SAML cutover.
 
 - Add `ProviderUpdateBrowserService.WithSAMLRegistration` so the original
   browser update route can apply the static SAML update profile for one SP

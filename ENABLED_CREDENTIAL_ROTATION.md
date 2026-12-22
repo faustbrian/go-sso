@@ -58,8 +58,9 @@ and generation+1. Select it only after a committed original or recovered
 result. Unknown or in-progress results require original-request
 reconciliation, not blind profile advancement.
 
-Enterprise grants stored before an OAuth 2.0 or OIDC cutover stay bound to the
-predecessor provider version and credential generation, not to the replaced
-secret. Refreshing or provider-revoking them needs that generation, so they can
-no longer be refreshed or revoked at the provider after the cutover. Cutover
-neither revokes them remotely nor rebinds them.
+Enterprise grant refresh and revocation exist only for OAuth 2.0. Grants stored
+before an OAuth 2.0 cutover stay bound to the predecessor provider version and
+credential generation, not to the replaced secret. After the cutover the
+refresh and revoke operations fail for those grants, and their upstream tokens
+stay valid at the IdP until they expire there. Cutover neither revokes them
+remotely nor rebinds them, so revoke OAuth 2.0 grants before cutting over.

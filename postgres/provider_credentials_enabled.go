@@ -33,6 +33,10 @@ const providerCredentialsCutoverFenceSQL = `SELECT p.metadata_version::text,p.en
 // Requests carrying the disabled policy keep their disabled-only behavior, and
 // this copy cannot also select SAML metadata refresh.
 //
+// OAuth 2.0 grants stored before a cutover stay bound to the predecessor
+// generation: refresh and revoke then fail for them, and their upstream tokens
+// stay valid at the IdP until they expire. Revoke those grants before cutover.
+//
 // Selection performs no I/O and grants no authorization, enablement or
 // readiness. Fresh org:sso-credentials admission still applies to every call.
 func (s *ProviderCredentialsService) WithEnabledCredentialCutover() (*ProviderCredentialsService, error) {
