@@ -19,9 +19,9 @@ const providerCredentialsCutoverFenceSQL = `SELECT p.metadata_version::text,p.en
 // The original service is unchanged and keeps rejecting that policy.
 //
 // On the copy, a request carrying the enabled policy replaces the installed
-// OIDC client secret of an already-enabled provider with no usable predecessor
-// or grace period. OAuth 2.0 and SAML providers are refused with
-// sso.ErrInvalidInput until their cutover is proven. The provider version,
+// credential of an already-enabled provider, an OIDC or OAuth 2.0 client secret
+// or a SAML SP signing key, with no usable predecessor or grace period. SAML
+// IdP trust is refused with sso.ErrInvalidInput. The provider version,
 // credential generation, re-sealed configuration, re-sealed original domain
 // proof, audit and outbox change atomically or not at all.
 //
@@ -45,13 +45,23 @@ func (s *ProviderCredentialsService) WithEnabledCredentialCutover() (*ProviderCr
 }
 
 // admitsOverlapPolicy keeps the original disabled selection for every service
-// and accepts the enabled selection only on an explicitly aware copy and only
-// for the proven OIDC client-secret cutover.
-func (s *ProviderCredentialsService) admitsOverlapPolicy(policy sso.CredentialOverlapPolicy, protocol string) bool {
+// and accepts the enabled selection only on an explicitly aware copy, for an
+// installed credential: an OIDC or OAuth 2.0 client secret or a SAML SP
+// signing key. SAML IdP trust stays with pin rotation and metadata refresh.
+func (s *ProviderCredentialsService) admitsOverlapPolicy(policy sso.CredentialOverlapPolicy, binding sso.CredentialReferenceContext) bool {
 	if policy.Validate() == nil {
 		return true
 	}
-	return s.enabledCutover && policy.ValidateForEnabledProvider() == nil && protocol == providerProtocolOIDC
+	if !s.enabledCutover || policy.ValidateForEnabledProvider() != nil {
+		return false
+	}
+	switch binding.Protocol {
+	case providerProtocolOIDC, providerProtocolOAuth2:
+		return binding.Purpose == "client-secret"
+	case providerProtocolSAML:
+		return binding.Purpose == sso.SAMLSigningCredentialPurpose
+	}
+	return false
 }
 
 func (p *ProviderCredentialsContributor) cutsOverEnabledCredential() bool {

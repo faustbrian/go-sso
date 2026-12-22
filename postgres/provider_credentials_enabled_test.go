@@ -22,26 +22,36 @@ func TestEnabledCredentialCutoverRequiresAwareCopy(t *testing.T) {
 		t.Fatal("enabled cutover selection did not leave the original service unchanged", err)
 	}
 	enabled, disabled, zero := sso.NewEnabledNoCredentialOverlapPolicy(), sso.NewNoCredentialOverlapPolicy(), sso.CredentialOverlapPolicy{}
+	binding := func(protocol, purpose string) sso.CredentialReferenceContext {
+		return sso.CredentialReferenceContext{Protocol: protocol, Purpose: purpose}
+	}
+	oidc, oauth2 := binding(providerProtocolOIDC, "client-secret"), binding(providerProtocolOAuth2, "client-secret")
+	signer, pins := binding(providerProtocolSAML, sso.SAMLSigningCredentialPurpose), binding(providerProtocolSAML, sso.SAMLIDPSigningCertificatesPurpose)
 	for _, c := range []struct {
-		service  *ProviderCredentialsService
-		policy   sso.CredentialOverlapPolicy
-		protocol string
-		want     bool
+		service *ProviderCredentialsService
+		policy  sso.CredentialOverlapPolicy
+		binding sso.CredentialReferenceContext
+		want    bool
 	}{
-		{original, disabled, providerProtocolOIDC, true},
-		{original, enabled, providerProtocolOIDC, false},
-		{original, zero, providerProtocolOIDC, false},
-		{aware, disabled, providerProtocolOIDC, true},
-		{aware, disabled, providerProtocolSAML, true},
-		{aware, enabled, providerProtocolOIDC, true},
-		// Only the proven OIDC client-secret cutover is selected.
-		{aware, enabled, providerProtocolOAuth2, false},
-		{aware, enabled, providerProtocolSAML, false},
-		{aware, enabled, "", false},
-		{aware, zero, providerProtocolOIDC, false},
+		{original, disabled, oidc, true},
+		{original, enabled, oidc, false},
+		{original, enabled, oauth2, false},
+		{original, enabled, signer, false},
+		{original, zero, oidc, false},
+		{aware, disabled, oidc, true},
+		{aware, disabled, pins, true},
+		{aware, enabled, oidc, true},
+		{aware, enabled, oauth2, true},
+		{aware, enabled, signer, true},
+		// IdP trust is never an installed credential; purposes must match.
+		{aware, enabled, pins, false},
+		{aware, enabled, binding(providerProtocolSAML, "client-secret"), false},
+		{aware, enabled, binding(providerProtocolOAuth2, sso.SAMLSigningCredentialPurpose), false},
+		{aware, enabled, binding("", ""), false},
+		{aware, zero, oidc, false},
 	} {
-		if got := c.service.admitsOverlapPolicy(c.policy, c.protocol); got != c.want {
-			t.Fatal("overlap policy admission changed", c.service.enabledCutover, c.protocol, got)
+		if got := c.service.admitsOverlapPolicy(c.policy, c.binding); got != c.want {
+			t.Fatal("overlap policy admission changed", c.service.enabledCutover, c.binding.Protocol, c.binding.Purpose, got)
 		}
 	}
 	// Enabled cutover and approved metadata refresh are exclusive in both orders.
@@ -130,13 +140,9 @@ func TestEnabledCredentialCutoverBrowserSelectionIsExplicit(t *testing.T) {
 		t.Fatal("browser cutover selection changed the original service or lost browser custody", err)
 	}
 	enabled := sso.NewEnabledNoCredentialOverlapPolicy()
-	if original.credentials.admitsOverlapPolicy(enabled, providerProtocolOIDC) || !aware.credentials.admitsOverlapPolicy(enabled, providerProtocolOIDC) {
+	client := sso.CredentialReferenceContext{Protocol: providerProtocolOIDC, Purpose: "client-secret"}
+	if original.credentials.admitsOverlapPolicy(enabled, client) || !aware.credentials.admitsOverlapPolicy(enabled, client) {
 		t.Fatal("browser cutover admission is not limited to the aware copy")
-	}
-	for _, protocol := range []string{providerProtocolOAuth2, providerProtocolSAML, ""} {
-		if aware.credentials.admitsOverlapPolicy(enabled, protocol) {
-			t.Fatal("aware browser copy admitted enabled cutover for a non-OIDC protocol", protocol)
-		}
 	}
 	// The browser route itself accepts only OIDC references before any I/O.
 	request := ProviderCredentialsBrowserRequest{ProviderID: "provider", ExpectedVersion: 3, OverlapPolicy: enabled}

@@ -11,6 +11,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -64,6 +66,15 @@ type nativeSAMLCallbackFixture struct {
 	callback   string
 	binary     []byte
 	expires    time.Time
+	// attempt selects the start the verifier expects and its response IDs.
+	attempt          int
+	attempts         []nativeSAMLCallbackAttempt
+	completionConfig ssopg.ProviderSAMLLoginCompletionConfig
+}
+
+type nativeSAMLCallbackAttempt struct {
+	input   ssopg.SAMLAuthnRedirectInput
+	expires time.Time
 }
 
 func newNativeSAMLCallbackFixture(t *testing.T) *nativeSAMLCallbackFixture {
@@ -138,12 +149,15 @@ func newNativeSAMLCallbackFixtureOnInstalledHistory(t *testing.T, x *samlStartFi
 	// external port checks native projection, not a second implementation of SAML.
 	verify := func(ctx context.Context, input ssopg.SAMLResponseVerificationInput) (ssopg.SAMLVerifiedResponse, error) {
 		f.calls++
-		original := x.inputs[0]
+		original, expires := x.inputs[0], f.expires
+		if f.attempt > 0 {
+			original, expires = f.attempts[f.attempt-1].input, f.attempts[f.attempt-1].expires
+		}
 		deadline, bounded := ctx.Deadline()
 		if !bounded || ctx.Err() != nil || !input.Now.Before(deadline) ||
 			input.SPEntityID != original.SPEntityID || input.IdentityProviderEntityID != nativeSAMLCallbackIssuer ||
 			input.AssertionConsumerURL != acs || input.RequestID != original.RequestID ||
-			!input.IssuedAt.Equal(original.IssuedAt) || !input.ExpiresAt.Equal(f.expires) ||
+			!input.IssuedAt.Equal(original.IssuedAt) || !input.ExpiresAt.Equal(expires) ||
 			input.Now.Before(input.IssuedAt) || !input.Now.Before(input.ExpiresAt) || input.SAMLResponse != nativeSAMLCallbackResponse ||
 			len(input.SigningCertificates) != 1 {
 			t.Error("external verifier did not receive the original provider, request, ACS and bounded time")
@@ -167,14 +181,19 @@ func newNativeSAMLCallbackFixtureOnInstalledHistory(t *testing.T, x *samlStartFi
 		if f.onVerified != nil {
 			f.onVerified()
 		}
-		return ssopg.SAMLVerifiedResponse{ResponseID: nativeSAMLCallbackResponseID, AssertionID: nativeSAMLCallbackAssertionID,
+		suffix := ""
+		if f.attempt > 0 {
+			suffix = "-" + strconv.Itoa(f.attempt)
+		}
+		return ssopg.SAMLVerifiedResponse{ResponseID: nativeSAMLCallbackResponseID + suffix, AssertionID: nativeSAMLCallbackAssertionID + suffix,
 			ProviderSubject: nativeSAMLCallbackSubject, SubjectFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
 			SessionIndex: "native-saml-session-index", AssertionExpiresAt: assertionExpires, ValidUntil: assertionExpires}, nil
 	}
-	f.completion, err = ssopg.NewProviderSAMLLoginCompletionService(x.start.service, ssopg.ProviderSAMLLoginCompletionConfig{
+	f.completionConfig = ssopg.ProviderSAMLLoginCompletionConfig{
 		Audience: "native-saml-app", PolicyNamespace: "users", CSRFKey: csrf, Verify: verify,
 		Issuer: session.IssuerConfig{Clock: clock.System{}, MaximumDuration: 3 * time.Second, LookupKey: lookup, TokenSize: 32, Cookie: cookie},
-	})
+	}
+	f.completion, err = ssopg.NewProviderSAMLLoginCompletionService(x.start.service, f.completionConfig)
 	if err != nil {
 		t.Fatal("compose public native SAML completion", err)
 	}
@@ -500,4 +519,72 @@ func nativeSAMLCallbackSuccessCounts(t *testing.T, x *nativeSAMLCallbackFixture)
 		t.Fatal("read exact SAML callback success effects", err)
 	}
 	return counts
+}
+
+// reselectSAMLInstallation recomposes start and plain completion on another
+// trusted installation selection, as a deployment does after a committed
+// credential cutover.
+func (f *nativeSAMLCallbackFixture) reselectSAMLInstallation(t *testing.T, version, generation uint64) *ssopg.ProviderSAMLLoginCompletionService {
+	t.Helper()
+	x := f.start
+	x.profiles = slices.Clone(x.profiles)
+	x.profiles[0].ProviderVersion, x.profiles[0].CredentialGeneration = version, generation
+	var err error
+	x.start.service, err = ssopg.NewProviderLoginServiceWithSAML(x.router, x.start.config, x.profiles, x.sign)
+	if err != nil {
+		t.Fatal("recompose native SAML start on the selected installation", err)
+	}
+	completion, err := ssopg.NewProviderSAMLLoginCompletionService(x.start.service, f.completionConfig)
+	if err != nil {
+		t.Fatal("recompose native SAML completion on the selected installation", err)
+	}
+	return completion
+}
+
+// startSAMLAttempt issues a fresh real SAML browser and returns its native
+// start outcome unchecked.
+func (f *nativeSAMLCallbackFixture) startSAMLAttempt(t *testing.T, correlation string) (ssopg.ProviderLoginBrowser, sso.SigninStartResult, error) {
+	t.Helper()
+	x := f.start
+	ctx := x.start.enable.f.ctx
+	prepared, err := x.start.flowIssuer.Prepare(session.PreAuthPrepareInput{CommandID: commandID(t), TenantID: x.start.config.TenantID,
+		CorrelationID: correlation, Remember: x.start.originalFlow.Intent.Remember})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := x.start.flowIssuer.Issue(ctx, prepared)
+	if err != nil || issued.CommitOutcome != identity.CommitOutcomeCommitted || issued.Replayed {
+		t.Fatal("issue a fresh SAML browser", err)
+	}
+	flow, err := issued.Flow.Bindings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := issued.Token.Reveal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := x.start.browser
+	browser.FlowID, browser.FlowCookie = flow.Binding.ID, authentication.NewBearerCredential(wire)
+	started, err := x.start.service.SigninStartSAML(ctx, x.request, browser)
+	return browser, started, err
+}
+
+// newSAMLAttempt commits a fresh start and returns its callback request; the
+// verifier then expects that start and answers with distinct response IDs.
+func (f *nativeSAMLCallbackFixture) newSAMLAttempt(t *testing.T, correlation string) ssopg.SAMLSigninCallbackRequest {
+	t.Helper()
+	browser, started, err := f.startSAMLAttempt(t, correlation)
+	if err != nil || started.Completion.Outcome != identity.CommitOutcomeCommitted {
+		t.Fatal("commit a fresh native SAML start", err)
+	}
+	var expires time.Time
+	if err := f.start.start.enable.f.pool.Raw().QueryRow(f.start.start.enable.f.ctx, `SELECT expires_at FROM sso_providers.login_transactions WHERE start_command_id=$1`, started.TransactionID).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	f.attempts = append(f.attempts, nativeSAMLCallbackAttempt{input: f.start.inputs[len(f.start.inputs)-1], expires: expires})
+	f.attempt = len(f.attempts)
+	request := f.request
+	request.RelayState, request.Browser = started.RedirectURI.Query().Get("RelayState"), browser
+	return request
 }

@@ -43,10 +43,11 @@ claiming the selected end-to-end profile is supported.
 ## Native PostgreSQL consumer
 
 `sso/postgres` consumes this policy through
-`ProviderCredentialsService.WithEnabledCredentialCutover`. It is proven for, and
-limited to, an enabled OIDC provider's client secret. OAuth 2.0 and SAML
-providers are refused with `ErrInvalidInput`, and that copy cannot also
-select SAML metadata refresh.
+`ProviderCredentialsService.WithEnabledCredentialCutover`. It is proven for,
+and limited to, an enabled provider's installed credential: an OIDC or OAuth 2.0
+client secret, or a SAML SP signing key. SAML IdP trust is never cut over this
+way; it changes only through pin rotation or approved metadata refresh. That
+copy cannot also select SAML metadata refresh.
 
 A committed cutover advances the provider version and the enabled credential
 generation by one. From then on, every sign-in start, callback and credential
@@ -57,7 +58,8 @@ and generation+1. Select it only after a committed original or recovered
 result. Unknown or in-progress results require original-request
 reconciliation, not blind profile advancement.
 
-OAuth 2.0 cutover, and with it any effect on stored provider grants, is not
-supported. If it is added later, grants stored before a cutover stay bound to
-the predecessor provider version and credential generation, not to the
-replaced secret.
+Enterprise grants stored before an OAuth 2.0 or OIDC cutover stay bound to the
+predecessor provider version and credential generation, not to the replaced
+secret. Refreshing or provider-revoking them needs that generation, so they can
+no longer be refreshed or revoked at the provider after the cutover. Cutover
+neither revokes them remotely nor rebinds them.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Extend enabled immediate credential cutover to OAuth 2.0 client secrets and
+  SAML SP signing keys. Predecessor-bound callbacks and starts are refused, the
+  successor selection signs in with the new credential, and SAML IdP trust
+  stays with pin rotation and metadata refresh.
+
 - Add `ProviderUpdateBrowserService.WithSAMLRegistration` so the original
   browser update route can apply the static SAML update profile for one SP
   origin and local validator. The ordinary browser service still refuses SAML.

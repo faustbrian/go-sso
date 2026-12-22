@@ -60,6 +60,9 @@ type samlStartFixture struct {
 	sign     ssopg.SAMLAuthnRedirectSigner
 	inputs   []ssopg.SAMLAuthnRedirectInput
 	public   *rsa.PublicKey
+	// acceptBundle replaces the only SP signing bundle that route validation
+	// and the AuthnRequest signer accept.
+	acceptBundle func([]byte)
 }
 
 func newSAMLStartFixture(t *testing.T) *samlStartFixture {
@@ -193,6 +196,10 @@ func newSAMLStartFixtureWithActivation(t *testing.T, x providerEnableFixture, si
 		expectedBundle = bytes.Repeat([]byte("fixture-activation-SP-signing/"), 2)
 	}
 	t.Cleanup(func() { clear(expectedBundle) })
+	fixture.acceptBundle = func(next []byte) {
+		clear(expectedBundle)
+		expectedBundle = bytes.Clone(next)
+	}
 	cutoff := time.Now().UTC().Add(30 * time.Minute).Truncate(time.Microsecond)
 	router, err := newProviderRouter(t, x, 4).WithProtocolRegistry()
 	if err != nil {

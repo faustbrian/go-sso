@@ -19,7 +19,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,6 +93,12 @@ type nativeOAuth2JourneyFixture struct {
 	lookup           session.DigestKey
 	csrf             session.CSRFKey
 	roleSnapshot     *nativeOAuth2RoleSnapshotIssuer
+	// acceptSecret replaces the only client secret the provider accepts.
+	acceptSecret func(string)
+	// reselect recomposes start and plain completion on another trusted
+	// installation selection; newAttempt starts a fresh browser through it.
+	reselect   func(*testing.T, uint64, uint64) *ssopg.ProviderOAuth2LoginCompletionService
+	newAttempt func(*testing.T) ssopg.ProviderOAuth2LoginCallbackRequest
 }
 
 func newNativeOAuth2JourneyFixture(t *testing.T, mode string, traces ...*providerTrace) nativeOAuth2JourneyFixture {
@@ -171,6 +179,8 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 		}
 	}
 	challenge := started.RedirectURI.Query().Get("code_challenge")
+	acceptedSecret := strings.Repeat("9", 32)
+	var acceptedMu sync.Mutex
 	var roleSnapshot *nativeOAuth2RoleSnapshotIssuer
 	if snapshotFixture {
 		roleSnapshot = &nativeOAuth2RoleSnapshotIssuer{challenge: challenge, observation: "grant"}
@@ -262,12 +272,14 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 			} else if r.Header.Get("Authorization") != "" {
 				t.Error("Post authentication unexpectedly sent a credential header")
 			}
-			expectedChallenge := challenge
+			acceptedMu.Lock()
+			expectedChallenge, expectedSecret := challenge, acceptedSecret
+			acceptedMu.Unlock()
 			if roleSnapshot != nil {
 				expectedChallenge = roleSnapshot.expectedChallenge()
 			}
 			if r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("code") != nativeOAuth2JourneyCode ||
-				clientID != x.profile.ClientID || secret != strings.Repeat("9", 32) ||
+				clientID != x.profile.ClientID || secret != expectedSecret ||
 				r.PostForm.Get("redirect_uri") != x.profile.ProtocolRedirectURI || base64.RawURLEncoding.EncodeToString(verifier[:]) != expectedChallenge {
 				t.Error("provider exchange changed installed credentials or original code/redirect/PKCE")
 				http.Error(w, "invalid grant", http.StatusBadRequest)
@@ -414,7 +426,48 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 		}
 	}
 	query := url.Values{"code": {nativeOAuth2JourneyCode}, "state": {started.RedirectURI.Query().Get("state")}, "iss": {nativeOAuth2JourneyIssuer}}
-	return nativeOAuth2JourneyFixture{start: x, completion: completion, completionConfig: completionConfig, request: ssopg.ProviderOAuth2LoginCallbackRequest{RawQuery: query.Encode(), Browser: x.browser, ReceivedRedirectURI: x.profile.ProtocolRedirectURI}, startedID: started.TransactionID, posts: posts, identities: identities, revokes: revokes, refreshes: refreshes, refreshEntered: refreshEntered, refreshRelease: refreshRelease, transport: completionProfiles[0], lookup: lookup, csrf: csrf, roleSnapshot: roleSnapshot}
+	acceptSecret := func(next string) {
+		acceptedMu.Lock()
+		defer acceptedMu.Unlock()
+		acceptedSecret = next
+	}
+	reselect := func(t *testing.T, version, generation uint64) *ssopg.ProviderOAuth2LoginCompletionService {
+		t.Helper()
+		x.profile.ProviderVersion, x.profile.CredentialGeneration = version, generation
+		var err error
+		x.service, err = ssopg.NewProviderLoginServiceWithOAuth2(x.router, x.config, []ssopg.StaticOAuth2LoginProfile{x.profile})
+		if err != nil {
+			t.Fatal("recompose native OAuth2 start on the selected installation", err)
+		}
+		profiles := slices.Clone(completionProfiles)
+		profiles[0].Profile.Profile.Version = version
+		next, err := ssopg.NewProviderOAuth2LoginCompletionService(x.service, completionConfig, profiles)
+		if err != nil {
+			t.Fatal("recompose native OAuth2 completion on the selected installation", err)
+		}
+		return next
+	}
+	newAttempt := func(t *testing.T) ssopg.ProviderOAuth2LoginCallbackRequest {
+		t.Helper()
+		browser, _ := issueProviderOAuthLoginBrowser(t, x.providerLoginStartFixture)
+		request := x.request
+		request.CommandID = commandID(t)
+		var err error
+		request.IdempotencyKey, err = identity.NewIdempotencyKey([]byte("oauth2-second-attempt-" + string(request.CommandID)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		attempt, err := x.service.SigninStartOAuth2(x.enable.f.ctx, request, browser)
+		if err != nil || attempt.Completion.Outcome != identity.CommitOutcomeCommitted {
+			t.Fatal("commit a fresh native OAuth2 start", err)
+		}
+		acceptedMu.Lock()
+		challenge = attempt.RedirectURI.Query().Get("code_challenge")
+		acceptedMu.Unlock()
+		values := url.Values{"code": {nativeOAuth2JourneyCode}, "state": {attempt.RedirectURI.Query().Get("state")}, "iss": {nativeOAuth2JourneyIssuer}}
+		return ssopg.ProviderOAuth2LoginCallbackRequest{RawQuery: values.Encode(), Browser: browser, ReceivedRedirectURI: x.profile.ProtocolRedirectURI}
+	}
+	return nativeOAuth2JourneyFixture{start: x, acceptSecret: acceptSecret, reselect: reselect, newAttempt: newAttempt, completion: completion, completionConfig: completionConfig, request: ssopg.ProviderOAuth2LoginCallbackRequest{RawQuery: query.Encode(), Browser: x.browser, ReceivedRedirectURI: x.profile.ProtocolRedirectURI}, startedID: started.TransactionID, posts: posts, identities: identities, revokes: revokes, refreshes: refreshes, refreshEntered: refreshEntered, refreshRelease: refreshRelease, transport: completionProfiles[0], lookup: lookup, csrf: csrf, roleSnapshot: roleSnapshot}
 }
 
 type nativeRevocationManagedKeyFixture struct{ *keyring.Provider }
