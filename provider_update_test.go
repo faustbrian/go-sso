@@ -102,3 +102,50 @@ func TestStaticOAuth2UpdateConfigurationIsExplicitAndDisjoint(t *testing.T) {
 		})
 	}
 }
+
+func TestStaticSAMLUpdateConfigurationIsExplicitAndDisjoint(t *testing.T) {
+	spec := sso.StaticSAMLProviderConfiguration{RedirectEndpoint: "https://idp.example.com/sso?tenant=enterprise"}
+	configuration, err := sso.NewStaticSAMLProviderConfiguration(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual, err := configuration.StaticSAML(); err != nil || actual != spec {
+		t.Fatal("explicit SAML endpoint changed", err)
+	}
+	if _, err := configuration.StaticOIDC(); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("SAML configuration projected as OIDC", err)
+	}
+	if _, err := configuration.StaticOAuth2(); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("SAML configuration projected as OAuth", err)
+	}
+	metadata, _ := sso.NewOIDCStaticMetadata(sso.OIDCStaticMetadataSpec{Issuer: "https://oidc.example.com", AuthorizationEndpoint: "https://oidc.example.com/authorize", TokenEndpoint: "https://oidc.example.com/token", JWKSURI: "https://oidc.example.com/keys"})
+	oidc, _ := sso.NewStaticOIDCProviderConfiguration(metadata)
+	endpoint := func(path string) url.URL { return url.URL{Scheme: "https", Host: "oauth.example.com", Path: path} }
+	oauth2, _ := sso.NewStaticOAuth2ProviderConfiguration(sso.StaticOAuth2ProviderConfiguration{AuthorizationEndpoint: endpoint("/authorize"), TokenEndpoint: endpoint("/token"), IdentityEndpoint: endpoint("/identity")})
+	for _, other := range []sso.TypedProviderConfiguration{{}, oidc, oauth2} {
+		if _, err := other.StaticSAML(); !errors.Is(err, sso.ErrInvalidInput) {
+			t.Fatal("non-SAML configuration projected as SAML", err)
+		}
+	}
+	for _, format := range []string{"%v", "%+v", "%#v"} {
+		if strings.Contains(fmt.Sprintf(format, configuration), "idp.example.com") {
+			t.Fatal("SAML configuration formatted its endpoint")
+		}
+	}
+	if _, err := json.Marshal(configuration); !errors.Is(err, sso.ErrSensitiveSerialization) {
+		t.Fatal("SAML configuration serialized implicitly", err)
+	}
+	for name, raw := range map[string]string{
+		"zero": "", "http": "http://idp.example.com/sso", "relative": "/sso",
+		"saml query": "https://idp.example.com/sso?SAMLRequest=forbidden",
+		"fragment":   "https://idp.example.com/sso#fragment",
+		"userinfo":   "https://user@idp.example.com/sso",
+		"oversized":  "https://idp.example.com/" + strings.Repeat("a", 2048),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := sso.NewStaticSAMLProviderConfiguration(sso.StaticSAMLProviderConfiguration{RedirectEndpoint: raw}); !errors.Is(err, sso.ErrInvalidInput) {
+				t.Fatal("invalid SAML Redirect endpoint selected", err)
+			}
+		})
+	}
+}
