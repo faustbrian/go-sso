@@ -20,8 +20,9 @@ func directorySourcePassRetainedScope(key directorySourcePassGeneration) organiz
 // One bounded native parent page is selected, never a repeated scan from zero.
 // Original SCIM terminal custody supplies only the original observation/epoch;
 // each candidate still needs provenance and either the mapped active User with
-// an exact absent direct edge, or a listed edge to a User the source deactivated
-// or deleted, followed by the incumbent locked child fences before mutation.
+// an exact absent direct edge, or a listed or absent edge to a User the source
+// deactivated or deleted, followed by the incumbent locked child fences before
+// mutation.
 // The profile is bound into the child command ID; see
 // directorySourcePassRetainedGroupProfile.
 func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffects(ctx context.Context,
@@ -155,44 +156,81 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffect
 }
 
 const (
-	directorySourcePassRetainedOrdinaryWithdrawal     = "retained-ordinary-withdrawal"
-	directorySourcePassRetainedInactiveUserWithdrawal = "retained-inactive-user-withdrawal"
+	directorySourcePassRetainedOrdinaryWithdrawal           = "retained-ordinary-withdrawal"
+	directorySourcePassRetainedInactiveUserWithdrawal       = "retained-inactive-user-withdrawal"
+	directorySourcePassRetainedAbsentInactiveUserWithdrawal = "retained-absent-inactive-user-withdrawal"
 )
 
-// An absent edge withdraws only while the User stays explicitly active. An
-// edge the source still lists withdraws when the source deactivated or deleted
-// its User: the IdP usually keeps such Users in their Groups, and the Users lane
-// never withdraws a team grant. Unproven edges and other states select nothing.
+// directoryInactiveUserWithdrawal is the go-scim inactive-User fence profile a
+// retained-lane child commits, if any.
+type directoryInactiveUserWithdrawal uint8
+
+const (
+	directoryNoInactiveUserWithdrawal directoryInactiveUserWithdrawal = iota
+	// directoryListedInactiveUserWithdrawal withdraws an edge the source still
+	// lists to a User it deactivated or deleted.
+	directoryListedInactiveUserWithdrawal
+	// directoryAbsentInactiveUserWithdrawal withdraws an edge the source also
+	// removed from a User it deactivated or deleted.
+	directoryAbsentInactiveUserWithdrawal
+)
+
+// An absent edge withdraws under the active profile while the User stays
+// explicitly active. An edge to a User the source deactivated or deleted
+// withdraws whether the source still lists it or removed it too: IdPs do
+// both, and the Users lane never withdraws a team grant. Each such edge has
+// its own profile so the fence rechecks the exact edge. Unproven edges and
+// other states select nothing.
 func directorySourcePassRetainedGroupWithdrawalProfile(state directoryRetainedMemberSourceObservation) (string, bool) {
+	inactive := state.user.State == scimpostgres.DirectoryMembershipUserInactive || state.user.State == scimpostgres.DirectoryMembershipUserDeleted
 	switch {
 	case state.edge == scimpostgres.DirectoryGroupEdgeAbsent && state.user.State == scimpostgres.DirectoryMembershipUserActive:
 		return directorySourcePassRetainedOrdinaryWithdrawal, true
-	case state.edge == scimpostgres.DirectoryGroupEdgeInactiveUser &&
-		(state.user.State == scimpostgres.DirectoryMembershipUserInactive || state.user.State == scimpostgres.DirectoryMembershipUserDeleted):
+	case state.edge == scimpostgres.DirectoryGroupEdgeInactiveUser && inactive:
 		return directorySourcePassRetainedInactiveUserWithdrawal, true
+	case state.edge == scimpostgres.DirectoryGroupEdgeAbsent && inactive:
+		return directorySourcePassRetainedAbsentInactiveUserWithdrawal, true
 	default:
 		return "", false
+	}
+}
+
+// directorySourcePassRetainedInactiveUserProfile maps a selected ordinary or
+// role profile to its fence profile.
+func directorySourcePassRetainedInactiveUserProfile(profile string) directoryInactiveUserWithdrawal {
+	switch profile {
+	case directorySourcePassRetainedInactiveUserWithdrawal, directorySourcePassRetainedRoleInactiveUserWithdrawal:
+		return directoryListedInactiveUserWithdrawal
+	case directorySourcePassRetainedAbsentInactiveUserWithdrawal, directorySourcePassRetainedRoleAbsentInactiveUserWithdrawal:
+		return directoryAbsentInactiveUserWithdrawal
+	default:
+		return directoryNoInactiveUserWithdrawal
 	}
 }
 
 // A held retained-lane child carries its selected profile only in its
 // deterministic command ID, so recovery of the same original always rebuilds
 // the same fence profile. Any other ID is not a retained-lane child.
-func (p *directorySyncChild) retainedInactiveUserWithdrawal(member scimorganization.DirectoryMembershipIntent) (bool, error) {
+func (p *directorySyncChild) retainedInactiveUserWithdrawal(member scimorganization.DirectoryMembershipIntent) (directoryInactiveUserWithdrawal, error) {
+	return p.retainedChildProfile(member, "", directorySourcePassRetainedOrdinaryWithdrawal,
+		directorySourcePassRetainedInactiveUserWithdrawal, directorySourcePassRetainedAbsentInactiveUserWithdrawal)
+}
+
+func (p *directorySyncChild) retainedChildProfile(member scimorganization.DirectoryMembershipIntent, roleID string, profiles ...string) (directoryInactiveUserWithdrawal, error) {
 	hold := p.sourcePassHold
 	if hold == nil || hold.originalVersion == 0 {
-		return false, sso.ErrDirectoryReconciliation
+		return directoryNoInactiveUserWithdrawal, sso.ErrDirectoryReconciliation
 	}
 	key := directorySourcePassGeneration{scope: p.admission.bindings.Scope, generation: p.generation}
 	key.generation.Version = hold.originalVersion
-	for _, profile := range []string{directorySourcePassRetainedOrdinaryWithdrawal, directorySourcePassRetainedInactiveUserWithdrawal} {
-		id, err := directorySourcePassGroupChildCommandID(key, profile, member, "")
+	for _, profile := range profiles {
+		id, err := directorySourcePassGroupChildCommandID(key, profile, member, roleID)
 		if err != nil {
-			return false, err
+			return directoryNoInactiveUserWithdrawal, err
 		}
 		if id == member.CommandID {
-			return profile == directorySourcePassRetainedInactiveUserWithdrawal, nil
+			return directorySourcePassRetainedInactiveUserProfile(profile), nil
 		}
 	}
-	return false, sso.ErrDirectoryReconciliation
+	return directoryNoInactiveUserWithdrawal, sso.ErrDirectoryReconciliation
 }
