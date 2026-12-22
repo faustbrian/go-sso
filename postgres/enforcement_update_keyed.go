@@ -56,12 +56,30 @@ func (EnforcementUpdateKeyedRequest) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 
-// EnforcementUpdateKeyedResult carries the sole native receipt and, only on
-// committed success, its exact historical policy successor. Neither is current
-// policy or sign-in authority. Unknown outcomes carry no policy projection.
-type EnforcementUpdateKeyedResult struct {
-	Policy  sso.EnforcementPolicy
-	Receipt identity.CommandResult
+// EnforcementUpdateKeyedResult is the root operation result: the sole native
+// receipt and, only on committed success, its exact historical policy successor.
+type EnforcementUpdateKeyedResult = sso.EnforcementUpdateResult
+
+// NewEnforcementUpdateKeyedRequest binds the storage-neutral transition to the
+// native cookie/CSRF custody. The transition's tenant and organization must
+// equal the authenticated scope exactly; a mismatch returns ErrInvalidInput
+// rather than selecting either scope. It performs no I/O or authorization.
+func NewEnforcementUpdateKeyedRequest(auth EnforcementAdminRequest, r sso.EnforcementUpdateRequest) (EnforcementUpdateKeyedRequest, error) {
+	if err := r.Validate(); err != nil || auth.TenantID != r.TenantID || auth.OrganizationID != r.OrganizationID {
+		return EnforcementUpdateKeyedRequest{}, sso.ErrInvalidInput
+	}
+	return EnforcementUpdateKeyedRequest{
+		Authentication: auth, ExpectedVersion: r.ExpectedVersion, Mode: r.Mode,
+		Provider: r.ProviderID, Domain: r.Domain, Key: r.IdempotencyKey,
+	}, nil
+}
+
+// transition projects the keyed request onto the root operation contract.
+func (r EnforcementUpdateKeyedRequest) transition() sso.EnforcementUpdateRequest {
+	return sso.EnforcementUpdateRequest{
+		TenantID: r.Authentication.TenantID, OrganizationID: r.Authentication.OrganizationID,
+		ExpectedVersion: r.ExpectedVersion, Mode: r.Mode, ProviderID: r.Provider, Domain: r.Domain, IdempotencyKey: r.Key,
+	}
 }
 
 // EnforcementUpdateKeyedService adds original-request custody to the existing
@@ -110,24 +128,7 @@ func NewEnforcementUpdateKeyedService(activation *EnforcementActivationService, 
 }
 
 func validateEnforcementUpdateKeyedRequest(r EnforcementUpdateKeyedRequest) error {
-	if !providerID(string(r.Authentication.TenantID)) || !providerID(string(r.Authentication.OrganizationID)) ||
-		!validEnforcementDeactivationPredecessor(r.ExpectedVersion) || r.Key == (identity.IdempotencyKey{}) {
-		return sso.ErrInvalidInput
-	}
-	switch r.Mode.Name() {
-	case "required":
-		domain, err := organization.CanonicalDomain(r.Domain)
-		if !validEnforcementActivationPredecessor(r.ExpectedVersion) || !providerID(string(r.Provider)) || err != nil || domain != r.Domain {
-			return sso.ErrInvalidInput
-		}
-	case "disabled":
-		if r.Provider != "" || r.Domain != "" {
-			return sso.ErrInvalidInput
-		}
-	default:
-		return sso.ErrInvalidInput
-	}
-	return nil
+	return r.transition().Validate()
 }
 
 // Update executes only the acknowledged new mapping winner through Activate or

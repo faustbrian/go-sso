@@ -262,3 +262,27 @@ func TestEnforcementUpdateKeyedProjectsOnlyExactHistoricalReceipt(t *testing.T) 
 		}
 	}
 }
+
+func TestEnforcementUpdateKeyedRequestBindsRootTransitionToAuthenticatedScope(t *testing.T) {
+	for _, mode := range []string{"required", "disabled"} {
+		want := keyedEnforcementRequest(t, mode)
+		root := want.transition()
+		got, err := NewEnforcementUpdateKeyedRequest(want.Authentication, root)
+		if err != nil || !reflect.DeepEqual(got, want) || got.transition() != root {
+			t.Fatalf("%s root transition not mapped exactly: %v", mode, err)
+		}
+		for name, change := range map[string]func(*EnforcementAdminRequest, *sso.EnforcementUpdateRequest){
+			"other tenant": func(a *EnforcementAdminRequest, _ *sso.EnforcementUpdateRequest) { a.TenantID = "other-tenant" },
+			"other organization": func(_ *EnforcementAdminRequest, r *sso.EnforcementUpdateRequest) {
+				r.OrganizationID = "other-organization"
+			},
+			"invalid transition": func(_ *EnforcementAdminRequest, r *sso.EnforcementUpdateRequest) { r.ExpectedVersion = 0 },
+		} {
+			auth, transition := want.Authentication, root
+			change(&auth, &transition)
+			if got, err := NewEnforcementUpdateKeyedRequest(auth, transition); !errors.Is(err, sso.ErrInvalidInput) || got != (EnforcementUpdateKeyedRequest{}) {
+				t.Fatalf("%s %s admitted: %v", mode, name, err)
+			}
+		}
+	}
+}

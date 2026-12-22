@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add `NewEnforcementUpdateKeyedRequest`, which binds the root
+  `sso.EnforcementUpdateRequest` to the authenticated cookie scope and refuses
+  a tenant or organization mismatch. `EnforcementUpdateKeyedResult` is now an
+  alias of `sso.EnforcementUpdateResult`, so it now redacts under fmt and slog
+  and refuses JSON and text marshalling. Keyed validation delegates to the root
+  contract with unchanged rules.
+
 - Add `WithEnabledCredentialCutover` to the OAuth 2.0 and SAML original-browser
   credential services so their routes can select the enabled immediate cutover.
   The ordinary browser services keep refusing the enabled policy.
