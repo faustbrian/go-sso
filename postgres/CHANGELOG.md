@@ -24,8 +24,8 @@
 
 - A directory source pass no longer stalls on a Group that still lists a User
   the source deactivated. The positive Groups lane skips that member, which the
-  Users lane already deprovisioned, and selects the rest of the page. Missing,
-  deleted and unproven members still refuse the page.
+  Users lane already deprovisioned, and selects the rest of the page. Missing
+  and unproven members still refuse the page.
 
 - `ProviderRouter` now passes its `Clock` to the go-organization repository
   it composes, so credential-authority observations on login are stamped and
