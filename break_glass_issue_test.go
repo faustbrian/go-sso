@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
+	organization "github.com/faustbrian/go-organization"
 	"github.com/faustbrian/go-sso"
 )
 
@@ -37,6 +39,13 @@ func TestBreakGlassIssueRequestAcceptsOnlyBoundedScopedRequests(t *testing.T) {
 			t.Fatalf("%s refused: %v", name, err)
 		}
 	}
+	longest := breakGlassIssueRequest(t)
+	longest.TenantID = identity.TenantID(strings.Repeat("t", 128))
+	longest.OrganizationID = organization.ID(strings.Repeat("o", 128))
+	longest.Recipient = identity.UserID(strings.Repeat("u", 128))
+	if err := longest.Validate(); err != nil {
+		t.Fatalf("128-byte names refused: %v", err)
+	}
 	last := breakGlassIssueRequest(t)
 	last.PolicyVersion = math.MaxUint64 - 1
 	if err := last.Validate(); err != nil {
@@ -56,6 +65,12 @@ func TestBreakGlassIssueRequestAcceptsOnlyBoundedScopedRequests(t *testing.T) {
 		"invalid UTF-8":       func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage \xff" },
 		"newline injection":   func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\nforged audit line" },
 		"NUL":                 func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\x00" },
+		"line separator Zl":   func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\u2028forged audit line" },
+		"paragraph sep Zp":    func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\u2029forged audit line" },
+		"bidi override Cf":    func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage \u202edesrever" },
+		"zero-width Cf":       func(r *sso.BreakGlassIssueRequest) { r.Reason = "out\u200bage" },
+		"non-ASCII tenant":    func(r *sso.BreakGlassIssueRequest) { r.TenantID = "tenänt" },
+		"non-ASCII recipient": func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipiént" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := breakGlassIssueRequest(t)
@@ -79,6 +94,10 @@ func TestBreakGlassIssueValuesNeverSerialize(t *testing.T) {
 		}
 		if _, err := json.Marshal(value); !errors.Is(err, sso.ErrSensitiveSerialization) {
 			t.Fatalf("%T JSON = %v", value, err)
+		}
+		logged, ok := value.(slog.LogValuer)
+		if !ok || logged.LogValue().Kind() != slog.KindString || !strings.HasSuffix(logged.LogValue().String(), "(redacted)") {
+			t.Fatalf("%T slog value not redacted", value)
 		}
 	}
 	if _, err := request.MarshalText(); !errors.Is(err, sso.ErrSensitiveSerialization) {

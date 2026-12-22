@@ -3,6 +3,7 @@ package sso
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -18,14 +19,20 @@ import (
 const MaxBreakGlassReasonBytes = 1024
 
 // ValidateBreakGlassReason accepts a nonblank valid UTF-8 reason of at most
-// MaxBreakGlassReasonBytes with no control characters. It neither trims nor
+// MaxBreakGlassReasonBytes with no control (Cc), format (Cf), line separator
+// (Zl) or paragraph separator (Zp) characters, so a reason cannot forge or hide
+// audit lines or reorder displayed text. It neither trims nor
 // normalizes. Failure returns ErrInvalidInput without echoing the reason.
 func ValidateBreakGlassReason(reason string) error {
 	if len(reason) > MaxBreakGlassReasonBytes || strings.TrimSpace(reason) == "" || !utf8.ValidString(reason) ||
-		strings.IndexFunc(reason, unicode.IsControl) >= 0 {
+		strings.IndexFunc(reason, unsafeBreakGlassReasonRune) >= 0 {
 		return ErrInvalidInput
 	}
 	return nil
+}
+
+func unsafeBreakGlassReasonRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // BreakGlassIssueRequest is the storage-neutral identity.sso.break-glass.issue
@@ -60,11 +67,16 @@ func (BreakGlassIssueRequest) Format(s fmt.State, _ rune) {
 }
 func (BreakGlassIssueRequest) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
 func (BreakGlassIssueRequest) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
+func (BreakGlassIssueRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.BreakGlassIssueRequest(redacted)")
+}
 
 // BreakGlassCredential is reveal-once custody of an issued break-glass
 // capability. Reveal lends the exact credential to one synchronous callback;
 // every later call fails with ErrConflict. Revealing neither authenticates the
 // recipient nor consumes the grant; identity.sso.break-glass.consume does.
+// Implementations must redact fmt and slog output and refuse JSON and text
+// marshalling, so the custody never reaches logs or wire encodings.
 type BreakGlassCredential interface {
 	Reveal(context.Context, func(context.Context, []byte) error) error
 }
@@ -84,3 +96,6 @@ func (BreakGlassIssueResult) Format(s fmt.State, _ rune) {
 }
 func (BreakGlassIssueResult) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
 func (BreakGlassIssueResult) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
+func (BreakGlassIssueResult) LogValue() slog.Value {
+	return slog.StringValue("sso.BreakGlassIssueResult(redacted)")
+}
