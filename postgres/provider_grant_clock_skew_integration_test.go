@@ -29,7 +29,7 @@ type nativeGrantLeadingClockFixture struct {
 	grant      sso.TokenVersion
 	audience   string
 	completion *ssopg.ProviderOAuth2LoginCompletionService
-	cookie     []byte
+	cookie     string
 	csrf       session.CSRFToken
 }
 
