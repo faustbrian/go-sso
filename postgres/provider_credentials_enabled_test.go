@@ -117,3 +117,20 @@ func overlapField(fields []identity.FeatureField) string {
 	}
 	return ""
 }
+
+func TestEnabledCredentialCutoverBrowserSelectionIsExplicit(t *testing.T) {
+	for _, service := range []*ProviderCredentialsBrowserService{nil, {}, {credentials: &ProviderCredentialsService{base: &ProviderService{}}}} {
+		if selected, err := service.WithEnabledCredentialCutover(); !errors.Is(err, sso.ErrInvalidInput) || selected != nil {
+			t.Fatal("non-browser or unbound service selected browser cutover", err)
+		}
+	}
+	original := &ProviderCredentialsBrowserService{credentials: &ProviderCredentialsService{base: &ProviderService{}, browserKey: true}}
+	aware, err := original.WithEnabledCredentialCutover()
+	if err != nil || !aware.credentials.enabledCutover || !aware.credentials.browserKey || original.credentials.enabledCutover {
+		t.Fatal("browser cutover selection changed the original service or lost browser custody", err)
+	}
+	enabled := sso.NewEnabledNoCredentialOverlapPolicy()
+	if original.credentials.admitsOverlapPolicy(enabled, providerProtocolOIDC) || !aware.credentials.admitsOverlapPolicy(enabled, providerProtocolOIDC) {
+		t.Fatal("browser cutover admission is not limited to the aware copy")
+	}
+}

@@ -12,8 +12,11 @@ import (
 	"time"
 
 	identity "github.com/faustbrian/go-identity"
+	"github.com/faustbrian/go-identity/session"
+	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
+	ssopg "github.com/faustbrian/go-sso/postgres"
 )
 
 type enabledCutoverState struct {
@@ -208,5 +211,75 @@ func TestNativeEnabledCredentialCutoverConcurrentCommandsCommitOneSuccessor(t *t
 	after := enabledCutoverSnapshot(t, x)
 	if after.version != "4" || after.enabledGeneration != "2" || after.generation != "2" || after.audits != before.audits+1 || after.events != before.events+1 || after.effects != before.effects+1 {
 		t.Fatal("concurrent cutovers installed more or less than one successor", after)
+	}
+}
+
+func TestNativeEnabledCredentialCutoverThroughOriginalBrowser(t *testing.T) {
+	x := newProviderEnableFixtureForTenant(t, "org-test-basic", sessionpg.CSRFMigrationSource{Schema: "organization_sessions", Version: 319})
+	f := x.f
+	enabled, err := x.service.ProviderEnable(f.ctx, x.request)
+	if err != nil || !enabled.Provider.Enabled || enabled.Provider.Version != 3 {
+		t.Fatal("enable the OIDC provider before browser cutover", err)
+	}
+	key, err := session.NewCSRFKey(1, []byte("provider-credential-browser-csrf-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := session.NewCSRFToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = providerUpdateBrowserCSRF(f.ctx, f, key, token); err != nil {
+		t.Fatal(err)
+	}
+	browser := ssopg.ProviderCredentialsBrowserConfig{TenantID: "org-test-basic", OrganizationID: string(x.proof.OrganizationID), Network: "127.0.0.1",
+		Cookie: f.auth("org-test-basic", "owner").Bearer, CSRF: token, CSRFKeys: []session.CSRFKey{key},
+		Authority: providerCredentialsBrowserPolicyFunc(providerCredentialsBrowserOwner), IngressKeyID: x.config.KeyReference, MaximumReferenceLifetime: time.Minute}
+	original := providerCredentialsBrowserService(t, f, x.config, browser)
+	aware, err := original.WithEnabledCredentialCutover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := nativeCredentialRequestForTenant(t, f, "org-test-basic", x.config, x.request.ProviderID, 3, 2)
+	originalKey, err := identity.NewIdempotencyKey([]byte("browser-enabled-cutover"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ssopg.ProviderCredentialsBrowserRequest{ProviderID: native.ProviderID, ExpectedVersion: 3, CredentialReference: native.CredentialReference,
+		OverlapPolicy: sso.NewEnabledNoCredentialOverlapPolicy(), Key: originalKey}
+	before := providerCredentialsBrowserCounts(t, f)
+	if denied, err := original.ProviderCredentialsRotate(f.ctx, request); !errors.Is(err, sso.ErrInvalidInput) || denied.Active {
+		t.Fatal("ordinary browser service accepted enabled cutover", err)
+	}
+	if providerCredentialsBrowserCounts(t, f) != before {
+		t.Fatal("refused browser cutover admitted a key or command")
+	}
+	rotated, err := aware.ProviderCredentialsRotate(f.ctx, request)
+	if err != nil || !rotated.Active || rotated.Version != 4 || rotated.Completion.Outcome != identity.CommitOutcomeCommitted {
+		t.Fatal("browser enabled cutover did not commit", err)
+	}
+	var version, enabledGeneration, generation string
+	var active bool
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT p.metadata_version::text,p.enabled,p.enablement_credential_generation::text,c.generation::text FROM sso_providers.providers p JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.provider_id=$1`, x.request.ProviderID).Scan(&version, &active, &enabledGeneration, &generation); err != nil ||
+		version != "4" || !active || enabledGeneration != "2" || generation != "2" {
+		t.Fatal("browser cutover did not install the enabled successor", version, active, enabledGeneration, generation, err)
+	}
+	after := providerCredentialsBrowserCounts(t, f)
+	if after.commands != before.commands+1 || after.effects != before.effects+1 || after.audits != before.audits+1 || after.events != before.events+1 {
+		t.Fatal("browser cutover wrote the wrong effects", before, after)
+	}
+	if retry, err := aware.ProviderCredentialsRotate(f.ctx, request); err != nil || !reflect.DeepEqual(retry, rotated) {
+		t.Fatal("original browser key did not recover the cutover result", err)
+	}
+	stale := request
+	stale.Key, err = identity.NewIdempotencyKey([]byte("browser-enabled-cutover-stale"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denied, err := aware.ProviderCredentialsRotate(f.ctx, stale); !errors.Is(err, sso.ErrConflict) || denied.Active {
+		t.Fatal("new browser key crossed the current-provider fence", err)
+	}
+	if providerCredentialsBrowserCounts(t, f) != after {
+		t.Fatal("retry or stale browser key repeated the cutover")
 	}
 }

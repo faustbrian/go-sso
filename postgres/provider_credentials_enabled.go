@@ -64,3 +64,18 @@ func (p *ProviderCredentialsContributor) cutsOverEnabledCredential() bool {
 func (p *ProviderCredentialsContributor) requiresEnabledProvider() bool {
 	return p.refreshesSAMLMetadata() || p.cutsOverEnabledCredential()
 }
+
+// WithEnabledCredentialCutover returns a copy of the original-browser
+// credential service that also accepts sso.NewEnabledNoCredentialOverlapPolicy
+// for an already-enabled static OIDC provider. Cookie/CSRF custody, fresh
+// org:sso-credentials authority, the prepared-key owner and exact original
+// recovery are unchanged; the original service keeps rejecting that policy.
+// The cutover semantics are those of ProviderCredentialsService's selection.
+func (s *ProviderCredentialsBrowserService) WithEnabledCredentialCutover() (*ProviderCredentialsBrowserService, error) {
+	if s == nil || s.credentials == nil || s.credentials.base == nil || !s.credentials.browserKey || s.credentials.metadataApproval != nil {
+		return nil, sso.ErrInvalidInput
+	}
+	selected := *s.credentials
+	selected.enabledCutover = true
+	return &ProviderCredentialsBrowserService{credentials: &selected}, nil
+}

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `ProviderCredentialsBrowserService.WithEnabledCredentialCutover` so the
+  original cookie/CSRF credential route can select the OIDC enabled immediate
+  cutover. Browser custody, fresh authority and exact key recovery are
+  unchanged; the ordinary browser service still refuses the enabled policy.
+
 - Update a disabled SAML provider's IdP HTTP-Redirect endpoint and mapping
   through `ProviderUpdate` with the root static SAML profile. Entity ID, pinned
   IdP certificates, the SP signer, origin and domains are retained and the
