@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `ProviderUpdateBrowserService.WithSAMLRegistration` so the original
+  browser update route can apply the static SAML update profile for one SP
+  origin and local validator. The ordinary browser service still refuses SAML.
+
 - Add `ProviderCredentialsBrowserService.WithEnabledCredentialCutover` so the
   original cookie/CSRF credential route can select the OIDC enabled immediate
   cutover. Browser custody, fresh authority and exact key recovery are

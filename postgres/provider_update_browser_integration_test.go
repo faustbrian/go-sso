@@ -59,6 +59,17 @@ func newProviderUpdateBrowserFixture(t *testing.T, protocol string) (*orgFixture
 			t.Fatal("register disabled OAuth2 browser fixture", err)
 		}
 		native = oauthProviderUpdateRequest(t, r, created.Provider.ID, 1, 3, "browser-update-original")
+	} else if protocol == "saml" {
+		installSAMLProviderCredentialHistory(t, f)
+		registrar, err := base.WithSAMLRegistration("https://sso.example.com", validateSAMLRegistrationFixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, err := registrar.ProviderRegisterSaml(f.ctx, providerSAMLRegistrationRequest(t, "01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+		if err != nil {
+			t.Fatal("register disabled SAML browser fixture", err)
+		}
+		native = samlProviderUpdateRequest(t, created.Provider.ID, 1, 4, "https://idp.example.com/saml/browser-redirect?tenant=enterprise", "name_id", "browser-update-original")
 	} else {
 		installProviderUpdates(t, f)
 		r := providerRequest(t, "https://browser-update.example.com", "browser-update-registration")
@@ -272,5 +283,37 @@ func TestNativeProviderUpdateBrowserRecoveryReobservesOriginalAuthority(t *testi
 	}
 	if out, err := withdrawing.ProviderUpdate(f.ctx, request); !errors.Is(err, sso.ErrForbidden) || out.Provider.ID != "" || out.Completion.Binding.CommandID != "" {
 		t.Fatal("authority withdrawn during recovery disclosed original custody", err)
+	}
+}
+
+func TestNativeProviderUpdateBrowserSelectsSAMLExplicitly(t *testing.T) {
+	f, _, config, browser, request := newProviderUpdateBrowserFixture(t, "saml")
+	ordinary, err := ssopg.NewProviderUpdateBrowserService(f.pool, config, browser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denied, err := ordinary.ProviderUpdate(f.ctx, request); !errors.Is(err, sso.ErrForbidden) || denied.Provider.ID != "" {
+		t.Fatal("browser update without SAML selection updated a SAML provider", err)
+	}
+	if selected, err := ordinary.WithSAMLRegistration("https://sso.example.com", nil); !errors.Is(err, sso.ErrInvalidInput) || selected != nil {
+		t.Fatal("browser SAML update selected without a validator", err)
+	}
+	otherOrigin, err := ordinary.WithSAMLRegistration("https://other-origin.example", validateSAMLRegistrationFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denied, err := otherOrigin.ProviderUpdate(f.ctx, request); !errors.Is(err, sso.ErrForbidden) || denied.Provider.ID != "" {
+		t.Fatal("browser SAML update crossed its SP origin", err)
+	}
+	selected, err := ordinary.WithSAMLRegistration("https://sso.example.com", validateSAMLRegistrationFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := selected.ProviderUpdate(f.ctx, request)
+	if err != nil || updated.Completion.Outcome != identity.CommitOutcomeCommitted || updated.Provider.Protocol != "saml" || updated.Provider.Version != 2 || updated.Provider.MappingVersion != 4 || updated.Provider.Enabled {
+		t.Fatal("selected browser SAML update did not commit", err)
+	}
+	if retry, err := selected.ProviderUpdate(f.ctx, request); err != nil || !reflect.DeepEqual(retry, updated) {
+		t.Fatal("browser SAML update retry lost its original result", err)
 	}
 }

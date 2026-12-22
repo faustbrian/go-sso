@@ -35,3 +35,21 @@ func (s *ProviderService) updatedSAMLProviderConfiguration(ctx context.Context, 
 	}
 	return configuration, nil
 }
+
+// WithSAMLRegistration returns a copy of the original-browser update service
+// that also accepts the static SAML update profile for providers registered
+// under trustedOrigin. Cookie/CSRF custody, org:sso-write authority and exact
+// key recovery are unchanged; validate is the composition's local SAML
+// registration validator, run on every successor before sealing, and the
+// place to enforce deployment policy such as an endpoint host allowlist.
+// Selection performs no I/O. The original service keeps refusing SAML.
+func (s *ProviderUpdateBrowserService) WithSAMLRegistration(trustedOrigin string, validate sso.SAMLRegistrationValidator) (*ProviderUpdateBrowserService, error) {
+	if s == nil || s.provider == nil {
+		return nil, sso.ErrInvalidInput
+	}
+	provider, err := s.provider.WithSAMLRegistration(trustedOrigin, validate)
+	if err != nil {
+		return nil, err
+	}
+	return &ProviderUpdateBrowserService{provider: provider}, nil
+}
