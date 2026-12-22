@@ -100,6 +100,9 @@ func (s *ProviderCredentialsBrowserService) WithEnabledCredentialCutover() (*Pro
 // credential service that also accepts the enabled immediate cutover of an
 // already-enabled provider's client secret. Browser custody, authority and
 // exact key recovery are unchanged; the original copy keeps refusing it.
+// OAuth 2.0 grants stored before a cutover can then no longer be refreshed or
+// revoked, and their upstream tokens stay valid at the IdP until they expire:
+// revoke them before cutting over.
 func (s *ProviderCredentialsOAuth2BrowserService) WithEnabledCredentialCutover() (*ProviderCredentialsOAuth2BrowserService, error) {
 	if s == nil {
 		return nil, sso.ErrInvalidInput

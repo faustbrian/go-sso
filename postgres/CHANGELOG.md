@@ -11,8 +11,8 @@
   successor selection signs in with the new credential, and SAML IdP trust
   stays with pin rotation and metadata refresh. OAuth 2.0 grants stored before
   a cutover can no longer be refreshed or revoked, and their upstream tokens
-  stay valid at the IdP: revoke them before cutting over. The HTTP and browser
-  route stays OIDC-only until the reference mounts OAuth 2.0 and SAML cutover.
+  stay valid at the IdP: revoke them before cutting over. The OAuth 2.0 and SAML
+  original-browser services select it through `WithEnabledCredentialCutover`.
 
 - Add `ProviderUpdateBrowserService.WithSAMLRegistration` so the original
   browser update route can apply the static SAML update profile for one SP
