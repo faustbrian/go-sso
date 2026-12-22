@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the storage-neutral `identity.sso.enforcement.update` contract,
+  `EnforcementUpdateRequest` and `EnforcementUpdateResult`. Required mode needs
+  one provider and one canonical domain; disabled mode accepts neither.
+  Recovery exclusions are never caller-supplied.
+
 - Add the closed static SAML provider-update profile,
   `NewStaticSAMLProviderConfiguration`, carrying only the IdP HTTP-Redirect
   endpoint. Entity ID, pinned IdP certificates, SP keys, origin and domains
