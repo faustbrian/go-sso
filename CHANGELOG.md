@@ -7,8 +7,9 @@
   judged on the application clock that stamped it; its deadline stays on
   database time. On `OIDCCallbackAdapterConfig` and
   `OAuth2ProtocolAdapterConfig`, `ObservedAt` is documented as database time
-  that adapters must not order against `Clock`, and `ValidUntil` as a deadline
-  derived from database time that adapters still enforce against `Clock`.
+  that adapters must not order against `Clock`, and `ValidUntil` as a deadline,
+  partly derived from database time, that adapters still enforce against
+  `Clock`.
 
 - Reshape `EnforcementUpdateRequest` and `EnforcementUpdateResult` to the v1
   contract. The request carries `CommandID`, `OrganizationID`,
