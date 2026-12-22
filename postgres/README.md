@@ -1639,6 +1639,16 @@ and original-key recovery disclosure may separately reauthorize current access.
 An expired mutation cannot become committed by that later disclosure check.
 Registration and ordinary Get/List retain their existing authorization contract.
 
+A disabled SAML provider accepts the `sso.NewStaticSAMLProviderConfiguration`
+profile only on a service composed with `WithSAMLRegistration` for the same SP
+origin; otherwise the update returns `ErrForbidden`. It replaces only the IdP
+HTTP-Redirect endpoint and the mapping (same subject claim, next mapping
+version). Entity ID, pinned IdP certificates, the installed SP signing
+credential, origin and domains are retained, and the successor is checked by
+the composition's `samlValidator` before sealing. That validator is the place
+for a deployment to enforce an endpoint host policy, such as keeping the IdP on
+its registered host. Enabled providers stay refused, as for OIDC and OAuth2.
+
 Trusted composition or transport supplies
 that separate organization selector because the catalog request contains none.
 The selector is not an ownership assertion: current authenticated tenant/actor,

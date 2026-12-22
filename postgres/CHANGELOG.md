@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Update a disabled SAML provider's IdP HTTP-Redirect endpoint and mapping
+  through `ProviderUpdate` with the root static SAML profile. Entity ID, pinned
+  IdP certificates, the SP signer, origin and domains are retained and the
+  successor passes the composition's SAML validator, where deployments can
+  enforce an endpoint host policy. Other origins are refused.
+
 - Add `DirectoryGroupSyncService.ForGenerationWithRetainedGroupReplay` so an
   original single Group membership batch can replay its exact recovered
   committed result after a later batch advanced the same running generation.

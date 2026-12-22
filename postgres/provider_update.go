@@ -54,8 +54,11 @@ func (p *ProviderContributor) operation() identity.FeatureOperation {
 		}
 	}
 	if p.update != nil {
-		if p.request.providerProtocol() == providerProtocolOAuth2 {
+		switch p.request.providerProtocol() {
+		case providerProtocolOAuth2:
 			return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider.update", SchemaID: "sso-disabled-static-oauth2-update-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+		case providerProtocolSAML:
+			return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider.update", SchemaID: "sso-disabled-static-saml-update-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
 		}
 		return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider.update", SchemaID: "sso-disabled-static-oidc-update-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
 	}
@@ -101,8 +104,11 @@ func (p *ProviderContributor) lifecycle() kernel.LifecyclePlan {
 	return kernel.LifecyclePlan{EventType: event, BeforeVersion: p.beforeVersion(), AfterVersion: p.afterVersion()}
 }
 
-// ProviderUpdate atomically replaces only disabled static OIDC/OAuth2 metadata and
-// compatible mapping through the existing native coordinator/key owners.
+// ProviderUpdate atomically replaces only disabled static OIDC/OAuth2 metadata,
+// or a disabled SAML provider's IdP Redirect endpoint, and a compatible mapping
+// through the existing native coordinator/key owners. SAML requires the
+// WithSAMLRegistration composition; its entity ID, pinned IdP certificates,
+// SP origin and domains are retained and the endpoint is revalidated locally.
 // The separately bound organization is mandatory. Matching keys recover only
 // their original command and response; stale/new inputs never become retries.
 func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpdateRequest) (sso.ProviderUpdateResult, error) {
@@ -123,11 +129,12 @@ func (s *ProviderService) providerUpdate(ctx context.Context, r sso.ProviderUpda
 	}
 	metadata, metadataErr := r.Configuration.StaticOIDC()
 	oauth2, oauth2Err := r.Configuration.StaticOAuth2()
+	saml, samlErr := r.Configuration.StaticSAML()
 	mapping, mappingErr := r.Mapping.Spec()
-	if metadataErr != nil && oauth2Err != nil || mappingErr != nil {
+	if metadataErr != nil && oauth2Err != nil && samlErr != nil || mappingErr != nil {
 		return out, sso.ErrInvalidInput
 	}
-	if oauth2Err == nil && !s.oauthRegistration {
+	if oauth2Err == nil && !s.oauthRegistration || samlErr == nil && (s.samlValidator == nil || s.samlOrigin == "") {
 		return out, sso.ErrForbidden
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.config.MaximumDuration)
@@ -138,7 +145,15 @@ func (s *ProviderService) providerUpdate(ctx context.Context, r sso.ProviderUpda
 	}
 	request := providerCommandInput{CommandID: r.CommandID, OrganizationID: s.updateOrganization, Mapping: r.Mapping}
 	var configuration []byte
-	if oauth2Err == nil {
+	if samlErr == nil {
+		request.protocol = providerProtocolSAML
+		// The intent binds only the requested change; prepareUpdate seals the
+		// complete successor from the authenticated stored configuration.
+		configuration, err = json.Marshal(struct {
+			RedirectEndpoint string
+			Mapping          sso.AttributeMappingSpec
+		}{saml.RedirectEndpoint, mapping})
+	} else if oauth2Err == nil {
 		request.protocol = providerProtocolOAuth2
 		configuration, err = json.Marshal(providerOAuthConfiguration{AuthorizationEndpoint: oauth2.AuthorizationEndpoint.String(), TokenEndpoint: oauth2.TokenEndpoint.String(), IdentityEndpoint: oauth2.IdentityEndpoint.String(), RevocationEndpoint: oauth2.RevocationEndpoint.String(), Mapping: mapping})
 	} else {
@@ -223,8 +238,11 @@ func (p *ProviderContributor) prepareUpdate(ctx context.Context) error {
 	var pending int32
 	var enabled bool
 	query := `SELECT metadata_version::text,COALESCE(metadata_mapping_version,mapping_version)::text,COALESCE(metadata_configuration_envelope,configuration_envelope),pending_domains,enabled FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`
-	if p.request.providerProtocol() == providerProtocolOAuth2 {
+	switch p.request.providerProtocol() {
+	case providerProtocolOAuth2:
 		query += ` AND protocol='oauth2'`
+	case providerProtocolSAML:
+		query += ` AND protocol='saml'`
 	}
 	err := p.service.pool.Raw().QueryRow(ctx, query, string(p.service.authentication.TenantID), p.request.OrganizationID, r.ProviderID).Scan(&versionText, &mappingText, &ciphertext, &pending, &enabled)
 	if err != nil {
@@ -257,6 +275,16 @@ func (p *ProviderContributor) prepareUpdate(ctx context.Context) error {
 		endpoints, _ := r.Configuration.StaticOAuth2()
 		mapping, _ := r.Mapping.Spec()
 		p.configuration, err = updatedOAuthProviderConfiguration(plain, endpoints, mapping, mappingVersion, int(pending))
+		return err
+	}
+	if p.request.providerProtocol() == providerProtocolSAML {
+		mappingVersion, err := strconv.ParseUint(mappingText, 10, 64)
+		if err != nil || mappingVersion == 0 || pending < 1 || pending > 128 {
+			return sso.ErrUnavailable
+		}
+		endpoint, _ := r.Configuration.StaticSAML()
+		mapping, _ := r.Mapping.Spec()
+		p.configuration, err = p.service.updatedSAMLProviderConfiguration(ctx, plain, endpoint, mapping, mappingVersion, int(pending))
 		return err
 	}
 	var old providerConfiguration
@@ -326,8 +354,11 @@ func (p *ProviderContributor) writeProvider(ctx context.Context, w kernel.Work, 
 		}
 	} else {
 		query := `UPDATE sso_providers.providers SET metadata_version=$4::numeric,metadata_configuration_envelope=$5,metadata_mapping_version=$6::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND metadata_version=$7::numeric AND NOT enabled`
-		if p.request.providerProtocol() == providerProtocolOAuth2 {
+		switch p.request.providerProtocol() {
+		case providerProtocolOAuth2:
 			query += ` AND protocol='oauth2'`
+		case providerProtocolSAML:
+			query += ` AND protocol='saml'`
 		}
 		n, err = w.Exec(ctx, query, string(b.TenantID), p.request.OrganizationID, b.RecordID, strconv.FormatUint(p.afterVersion(), 10), p.configuration, strconv.FormatUint(mapping.Version, 10), strconv.FormatUint(p.beforeVersion(), 10))
 	}
