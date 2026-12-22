@@ -2,6 +2,7 @@ package sso
 
 import (
 	"fmt"
+	"log/slog"
 	"math"
 
 	identity "github.com/faustbrian/go-identity"
@@ -62,6 +63,9 @@ func (EnforcementUpdateRequest) Format(s fmt.State, _ rune) {
 }
 func (EnforcementUpdateRequest) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
 func (EnforcementUpdateRequest) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
+func (EnforcementUpdateRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.EnforcementUpdateRequest(redacted)")
+}
 
 // EnforcementUpdateResult carries the operation's sole receipt and, only on a
 // committed success, the exact historical policy successor. Neither is current
@@ -76,3 +80,6 @@ func (EnforcementUpdateResult) Format(s fmt.State, _ rune) {
 }
 func (EnforcementUpdateResult) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
 func (EnforcementUpdateResult) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
+func (EnforcementUpdateResult) LogValue() slog.Value {
+	return slog.StringValue("sso.EnforcementUpdateResult(redacted)")
+}

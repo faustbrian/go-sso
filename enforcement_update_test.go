@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
+	organization "github.com/faustbrian/go-organization"
 	"github.com/faustbrian/go-sso"
 )
 
@@ -45,6 +47,13 @@ func TestEnforcementUpdateRequestAcceptsOnlyClosedTransitions(t *testing.T) {
 	if err := disabled.Validate(); err != nil {
 		t.Fatalf("last deactivation predecessor refused: %v", err)
 	}
+	longest := enforcementUpdateRequest(t, "required")
+	longest.TenantID = identity.TenantID(strings.Repeat("t", 128))
+	longest.OrganizationID = organization.ID(strings.Repeat("o", 128))
+	longest.ProviderID = sso.ProviderID(strings.Repeat("p", 128))
+	if err := longest.Validate(); err != nil {
+		t.Fatalf("128-byte names refused: %v", err)
+	}
 
 	cases := map[string]func(*sso.EnforcementUpdateRequest){
 		"zero mode":                  func(r *sso.EnforcementUpdateRequest) { r.Mode = sso.EnforcementMode{} },
@@ -55,6 +64,8 @@ func TestEnforcementUpdateRequestAcceptsOnlyClosedTransitions(t *testing.T) {
 		"exhausted version":          func(r *sso.EnforcementUpdateRequest) { r.ExpectedVersion = math.MaxUint64 },
 		"activation without reserve": func(r *sso.EnforcementUpdateRequest) { r.ExpectedVersion = math.MaxUint64 - 1 },
 		"missing key":                func(r *sso.EnforcementUpdateRequest) { r.IdempotencyKey = identity.IdempotencyKey{} },
+		"non-ASCII tenant":           func(r *sso.EnforcementUpdateRequest) { r.TenantID = "tenänt" },
+		"non-ASCII provider":         func(r *sso.EnforcementUpdateRequest) { r.ProviderID = "providér" },
 		"missing provider":           func(r *sso.EnforcementUpdateRequest) { r.ProviderID = "" },
 		"oversized provider":         func(r *sso.EnforcementUpdateRequest) { r.ProviderID = sso.ProviderID(strings.Repeat("p", 129)) },
 		"missing domain":             func(r *sso.EnforcementUpdateRequest) { r.Domain = "" },
@@ -74,6 +85,8 @@ func TestEnforcementUpdateRequestAcceptsOnlyClosedTransitions(t *testing.T) {
 	for name, mutate := range map[string]func(*sso.EnforcementUpdateRequest){
 		"disable with provider": func(r *sso.EnforcementUpdateRequest) { r.ProviderID = "provider-Three" },
 		"disable with domain":   func(r *sso.EnforcementUpdateRequest) { r.Domain = "example.com" },
+		"disable zero version":  func(r *sso.EnforcementUpdateRequest) { r.ExpectedVersion = 0 },
+		"disable max version":   func(r *sso.EnforcementUpdateRequest) { r.ExpectedVersion = math.MaxUint64 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := enforcementUpdateRequest(t, "disabled")
@@ -96,6 +109,10 @@ func TestEnforcementUpdateValuesNeverSerialize(t *testing.T) {
 		}
 		if _, err := json.Marshal(value); !errors.Is(err, sso.ErrSensitiveSerialization) {
 			t.Fatalf("%T JSON = %v", value, err)
+		}
+		logged, ok := value.(slog.LogValuer)
+		if !ok || logged.LogValue().Kind() != slog.KindString || !strings.HasSuffix(logged.LogValue().String(), "(redacted)") {
+			t.Fatalf("%T slog value not redacted", value)
 		}
 	}
 	if _, err := request.MarshalText(); !errors.Is(err, sso.ErrSensitiveSerialization) {
