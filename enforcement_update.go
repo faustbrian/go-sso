@@ -12,7 +12,8 @@ import (
 // transition for one organization policy revision. Required mode selects exactly
 // one explicit provider and one canonical verified domain; disabled mode selects
 // neither. Recovery exclusions are never caller-supplied: the adapter derives
-// them from current recovery readiness. Preserve every field and the key across
+// them from current recovery readiness, because a caller-supplied list could
+// exempt any administrator from enforcement. Preserve every field and the key across
 // retries; there is no caller-selected command ID. Validation performs no I/O,
 // authorization, domain-proof read or provider lookup.
 type EnforcementUpdateRequest struct {
