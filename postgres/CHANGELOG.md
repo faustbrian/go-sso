@@ -24,8 +24,12 @@
   commits go-scim's `DirectoryGroupInactiveUserWithdrawalField` or
   `DirectoryGroupRoleInactiveUserWithdrawalField`, so the withdrawal holds only
   while the User stays inactive or tombstoned. Requires go-scim/postgres with
-  those fields, and go-organization's role successor history for role-bearing
-  Groups, as the positive pass already does.
+  those fields. A connection with role-bearing Group mappings must install
+  go-organization's `DirectoryTeamRoleSuccessorMigrationSource` before
+  selecting the pass; without it, the first role withdrawal stalls the pass.
+  During a rolling deploy, an older instance that resumes a held page with the
+  new inactive-User profile fails closed and leaves the hold in place until
+  every instance runs this version.
 
 - A directory source pass no longer stalls on a Group that still lists a User
   the source deleted. The positive Groups lane skips a tombstoned member like

@@ -9,16 +9,26 @@ import (
 )
 
 // WithSCIMSourcePassGroupWithdrawal selects a new native pass that also checks
-// retained ordinary Group contributions after the positive inventories. Install
-// DirectorySyncSourcePassGroupWithdrawalMigrationSource first. Selection is
+// retained Group contributions after the positive inventories. Install
+// DirectorySyncSourcePassGroupWithdrawalMigrationSource first. A connection
+// with role-bearing Group mappings must also install go-organization's
+// DirectoryTeamRoleSuccessorMigrationSource: each role withdrawal records its
+// organization successor and fails without that history. Selection is
 // retained atomically by Start, cannot be added to an existing generation and
 // survives worker reconstruction without selecting this method again.
 //
-// Retained parents are candidates only: removal additionally requires current
-// exact member provenance, an active mapped User and an absent direct edge.
-// Local/sibling permissions and roles are preserved. Exhaustion is not a
-// directory snapshot or full-directory equality claim. The original source
-// epoch, read start and cutoff remain authoritative throughout the pass.
+// Retained parents are candidates only. Removal additionally requires current
+// exact member provenance and one of two source states:
+//   - an ordinary Group's absent direct edge to an explicitly active User; or
+//   - a direct edge the Group still lists to a User the source deactivated or
+//     deleted, which withdraws this connection's team grant and, for a
+//     role-bearing Group, its team role.
+//
+// Each withdrawal is fenced by the matching go-scim selector, so it commits
+// only while that source state holds. Local and other-source permissions are
+// preserved. Exhaustion is not a directory snapshot or full-directory equality
+// claim. The original source epoch, read start and cutoff remain
+// authoritative throughout the pass.
 func (s *DirectorySyncService) WithSCIMSourcePassGroupWithdrawal(source *scimpostgres.GroupsService) (*DirectorySyncService, error) {
 	selected, err := s.WithSCIMSourcePass(source)
 	if err != nil {

@@ -38,6 +38,16 @@ existing command with its original key: committed replay requires current
 administrator authorization but does not re-admit the closing source.
 The selected and unselected Start profiles cannot share one key.
 
+`WithSCIMSourcePassGroupWithdrawal` additionally withdraws retained Group
+contributions after the positive inventories: an ordinary Group's absent edge
+to an active User, and any Group edge the source still lists to a User it
+deactivated or deleted. The latter also removes the team role of a
+role-bearing Group. Install `DirectorySyncSourcePassGroupWithdrawalMigrationSource`
+and, for connections with role-bearing Group mappings, go-organization's
+`DirectoryTeamRoleSuccessorMigrationSource` before selecting it; a role
+withdrawal without that history stalls the pass. Local and other-source
+grants are preserved.
+
 `Cancel` requires a fresh authorized organization administrator, the exact
 generation and its expected version, and a retained idempotency key. An idle
 generation stops without changing its cursor, counts or applied grants. If a
