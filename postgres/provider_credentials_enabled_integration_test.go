@@ -254,6 +254,23 @@ func TestNativeEnabledCredentialCutoverThroughOriginalBrowser(t *testing.T) {
 	if providerCredentialsBrowserCounts(t, f) != before {
 		t.Fatal("refused browser cutover admitted a key or command")
 	}
+	// The aware copy still requires the original browser's CSRF custody.
+	foreignToken, err := session.NewCSRFToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatched := browser
+	mismatched.CSRF = foreignToken
+	deniedAware, err := providerCredentialsBrowserService(t, f, x.config, mismatched).WithEnabledCredentialCutover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denied, err := deniedAware.ProviderCredentialsRotate(f.ctx, request); !errors.Is(err, sso.ErrForbidden) || denied.Active {
+		t.Fatal("aware browser cutover bypassed original CSRF custody", err)
+	}
+	if providerCredentialsBrowserCounts(t, f) != before {
+		t.Fatal("denied browser custody admitted a cutover key or command")
+	}
 	rotated, err := aware.ProviderCredentialsRotate(f.ctx, request)
 	if err != nil || !rotated.Active || rotated.Version != 4 || rotated.Completion.Outcome != identity.CommitOutcomeCommitted {
 		t.Fatal("browser enabled cutover did not commit", err)

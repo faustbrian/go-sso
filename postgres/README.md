@@ -1702,6 +1702,11 @@ not allocate a command ID. Preserve the same request and key on uncertain
 outcomes; both execution and recovery require current browser custody and
 fresh credentials authorization. This separate selection handles only disabled
 static OIDC providers and does not mount HTTP or enable an organization provider.
+`WithEnabledCredentialCutover` derives a copy that also accepts the enabled
+OIDC immediate cutover. A cutover key whose outcome is unknown is reconciled
+only through that same aware copy: keep it composed until every such original
+request has been retried, because the ordinary browser service refuses the
+enabled policy before it can recover the original result.
 
 Trusted ingress encrypts one client secret under the exact root-owned
 `CredentialReferenceContext.EncryptionContext()`. The public reference factory

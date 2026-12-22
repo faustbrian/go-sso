@@ -133,4 +133,14 @@ func TestEnabledCredentialCutoverBrowserSelectionIsExplicit(t *testing.T) {
 	if original.credentials.admitsOverlapPolicy(enabled, providerProtocolOIDC) || !aware.credentials.admitsOverlapPolicy(enabled, providerProtocolOIDC) {
 		t.Fatal("browser cutover admission is not limited to the aware copy")
 	}
+	for _, protocol := range []string{providerProtocolOAuth2, providerProtocolSAML, ""} {
+		if aware.credentials.admitsOverlapPolicy(enabled, protocol) {
+			t.Fatal("aware browser copy admitted enabled cutover for a non-OIDC protocol", protocol)
+		}
+	}
+	// The browser route itself accepts only OIDC references before any I/O.
+	request := ProviderCredentialsBrowserRequest{ProviderID: "provider", ExpectedVersion: 3, OverlapPolicy: enabled}
+	if out, err := aware.ProviderCredentialsRotate(context.Background(), request); !errors.Is(err, sso.ErrInvalidInput) || out.Active {
+		t.Fatal("aware browser copy accepted a non-OIDC reference", err)
+	}
 }
