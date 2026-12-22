@@ -107,12 +107,34 @@ func NewBreakGlassIssueKeyedService(issue *BreakGlassIssueService, config BreakG
 }
 
 func validateBreakGlassIssueKeyedRequest(r BreakGlassIssueKeyedRequest) error {
-	if !providerID(string(r.Authentication.TenantID)) || !providerID(string(r.Authentication.OrganizationID)) ||
-		r.PolicyVersion == 0 || r.PolicyVersion == ^uint64(0) || !providerID(string(r.Recipient)) ||
-		!validBreakGlassIssueReason(r.Reason) || r.Key == (identity.IdempotencyKey{}) {
-		return sso.ErrInvalidInput
+	return r.operation().Validate()
+}
+
+// NewBreakGlassIssueKeyedRequest binds the storage-neutral request to the
+// native cookie/CSRF custody. The request's tenant and organization must equal
+// the authenticated scope exactly; a mismatch returns ErrInvalidInput rather
+// than selecting either scope. It performs no I/O or authorization.
+func NewBreakGlassIssueKeyedRequest(auth EnforcementAdminRequest, r sso.BreakGlassIssueRequest) (BreakGlassIssueKeyedRequest, error) {
+	if err := r.Validate(); err != nil || auth.TenantID != r.TenantID || auth.OrganizationID != r.OrganizationID {
+		return BreakGlassIssueKeyedRequest{}, sso.ErrInvalidInput
 	}
-	return nil
+	return BreakGlassIssueKeyedRequest{Authentication: auth, PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason, Key: r.IdempotencyKey}, nil
+}
+
+// operation projects the keyed request onto the root operation contract.
+func (r BreakGlassIssueKeyedRequest) operation() sso.BreakGlassIssueRequest {
+	return sso.BreakGlassIssueRequest{TenantID: r.Authentication.TenantID, OrganizationID: r.Authentication.OrganizationID,
+		PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason, IdempotencyKey: r.Key}
+}
+
+// Operation projects the native outcome onto the root result. Credential is
+// set only when this result holds the fresh original reveal-once custody.
+func (r BreakGlassIssueKeyedResult) Operation() sso.BreakGlassIssueResult {
+	out := sso.BreakGlassIssueResult{Receipt: r.Receipt, AuditID: r.Issue.AuditID, ExpiresAt: r.Issue.ExpiresAt}
+	if r.Issue.reveal != nil {
+		out.Credential = r.Issue
+	}
+	return out
 }
 
 // Issue admits the actual current organization owner with exact permission,

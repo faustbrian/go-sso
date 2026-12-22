@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add `NewBreakGlassIssueKeyedRequest`, which binds the root
+  `sso.BreakGlassIssueRequest` to the authenticated cookie scope, and
+  `BreakGlassIssueKeyedResult.Operation`, which projects the root result with
+  the reveal-once credential only for the fresh original commit. Reason
+  validation now uses `sso.ValidateBreakGlassReason`, so reasons containing
+  Zl, Zp or Cf characters are refused.
+
 - Add `NewEnforcementUpdateKeyedRequest`, which binds the root
   `sso.EnforcementUpdateRequest` to the authenticated cookie scope and refuses
   a tenant or organization mismatch. `EnforcementUpdateKeyedResult` is now an

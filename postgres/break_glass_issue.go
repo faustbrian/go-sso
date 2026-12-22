@@ -7,11 +7,8 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/faustbrian/go-audit"
 	auditpg "github.com/faustbrian/go-audit/postgres"
@@ -304,9 +301,11 @@ func (s *BreakGlassIssueService) breakGlassIssue(ctx context.Context, r BreakGla
 }
 
 func validBreakGlassIssueReason(reason string) bool {
-	return len(reason) <= 1024 && strings.TrimSpace(reason) != "" && utf8.ValidString(reason) &&
-		strings.IndexFunc(reason, unicode.IsControl) < 0
+	return sso.ValidateBreakGlassReason(reason) == nil
 }
+
+// BreakGlassIssueResult is the native reveal-once root credential.
+var _ sso.BreakGlassCredential = BreakGlassIssueResult{}
 
 func (s *BreakGlassIssueService) coordinator(phase kernel.FeatureExecutionContributor) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {
 	audits, err := auditpg.NewIdentityContributor(auditpg.Config{})

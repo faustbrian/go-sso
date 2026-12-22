@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/faustbrian/go-authorization/v3"
+	"github.com/faustbrian/go-clock/manual"
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	"github.com/faustbrian/go-identity/session"
@@ -255,5 +256,97 @@ func TestBreakGlassIssueKeyedDiagnosticsNeverSerializeInputOrDisclosure(t *testi
 		if _, err := json.Marshal(value); !errors.Is(err, sso.ErrSensitiveSerialization) {
 			t.Fatal("keyed issuance accepted generic serialization", err)
 		}
+	}
+}
+
+func TestBreakGlassIssueKeyedRequestBindsRootRequestToAuthenticatedScope(t *testing.T) {
+	want := keyedBreakGlassRequest(t)
+	root := want.operation()
+	got, err := NewBreakGlassIssueKeyedRequest(want.Authentication, root)
+	if err != nil || !reflect.DeepEqual(got, want) || got.operation() != root {
+		t.Fatalf("root request not mapped exactly: %v", err)
+	}
+	for name, change := range map[string]func(*EnforcementAdminRequest, *sso.BreakGlassIssueRequest){
+		"other tenant": func(a *EnforcementAdminRequest, _ *sso.BreakGlassIssueRequest) { a.TenantID = "other-tenant" },
+		"other organization": func(_ *EnforcementAdminRequest, r *sso.BreakGlassIssueRequest) {
+			r.OrganizationID = "other-organization"
+		},
+		"invalid reason": func(_ *EnforcementAdminRequest, r *sso.BreakGlassIssueRequest) { r.Reason = "forged\nline" },
+	} {
+		auth, request := want.Authentication, root
+		change(&auth, &request)
+		if got, err := NewBreakGlassIssueKeyedRequest(auth, request); !errors.Is(err, sso.ErrInvalidInput) || !reflect.DeepEqual(got, BreakGlassIssueKeyedRequest{}) {
+			t.Fatalf("%s admitted: %v", name, err)
+		}
+	}
+}
+
+func TestBreakGlassIssueKeyedOperationCarriesCredentialOnlyWithCustody(t *testing.T) {
+	receipt := identity.CommandResult{}
+	without := BreakGlassIssueKeyedResult{Receipt: receipt, Issue: BreakGlassIssueResult{AuditID: "audit", ExpiresAt: time.Unix(10, 0).UTC()}}
+	got := without.Operation()
+	if got.Credential != nil || got.AuditID != "audit" || !got.ExpiresAt.Equal(without.Issue.ExpiresAt) {
+		t.Fatal("result without custody projected a credential or lost metadata")
+	}
+	with := without
+	with.Issue.reveal = &breakGlassDisclosure{}
+	credential := with.Operation().Credential
+	if credential == nil {
+		t.Fatal("fresh original custody not projected")
+	}
+	called := false
+	if err := credential.Reveal(context.Background(), func(context.Context, []byte) error { called = true; return nil }); err == nil || called {
+		t.Fatal("unusable custody revealed through the root credential", err)
+	}
+}
+
+func TestBreakGlassIssueRootCredentialRevealsLiveCustodyOnce(t *testing.T) {
+	keys, err := keyring.New(map[string][]byte{"key": bytes.Repeat([]byte{0x41}, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crypto, err := envelope.NewService(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aad, err := envelope.NewContext(map[string]string{"owner": "sso/break-glass", "command": "command", "binding": "binding"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := []byte("exact-original-break-glass-proof")
+	sealed, err := crypto.Encrypt(t.Context(), envelope.EncryptRequest{Plaintext: proof, KeyReference: "key", Context: aad})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	expires := issued.Add(15 * time.Minute)
+	fresh := BreakGlassIssueKeyedResult{Issue: BreakGlassIssueResult{AuditID: "audit", ExpiresAt: expires, reveal: &breakGlassDisclosure{
+		issuedAt: issued, expiresAt: expires, maximum: time.Second, clock: manual.NewFixed(issued.Add(time.Minute)),
+		envelope: crypto, context: aad, sealed: sealed,
+	}}}
+	first, copied := fresh.Operation().Credential, fresh.Operation().Credential
+	if first == nil || copied == nil {
+		t.Fatal("fresh custody not projected")
+	}
+	var got []byte
+	if err := first.Reveal(t.Context(), func(_ context.Context, plain []byte) error { got = bytes.Clone(plain); return nil }); err != nil || !bytes.Equal(got, proof) {
+		t.Fatal("first reveal did not lend the exact original proof", err)
+	}
+	for name, again := range map[string]sso.BreakGlassCredential{"same": first, "copy": copied} {
+		if err := again.Reveal(t.Context(), func(context.Context, []byte) error { t.Fatal("second reveal disclosed"); return nil }); !errors.Is(err, sso.ErrConflict) {
+			t.Fatalf("%s second reveal = %v, want ErrConflict", name, err)
+		}
+	}
+
+	owner, binding := keyedBreakGlassCodec(t)
+	original, err := owner.commandBinding(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := identity.CommandResult{Binding: original, Outcome: identity.CommitOutcomeCommitted, AuditEventID: string(deactivationTestCommandID(t)),
+		Feature: &identity.FeatureReceipt{Operation: kernel.SSOBreakGlassIssueOperation(), BeforeVersion: 7, AfterVersion: 7}}
+	replayed, err := breakGlassIssueKeyedResult(owner.request, original, receipt, BreakGlassIssueResult{}, nil)
+	if err != nil || replayed.Operation().Credential != nil || replayed.Operation().AuditID != receipt.AuditEventID {
+		t.Fatal("replayed or recovered commit projected a credential", err)
 	}
 }
