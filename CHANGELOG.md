@@ -6,7 +6,9 @@
   `UnauthorizedError` and `UnavailableError` (with bounded `RetryAfter`).
   `errors.Is` matches each against `ErrConflict`, `ErrInvalidInput`,
   `ErrForbidden` and `ErrUnavailable` in both directions, so existing callers
-  keep working.
+  keep working. `ErrThrottled` also matches `UnavailableError`, v1's class
+  for retryable throttling. Legacy sentinels match through `errors.Is` only:
+  `errors.As(ErrUnavailable, &UnavailableError{})` is false.
 
 - Add the storage-neutral `identity.sso.break-glass.issue` contract:
   `BreakGlassIssueRequest`, `BreakGlassIssueResult`, the reveal-once

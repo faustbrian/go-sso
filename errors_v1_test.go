@@ -41,7 +41,15 @@ func TestTypedErrorsMatchLegacyClassesBothWays(t *testing.T) {
 			}
 		}
 	}
-	for _, unrelated := range []sso.Error{sso.ErrThrottled, sso.ErrSensitiveSerialization} {
+	if !errors.Is(sso.ErrThrottled, sso.UnavailableError{}) || !errors.Is(fmt.Errorf("w: %w", sso.ErrThrottled), sso.UnavailableError{RetryAfter: time.Second}) {
+		t.Fatal("throttling is not in the retryable unavailable class")
+	}
+	for _, c := range classes[:3] {
+		if errors.Is(sso.ErrThrottled, c.typed) {
+			t.Fatalf("throttling matched typed class %T", c.typed)
+		}
+	}
+	for _, unrelated := range []sso.Error{sso.ErrSensitiveSerialization} {
 		for _, c := range classes {
 			if errors.Is(unrelated, c.typed) {
 				t.Fatalf("%q matched typed class %T", unrelated, c.typed)
@@ -51,6 +59,19 @@ func TestTypedErrorsMatchLegacyClassesBothWays(t *testing.T) {
 	cancelled := fmt.Errorf("work: %w", context.Canceled)
 	if errors.Is(cancelled, sso.UnavailableError{}) || errors.Is(sso.UnavailableError{}, context.Canceled) {
 		t.Fatal("cancellation folded into unavailability")
+	}
+}
+
+func TestLegacySentinelsMatchTypedClassesThroughIsOnly(t *testing.T) {
+	var unavailable sso.UnavailableError
+	var conflict sso.ConflictError
+	for _, legacy := range []error{sso.ErrUnavailable, sso.ErrThrottled, fmt.Errorf("w: %w", sso.ErrUnavailable)} {
+		if errors.As(legacy, &unavailable) {
+			t.Fatalf("errors.As turned legacy %v into a typed value", legacy)
+		}
+	}
+	if errors.As(sso.ErrConflict, &conflict) {
+		t.Fatal("errors.As turned a legacy conflict into a typed value")
 	}
 }
 
