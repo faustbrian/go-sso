@@ -57,7 +57,7 @@ and generation+1. Select it only after a committed original or recovered
 result. Unknown or in-progress results require original-request
 reconciliation, not blind profile advancement.
 
-Enterprise grants stored before a cutover stay bound to the predecessor
-generation. They cannot be refreshed or provider-revoked afterwards, because
-both need the replaced credential. Cutover neither revokes them remotely nor
-rebinds them.
+OAuth 2.0 cutover, and with it any effect on stored provider grants, is not
+supported. If it is added later, grants stored before a cutover stay bound to
+the predecessor provider version and credential generation, not to the
+replaced secret.
