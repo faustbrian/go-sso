@@ -309,6 +309,23 @@ func TestNativeProviderUpdateBrowserSelectsSAMLExplicitly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	foreignToken, err := session.NewCSRFToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatched := browser
+	mismatched.CSRF = foreignToken
+	foreign, err := ssopg.NewProviderUpdateBrowserService(f.pool, config, mismatched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err = foreign.WithSAMLRegistration("https://sso.example.com", validateSAMLRegistrationFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denied, err := foreign.ProviderUpdate(f.ctx, request); !errors.Is(err, sso.ErrForbidden) || denied.Provider.ID != "" {
+		t.Fatal("SAML-selected browser update bypassed original CSRF custody", err)
+	}
 	updated, err := selected.ProviderUpdate(f.ctx, request)
 	if err != nil || updated.Completion.Outcome != identity.CommitOutcomeCommitted || updated.Provider.Protocol != "saml" || updated.Provider.Version != 2 || updated.Provider.MappingVersion != 4 || updated.Provider.Enabled {
 		t.Fatal("selected browser SAML update did not commit", err)
