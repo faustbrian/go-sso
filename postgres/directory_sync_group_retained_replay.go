@@ -13,8 +13,9 @@ import (
 // The original successor is reconstructed from that receipt, never from the
 // latest checkpoint, and historical replay does not advance the generation.
 //
-// Current source, provider, mapping, service-account and receipt-query authority
-// still fence disclosure. Pending, canceled and foreign generations do not gain
+// Current source, service-account and receipt-query authority, the settlement
+// authority epoch and the enabled provider version/mapping fence still gate
+// disclosure; replay reads that fence in a rolled-back transaction. Pending, canceled and foreign generations do not gain
 // historical replay. Multi-child, User and role batches are not selected.
 // Ordinary ForGeneration and Apply retain their existing behavior.
 //

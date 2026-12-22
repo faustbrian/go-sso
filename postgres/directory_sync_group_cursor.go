@@ -145,8 +145,9 @@ func (p *directorySyncChild) settle(ctx context.Context, result sso.DirectoryApp
 	}
 	if p.canReplayRetainedGroupResult(result) {
 		// Exact recovered receipt custody, not the latest checkpoint, proves
-		// this original result. Do not write an older successor over a later one.
-		return nil
+		// this original result. Do not write an older successor over a later
+		// one, but require the same current authority and provider fence.
+		return p.requireRetainedReplayFence(ctx)
 	}
 	var committed int
 	for _, receipt := range result.ChildOutcomes {
@@ -163,6 +164,31 @@ func (p *directorySyncChild) settle(ctx context.Context, result sso.DirectoryApp
 func (p *directorySyncChild) settleStopped(ctx context.Context) error {
 	args := append(p.generationArgs(), p.admission.validUntil)
 	return p.settleGeneration(ctx, directoryStopGroupBatchSQL, args, p.batch.PredecessorCheckpoint, DirectorySyncCanceled)
+}
+
+// requireRetainedReplayFence runs settlement's authority epoch and enabled
+// provider/version/mapping fence read-only, then rolls back. A disabled,
+// superseded or remapped provider, or a changed epoch, discloses no success.
+func (p *directorySyncChild) requireRetainedReplayFence(ctx context.Context) error {
+	service := p.service
+	tx, err := service.pool.Raw().Begin(ctx)
+	if err != nil {
+		return sso.ErrDirectoryReconciliation
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), service.scope.MaximumDuration)
+		defer cancel()
+		_ = tx.Rollback(cleanup)
+	}()
+	if err := authoritypg.RequireAuthority(ctx, tx, p.admission.scope, p.admission.epoch, service.scope.MaximumDuration); err != nil {
+		return sso.ErrDirectoryReconciliation
+	}
+	var lockedProvider string
+	if err := tx.QueryRow(ctx, directoryStartLockProviderSQL, p.providerLockArgs()...).Scan(&lockedProvider); err != nil ||
+		lockedProvider != string(p.batch.ProviderID) || !service.scope.Clock.Now().Before(p.admission.validUntil) {
+		return sso.ErrDirectoryReconciliation
+	}
+	return nil
 }
 
 func (p *directorySyncChild) settleGeneration(ctx context.Context, query string, args []any, checkpoint [32]byte, replayStates ...DirectorySyncState) error {

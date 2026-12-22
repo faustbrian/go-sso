@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/faustbrian/go-authorization/v3"
@@ -13,6 +14,7 @@ import (
 	scimorganization "github.com/faustbrian/go-scim/organization"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestNativeDirectoryGroupRetainedReplayAfterLaterBatch(t *testing.T) {
@@ -121,6 +123,22 @@ func TestNativeDirectoryGroupRetainedReplayAfterLaterBatch(t *testing.T) {
 	if out, err := denied.ApplyDirectoryDelta(f.ctx, firstBatch); err == nil || out.Checkpoint != ([32]byte{}) || !unchanged() {
 		t.Fatal("retained receipt bypassed current query authorization", err)
 	}
+	deniedApplyConfig := config
+	deniedApplyConfig.ApplyAuthorization = directoryGroupPolicy(func(context.Context, authorization.DecisionContext, uint64) (ssopg.ProviderUpdateAuthorizationEvidence, error) {
+		return ssopg.ProviderUpdateAuthorizationEvidence{}, sso.ErrForbidden
+	})
+	deniedApplyWorker, err := x.sync.WithGroupEdges(deniedApplyConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedApply, err := deniedApplyWorker.ForGenerationWithRetainedGroupReplay(generation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := deniedApply.ApplyDirectoryDelta(f.ctx, firstBatch); err == nil || out.Checkpoint != ([32]byte{}) || !unchanged() {
+		t.Fatal("retained receipt bypassed current apply authorization", err)
+	}
+	assertRetainedGroupReplayFence(t, x, config, generation.ID, firstBatch, unchanged)
 	foreign, err := worker.ForGenerationWithRetainedGroupReplay(commandID(t))
 	if err != nil {
 		t.Fatal(err)
@@ -139,4 +157,95 @@ func TestNativeDirectoryGroupRetainedReplayAfterLaterBatch(t *testing.T) {
 	}
 	var _ sso.DirectorySyncContributor = selected
 	var _ context.Context = f.ctx
+}
+
+const retainedReplayProviderFenceSQL = "SELECT provider_id FROM sso_providers.providers\n WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND enabled"
+const retainedReplayAuthorityFenceSQL = "SELECT tenant_id,policy_namespace,subject_id,version::text FROM authorization_subject_authorities"
+
+// retainedReplayTrace counts statements with one prefix and runs mutate when
+// the count reaches at, before that statement executes.
+type retainedReplayTrace struct {
+	prefix string
+	at     int
+	seen   *int
+	mutate func(context.Context)
+}
+
+func (r retainedReplayTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(query.SQL, r.prefix) {
+		*r.seen++
+		if *r.seen == r.at && r.mutate != nil {
+			r.mutate(ctx)
+		}
+	}
+	return ctx
+}
+
+func (retainedReplayTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// The retained result must pass the same authority epoch and enabled provider
+// version/mapping fence as settlement. Each owner change lands immediately
+// before the last such statement of an otherwise successful replay.
+func assertRetainedGroupReplayFence(t *testing.T, x directoryGroupApplyFixture, config ssopg.DirectorySyncGroupEdgesConfig, generation identity.CommandID, batch sso.DirectoryDeltaBatch, unchanged func() bool) {
+	t.Helper()
+	f := x.provider.f
+	replay := func(trace retainedReplayTrace) (sso.DirectoryApplyResult, error) {
+		t.Helper()
+		contributor, err := directoryGroupInventoryTracedInspector(t, x, config, trace).ForGenerationWithRetainedGroupReplay(generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contributor.ApplyDirectoryDelta(f.ctx, batch)
+	}
+	count := func(prefix string) int {
+		t.Helper()
+		seen := 0
+		if _, err := replay(retainedReplayTrace{prefix: prefix, seen: &seen}); err != nil || seen == 0 {
+			t.Fatal("untouched retained replay did not pass its fence", seen, err)
+		}
+		return seen
+	}
+	exec := func(ctx context.Context, sql string, args ...any) {
+		if tag, err := f.pool.Raw().Exec(ctx, sql, args...); err != nil || tag.RowsAffected() != 1 {
+			t.Error("fixture owner change failed", err)
+		}
+	}
+	tenant, organizationID, provider := string(x.scope.TenantID), string(x.scope.OrganizationID), x.scope.ProviderID
+	var proof []byte
+	var enabledGeneration string
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT enablement_proof,enablement_credential_generation::text FROM sso_providers.providers WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, tenant, organizationID, provider).Scan(&proof, &enabledGeneration); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, prefix    string
+		change, restore func(context.Context)
+	}{
+		{"disabled provider", retainedReplayProviderFenceSQL, func(ctx context.Context) {
+			exec(ctx, `UPDATE sso_providers.providers SET enabled=false,enablement_proof=NULL,enablement_credential_generation=NULL WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, tenant, organizationID, provider)
+		}, func(ctx context.Context) {
+			exec(ctx, `UPDATE sso_providers.providers SET enabled=true,enablement_proof=$4,enablement_credential_generation=$5::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, tenant, organizationID, provider, proof, enabledGeneration)
+		}},
+		{"superseded provider version", retainedReplayProviderFenceSQL, func(ctx context.Context) {
+			exec(ctx, `UPDATE sso_providers.providers SET metadata_version=metadata_version+1 WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, tenant, organizationID, provider)
+		}, func(ctx context.Context) {
+			exec(ctx, `UPDATE sso_providers.providers SET metadata_version=metadata_version-1 WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, tenant, organizationID, provider)
+		}},
+		{"advanced authority epoch", retainedReplayAuthorityFenceSQL, func(ctx context.Context) {
+			exec(ctx, `UPDATE authorization_subject_authorities SET version=version+1 WHERE tenant_id=$1 AND policy_namespace=$2 AND subject_id=$3`, tenant, directoryTestAuthority, directoryTestActor)
+		}, func(ctx context.Context) {
+			exec(ctx, `UPDATE authorization_subject_authorities SET version=version-1 WHERE tenant_id=$1 AND policy_namespace=$2 AND subject_id=$3`, tenant, directoryTestAuthority, directoryTestActor)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			at, seen, changed := count(c.prefix), 0, false
+			out, err := replay(retainedReplayTrace{prefix: c.prefix, at: at, seen: &seen, mutate: func(ctx context.Context) { c.change(ctx); changed = true }})
+			if !changed {
+				t.Fatal("owner change did not land before the fence")
+			}
+			c.restore(f.ctx)
+			if err == nil || out.Checkpoint != ([32]byte{}) || !unchanged() {
+				t.Fatal("retained replay disclosed success across a changed owner", err)
+			}
+		})
+	}
 }
