@@ -33,6 +33,13 @@ type retainedInactiveUserCase struct {
 	// absent lists the targets whose Group the source also empties, as many
 	// IdPs do when they deactivate or delete a User.
 	absent []int
+	// lateActive reactivates the targets inside the child's own Work, after
+	// its Apply fence and before its final fence, with the edge left as
+	// selected. The committed inactive-User selector must deny the child with
+	// lateErr: the ordinary fence's denial surfaces as reconciliation, the
+	// role fence's as forbidden.
+	lateActive bool
+	lateErr    error
 }
 
 // An IdP that deactivates or deletes a User usually keeps it in its Groups.
@@ -71,6 +78,8 @@ func TestNativeDirectorySourcePassRetainedGroupWithdrawsAbsentInactiveUser(t *te
 		{name: "absent-ordinary-and-listed-role-on-one-page", targets: []int{0, 1}, absent: []int{1}},
 		{name: "ordinary-lost-ack", targets: []int{1}, absent: []int{1}, lost: "UPDATE organization.directory_team_grants"},
 		{name: "role-lost-ack", targets: []int{0}, absent: []int{0}, lost: "DELETE FROM organization.directory_team_role_grants"},
+		{name: "ordinary-late-active", targets: []int{1}, absent: []int{1}, lateActive: true, lateErr: sso.ErrDirectoryReconciliation},
+		{name: "role-late-active", targets: []int{0}, absent: []int{0}, lateActive: true, lateErr: sso.ErrForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runRetainedInactiveUserCase(t, tc)
@@ -154,6 +163,7 @@ func runRetainedInactiveUserCase(t *testing.T, tc retainedInactiveUserCase) {
 			ValidUntil: d.Request.Environment.Time.Add(5 * time.Second)}, err
 	})
 	before := directorySourcePassRetainedGrantState(t, j, targets)
+	beforeAll := directorySourcePassRetainedGrantState(t, j, nil)
 	owned := directorySourcePassOwnedGrants(t, j, targets)
 	if len(targets) != 0 && owned == 0 {
 		t.Fatal("the fixture gave the deprovisioned Users no grant of this connection")
@@ -193,8 +203,38 @@ func runRetainedInactiveUserCase(t *testing.T, tc retainedInactiveUserCase) {
 			policy = directorySourcePassRetainedGroupPolicy(t, j, policy)
 			j.config.Authorization = policy
 			retained = true
+			if tc.lateActive {
+				reactivateInsideChildWork(t, j, targets)
+			}
 		}
 		request.ExpectedVersion = current.Version
+		if retained && tc.lateActive {
+			_, err := discoveredGroupWithdrawalWorker(t, j, f.pool).AdvanceSourcePassPage(f.ctx, request)
+			if err == nil {
+				continue
+			}
+			// Outcomes first: the reactivated User must keep this connection's
+			// grant and role, and no child may count as applied.
+			if n := directorySourcePassOwnedGrants(t, j, targets); n != owned {
+				t.Fatal("a child withdrew the team grant of a User reactivated inside its Work", n, owned)
+			}
+			if roleUser != "" {
+				if n := directorySourcePassOwnedRoles(t, j, roleUser); n != 1 {
+					t.Fatal("a child removed the team role of a User reactivated inside its Work", n)
+				}
+			}
+			if got := directorySourcePassRetainedGrantState(t, j, nil); got != beforeAll {
+				t.Fatal("a denied child changed a team or role grant")
+			}
+			after, statusErr := j.fixture.sync.Status(f.ctx, j.generation.ID)
+			if statusErr != nil || after.AppliedCount != current.AppliedCount {
+				t.Fatal("a denied child counted as applied", statusErr)
+			}
+			if !errors.Is(err, tc.lateErr) {
+				t.Fatal("the reactivated User's child was denied by an unexpected check", err)
+			}
+			return
+		}
 		if retained && tc.lost != "" && !recovered {
 			loss, fault := providerLossPool(t, f, tc.lost)
 			unknown, err := discoveredGroupWithdrawalWorker(t, j, loss).AdvanceSourcePassPage(f.ctx, request)
@@ -231,6 +271,9 @@ func runRetainedInactiveUserCase(t *testing.T, tc retainedInactiveUserCase) {
 	}
 	if !retained {
 		t.Fatal("selected pass bypassed the retained-parent phase")
+	}
+	if tc.lateActive {
+		t.Fatal("the child committed although its User was reactivated inside its Work")
 	}
 	if tc.lost != "" && !recovered {
 		t.Fatal("the lost acknowledgement was never injected")
@@ -370,4 +413,34 @@ func directorySourcePassRetainedGrantState(t *testing.T, j directoryMixedJourney
 		t.Fatal(err)
 	}
 	return state
+}
+
+// reactivateInsideChildWork sets the targets active at the source from inside
+// the withdrawal child's own transaction: its grant update and role delete
+// follow the Apply fence and precede the final fence. The update skips go-scim's
+// source-epoch trigger, which would otherwise deny the child through the source
+// fence; only the committed inactive-User selector can then deny it.
+func reactivateInsideChildWork(t *testing.T, j directoryMixedJourney, targets []string) {
+	t.Helper()
+	f := j.fixture.provider.f
+	for _, sql := range []string{
+		`CREATE TABLE public.directory_late_active_targets(resource_id text PRIMARY KEY)`,
+		`CREATE FUNCTION public.directory_late_active() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET session_replication_role=replica AS $$
+BEGIN
+ UPDATE scim.users SET resource=convert_to(jsonb_set(convert_from(resource,'UTF8')::jsonb,'{Attributes,active}','true')::text,'UTF8')
+ WHERE resource_id IN (SELECT resource_id FROM public.directory_late_active_targets) AND deleted_at IS NULL;
+ RETURN NULL;
+END $$`,
+		`CREATE TRIGGER directory_late_active_grants AFTER UPDATE ON organization.directory_team_grants FOR EACH STATEMENT EXECUTE FUNCTION public.directory_late_active()`,
+		`CREATE TRIGGER directory_late_active_roles AFTER DELETE ON organization.directory_team_role_grants FOR EACH STATEMENT EXECUTE FUNCTION public.directory_late_active()`,
+	} {
+		if _, err := f.pool.Raw().Exec(f.ctx, sql); err != nil {
+			t.Fatal("install the in-Work reactivation", err)
+		}
+	}
+	for _, target := range targets {
+		if _, err := f.pool.Raw().Exec(f.ctx, `INSERT INTO public.directory_late_active_targets VALUES($1)`, target); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
