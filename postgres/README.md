@@ -40,7 +40,7 @@ The selected and unselected Start profiles cannot share one key.
 
 `WithSCIMSourcePassGroupWithdrawal` additionally withdraws retained Group
 contributions after the positive inventories: an ordinary Group's absent edge
-to an active User, and any Group edge the source still lists to a User it
+to an active User, and any Group edge, listed or absent, to a User the source
 deactivated or deleted. The latter also removes the team role of a
 role-bearing Group. Install `DirectorySyncSourcePassGroupWithdrawalMigrationSource`
 and, for connections with role-bearing Group mappings, go-organization's

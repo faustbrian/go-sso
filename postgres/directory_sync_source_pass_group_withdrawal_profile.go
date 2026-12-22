@@ -18,11 +18,14 @@ import (
 // survives worker reconstruction without selecting this method again.
 //
 // Retained parents are candidates only. Removal additionally requires current
-// exact member provenance and one of two source states:
-//   - an ordinary Group's absent direct edge to an explicitly active User; or
+// exact member provenance and one of three source states:
+//   - an ordinary Group's absent direct edge to an explicitly active User;
 //   - a direct edge the Group still lists to a User the source deactivated or
-//     deleted, which withdraws this connection's team grant and, for a
-//     role-bearing Group, its team role.
+//     deleted; or
+//   - an absent direct edge to a User the source deactivated or deleted.
+//
+// The last two withdraw this connection's team grant and, for a role-bearing
+// Group, its team role.
 //
 // Each withdrawal is fenced by the matching go-scim selector, so it commits
 // only while that source state holds. Local and other-source permissions are

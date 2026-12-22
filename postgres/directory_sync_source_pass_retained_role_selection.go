@@ -9,13 +9,16 @@ import (
 	"github.com/faustbrian/go-sso"
 )
 
-const directorySourcePassRetainedRoleInactiveUserWithdrawal = "retained-role-inactive-user-withdrawal"
+const (
+	directorySourcePassRetainedRoleInactiveUserWithdrawal       = "retained-role-inactive-user-withdrawal"
+	directorySourcePassRetainedRoleAbsentInactiveUserWithdrawal = "retained-role-absent-inactive-user-withdrawal"
+)
 
 // A role-bearing Group's retained parent is withdrawn through the role fence.
-// The retained lane withdraws it only for an edge the source still lists to a
-// User it deactivated or deleted: the Users lane never withdraws a team role,
-// and an IdP usually keeps such Users in their Groups. Absent-edge role
-// withdrawal remains ApplyDiscoveredRoleWithdrawal's separate profile.
+// The retained lane withdraws it only for an edge, listed or absent, to a User
+// the source deactivated or deleted: the Users lane never withdraws a team
+// role. An absent edge to an active User remains
+// ApplyDiscoveredRoleWithdrawal's separate profile.
 func (s *DirectoryMixedSyncService) observeSourcePassRetainedRoles(ctx context.Context, batch sso.DirectoryDeltaBatch,
 	resolved directoryGroupResolution, entries []organizationpg.DirectoryTeamMemberInventoryEntry) (directoryDiscoveredRoleWithdrawalEntries, error) {
 	var roles []organizationpg.DirectoryTeamInventoryEntry
@@ -53,7 +56,7 @@ func (s *DirectoryGroupSyncService) readSourcePassRetainedRoles(ctx context.Cont
 	}
 	locals := make([]directoryRoleDriftAttribution, len(roles))
 	for i, role := range roles {
-		if !mapped[i] || !directorySourcePassRetainedRoleInactiveUser(states[i]) {
+		if _, selected := directorySourcePassRetainedRoleProfile(states[i]); !mapped[i] || !selected {
 			continue
 		}
 		locals[i], err = s.readDirectoryRoleDriftProjection(ctx, role.Retained)
@@ -78,9 +81,16 @@ func (s *DirectoryGroupSyncService) recheckSourcePassRetainedRoles(ctx context.C
 	return nil
 }
 
-func directorySourcePassRetainedRoleInactiveUser(state directoryRetainedRoleSourceObservation) bool {
-	profile, selected := directorySourcePassRetainedGroupWithdrawalProfile(directoryRetainedMemberSourceObservation(state))
-	return selected && profile == directorySourcePassRetainedInactiveUserWithdrawal
+func directorySourcePassRetainedRoleProfile(state directoryRetainedRoleSourceObservation) (string, bool) {
+	profile, _ := directorySourcePassRetainedGroupWithdrawalProfile(directoryRetainedMemberSourceObservation(state))
+	switch profile {
+	case directorySourcePassRetainedInactiveUserWithdrawal:
+		return directorySourcePassRetainedRoleInactiveUserWithdrawal, true
+	case directorySourcePassRetainedAbsentInactiveUserWithdrawal:
+		return directorySourcePassRetainedRoleAbsentInactiveUserWithdrawal, true
+	default:
+		return "", false
+	}
 }
 
 func (s *DirectoryMixedSyncService) selectSourcePassRetainedRoleEffects(key directorySourcePassGeneration, batch sso.DirectoryDeltaBatch,
@@ -88,7 +98,8 @@ func (s *DirectoryMixedSyncService) selectSourcePassRetainedRoleEffects(key dire
 	var effects []sso.DirectoryDelta
 	for i, retained := range observed.roles {
 		local := observed.locals[i]
-		if !observed.mapped[i] || !directorySourcePassRetainedRoleInactiveUser(observed.states[i]) || !local.observed ||
+		profile, selected := directorySourcePassRetainedRoleProfile(observed.states[i])
+		if !observed.mapped[i] || !selected || !local.observed ||
 			!local.value.Membership.Source || local.value.Membership.Version != retained.Version || local.value.Membership.MemberVersion != retained.MemberVersion ||
 			local.value.Retained != retained.Retained || local.value.RetainedGrantVersion != retained.RetainedGrantVersion ||
 			local.value.RetainedBindingVersion != retained.RetainedBindingVersion {
@@ -98,7 +109,7 @@ func (s *DirectoryMixedSyncService) selectSourcePassRetainedRoleEffects(key dire
 		if !ok || role.Membership.Action != sso.DirectoryMembershipRemove {
 			return nil, sso.ErrDirectoryReconciliation
 		}
-		id, err := directorySourcePassGroupChildCommandID(key, directorySourcePassRetainedRoleInactiveUserWithdrawal, role.Membership, role.RoleID)
+		id, err := directorySourcePassGroupChildCommandID(key, profile, role.Membership, role.RoleID)
 		if err != nil {
 			return nil, err
 		}
@@ -122,21 +133,12 @@ func (s *DirectoryMixedSyncService) selectSourcePassRetainedRoleEffects(key dire
 	return effects, nil
 }
 
-// A held retained-lane role child is only ever the inactive-User profile; its
-// deterministic command ID proves that profile on recovery too.
-func (p *directorySyncChild) requireRetainedRoleInactiveUserWithdrawal(role scimorganization.DirectoryRoleIntent) error {
-	hold := p.sourcePassHold
-	if hold == nil || hold.originalVersion == 0 || role.Membership.Action != sso.DirectoryMembershipRemove {
-		return sso.ErrDirectoryReconciliation
+// A held retained-lane role child is only ever an inactive-User profile; its
+// deterministic command ID proves which one on recovery too.
+func (p *directorySyncChild) requireRetainedRoleInactiveUserWithdrawal(role scimorganization.DirectoryRoleIntent) (directoryInactiveUserWithdrawal, error) {
+	if role.Membership.Action != sso.DirectoryMembershipRemove {
+		return directoryNoInactiveUserWithdrawal, sso.ErrDirectoryReconciliation
 	}
-	key := directorySourcePassGeneration{scope: p.admission.bindings.Scope, generation: p.generation}
-	key.generation.Version = hold.originalVersion
-	id, err := directorySourcePassGroupChildCommandID(key, directorySourcePassRetainedRoleInactiveUserWithdrawal, role.Membership, role.RoleID)
-	if err != nil {
-		return err
-	}
-	if id != role.Membership.CommandID {
-		return sso.ErrDirectoryReconciliation
-	}
-	return nil
+	return p.retainedChildProfile(role.Membership, role.RoleID,
+		directorySourcePassRetainedRoleInactiveUserWithdrawal, directorySourcePassRetainedRoleAbsentInactiveUserWithdrawal)
 }

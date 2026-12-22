@@ -35,12 +35,13 @@ type directorySyncChild struct {
 	recordOwnerSuccessor  bool
 	activeRoleWithdrawal  bool
 	activeGroupWithdrawal bool
-	// inactiveUserGroupWithdrawal withdraws a retained edge the source still
-	// lists to a User it deactivated or deleted; it excludes activeGroupWithdrawal.
-	inactiveUserGroupWithdrawal bool
+	// inactiveUserGroupWithdrawal withdraws a retained edge, listed or absent,
+	// to a User the source deactivated or deleted; it excludes
+	// activeGroupWithdrawal.
+	inactiveUserGroupWithdrawal directoryInactiveUserWithdrawal
 	// inactiveUserRoleWithdrawal is the role-fence counterpart; it excludes
 	// activeRoleWithdrawal.
-	inactiveUserRoleWithdrawal bool
+	inactiveUserRoleWithdrawal directoryInactiveUserWithdrawal
 	recoveredGroupReceipt      *directoryRecoveredGroupReceipt
 }
 
@@ -206,11 +207,15 @@ func (p *directorySyncChild) execute(ctx context.Context, coordinator *kernel.Co
 		}
 		evidence = []func() (identity.FeatureField, error){p.admission.source.Field, p.edge.Field, p.update.Field, p.role.update.Field}
 		switch {
-		case p.inactiveUserRoleWithdrawal && p.activeRoleWithdrawal:
+		case p.inactiveUserRoleWithdrawal != directoryNoInactiveUserWithdrawal && p.activeRoleWithdrawal:
 			return identity.CommandResult{}, false, sso.ErrForbidden
-		case p.inactiveUserRoleWithdrawal:
+		case p.inactiveUserRoleWithdrawal == directoryListedInactiveUserWithdrawal:
 			evidence = append(evidence, func() (identity.FeatureField, error) {
 				return scimpostgres.DirectoryGroupRoleInactiveUserWithdrawalField(p.edge)
+			})
+		case p.inactiveUserRoleWithdrawal == directoryAbsentInactiveUserWithdrawal:
+			evidence = append(evidence, func() (identity.FeatureField, error) {
+				return scimpostgres.DirectoryGroupRoleAbsentInactiveUserWithdrawalField(p.edge)
 			})
 		case p.activeRoleWithdrawal:
 			evidence = append(evidence, func() (identity.FeatureField, error) {
@@ -227,11 +232,15 @@ func (p *directorySyncChild) execute(ctx context.Context, coordinator *kernel.Co
 		p.update = grant
 		evidence = []func() (identity.FeatureField, error){p.admission.source.Field, p.edge.Field, p.update.Field}
 		switch {
-		case p.inactiveUserGroupWithdrawal && p.activeGroupWithdrawal:
+		case p.inactiveUserGroupWithdrawal != directoryNoInactiveUserWithdrawal && p.activeGroupWithdrawal:
 			return identity.CommandResult{}, false, sso.ErrForbidden
-		case p.inactiveUserGroupWithdrawal:
+		case p.inactiveUserGroupWithdrawal == directoryListedInactiveUserWithdrawal:
 			evidence = append(evidence, func() (identity.FeatureField, error) {
 				return scimpostgres.DirectoryGroupInactiveUserWithdrawalField(p.edge)
+			})
+		case p.inactiveUserGroupWithdrawal == directoryAbsentInactiveUserWithdrawal:
+			evidence = append(evidence, func() (identity.FeatureField, error) {
+				return scimpostgres.DirectoryGroupAbsentInactiveUserWithdrawalField(p.edge)
 			})
 		case p.activeGroupWithdrawal:
 			evidence = append(evidence, func() (identity.FeatureField, error) {

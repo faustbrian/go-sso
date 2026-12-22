@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- A selected source pass now also withdraws this connection's team grant, and
+  the team role of a role-bearing Group, when the source deactivated or deleted
+  a User and also removed it from the Group. Before, an organization member
+  kept through another contribution also kept that grant and role. The
+  retained-groups lane commits go-scim's
+  `DirectoryGroupAbsentInactiveUserWithdrawalField` or
+  `DirectoryGroupRoleAbsentInactiveUserWithdrawalField`, so the withdrawal
+  holds only while the edge stays absent and the User stays inactive or
+  tombstoned. Requires go-scim/postgres with those fields. As with the listed
+  profile, an older instance that resumes a held page with this profile fails
+  closed until every instance runs this version.
+
 - Add `EnforcementPolicyDomainsMigrationSource`, which records each required
   enforcement revision's verified domains. Install it before running this
   version: activation writes its routed domain in the same transaction and

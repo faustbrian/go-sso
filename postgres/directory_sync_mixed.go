@@ -319,10 +319,11 @@ func (s *DirectoryMixedSyncService) prepare(base *directorySyncChild, intent sci
 		child.recordOwnerSuccessor = hasSuffix
 		child.activeRoleWithdrawal = s.activeRoleWithdrawal
 		if s.activeGroupWithdrawal && base.sourcePassHold != nil {
-			if err := base.requireRetainedRoleInactiveUserWithdrawal(role); err != nil {
+			profile, err := base.requireRetainedRoleInactiveUserWithdrawal(role)
+			if err != nil {
 				return nil, err
 			}
-			child.inactiveUserRoleWithdrawal = true
+			child.inactiveUserRoleWithdrawal = profile
 		}
 		return child, nil
 	}
@@ -333,11 +334,12 @@ func (s *DirectoryMixedSyncService) prepare(base *directorySyncChild, intent sci
 		}
 		child.activeGroupWithdrawal = s.activeGroupWithdrawal
 		if s.activeGroupWithdrawal && base.sourcePassHold != nil {
-			inactive, err := base.retainedInactiveUserWithdrawal(group)
+			profile, err := base.retainedInactiveUserWithdrawal(group)
 			if err != nil {
 				return nil, err
 			}
-			child.activeGroupWithdrawal, child.inactiveUserGroupWithdrawal = !inactive, inactive
+			child.activeGroupWithdrawal = profile == directoryNoInactiveUserWithdrawal
+			child.inactiveUserGroupWithdrawal = profile
 		}
 		return child, nil
 	}

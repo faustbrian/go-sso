@@ -30,6 +30,9 @@ type retainedInactiveUserCase struct {
 	// absentRole empties the role-bearing Group while its User stays active:
 	// the retained lane must leave that role alone and still finish.
 	absentRole bool
+	// absent lists the targets whose Group the source also empties, as many
+	// IdPs do when they deactivate or delete a User.
+	absent []int
 }
 
 // An IdP that deactivates or deletes a User usually keeps it in its Groups.
@@ -54,6 +57,27 @@ func TestNativeDirectorySourcePassRetainedGroupWithdrawsListedInactiveUser(t *te
 	}
 }
 
+// Many IdPs also remove a deactivated or deleted User from its Groups. The
+// selected pass must withdraw this connection's team grant, and team role,
+// from such an absent edge too, while every other contribution stays.
+func TestNativeDirectorySourcePassRetainedGroupWithdrawsAbsentInactiveUser(t *testing.T) {
+	for _, tc := range []retainedInactiveUserCase{
+		{name: "ordinary-inactive", targets: []int{1}, absent: []int{1}},
+		{name: "ordinary-deleted", targets: []int{1}, absent: []int{1}, deleted: true},
+		{name: "role-inactive", targets: []int{0}, absent: []int{0}},
+		{name: "role-deleted", targets: []int{0}, absent: []int{0}, deleted: true},
+		{name: "ordinary-and-role-on-one-page", targets: []int{0, 1}, absent: []int{0, 1}},
+		{name: "absent-role-and-listed-ordinary-on-one-page", targets: []int{0, 1}, absent: []int{0}},
+		{name: "absent-ordinary-and-listed-role-on-one-page", targets: []int{0, 1}, absent: []int{1}},
+		{name: "ordinary-lost-ack", targets: []int{1}, absent: []int{1}, lost: "UPDATE organization.directory_team_grants"},
+		{name: "role-lost-ack", targets: []int{0}, absent: []int{0}, lost: "DELETE FROM organization.directory_team_role_grants"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runRetainedInactiveUserCase(t, tc)
+		})
+	}
+}
+
 func runRetainedInactiveUserCase(t *testing.T, tc retainedInactiveUserCase) {
 	t.Helper()
 	var targets []string
@@ -62,6 +86,15 @@ func runRetainedInactiveUserCase(t *testing.T, tc retainedInactiveUserCase) {
 		for _, i := range tc.targets {
 			targets = append(targets, j.users[i])
 			deprovisionListedGroupMember(t, j, j.users[i], tc.deleted)
+		}
+		for _, i := range tc.absent {
+			// users[1] is the ordinary Group's only member, users[0] the
+			// role-bearing Group's.
+			if i == 1 {
+				withdrawDiscoveredGroupMember(t, j)
+			} else {
+				emptyDirectoryRoleGroup(t, j)
+			}
 		}
 		if tc.absentRole {
 			emptyDirectoryRoleGroup(t, j)
@@ -214,10 +247,10 @@ func runRetainedInactiveUserCase(t *testing.T, tc retainedInactiveUserCase) {
 		var grants, active int
 		if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*),count(*) FILTER (WHERE active) FROM organization.directory_team_grants
  WHERE user_id=$1 AND connection_id<>$2 AND group_id NOT LIKE '!legacy-page-%'`, target, preservingConnection).Scan(&grants, &active); err != nil || grants == 0 || active != 0 {
-			t.Fatal("the deprovisioned User kept this connection's team grant from a Group that still lists it", grants, active, err)
+			t.Fatal("the deprovisioned User kept this connection's team grant", grants, active, err)
 		}
 		if n := directorySourcePassOwnedRoles(t, j, target); n != 0 {
-			t.Fatal("the deprovisioned User kept this connection's team role of a Group that still lists it", n)
+			t.Fatal("the deprovisioned User kept this connection's team role", n)
 		}
 	}
 	if got := directorySourcePassRetainedGrantState(t, j, targets); got != before {

@@ -247,10 +247,10 @@ func (p *directorySyncChild) isDiscoveredWithdrawalChild() bool {
 		member.GroupID == p.edge.GroupID && member.MemberID == p.edge.UserID && p.edge.GroupID != "" && p.edge.UserID != ""
 }
 
-// inactiveUser selects the retained-lane profile for an edge the source still
-// lists to a User it deactivated or deleted, instead of an absent edge to an
+// inactiveUser is the retained-lane profile for an edge, listed or absent, to
+// a User the source deactivated or deleted; none requires an absent edge to an
 // explicitly active User.
-func (s *DirectoryMixedSyncService) recheckDiscoveredGroupWithdrawalChildProfile(ctx context.Context, base *directorySyncChild, member scimorganization.DirectoryMembershipIntent, inactiveUser bool) error {
+func (s *DirectoryMixedSyncService) recheckDiscoveredGroupWithdrawalChildProfile(ctx context.Context, base *directorySyncChild, member scimorganization.DirectoryMembershipIntent, inactiveUser directoryInactiveUserWithdrawal) error {
 	// SCIM's installed Users schema uniquely binds a local User within the
 	// exact connection (UsersMigrationSource). These owner reads and the
 	// locked RequireDirectoryGroupEdge/AtCommit fences retain that identity;
@@ -268,7 +268,7 @@ func (s *DirectoryMixedSyncService) recheckDiscoveredGroupWithdrawalChildProfile
 		return sso.ErrDirectoryReconciliation
 	}
 	profile, selected := directorySourcePassRetainedGroupWithdrawalProfile(directoryRetainedMemberSourceObservation{edge: edges[0], user: users[0]})
-	if !selected || (profile == directorySourcePassRetainedInactiveUserWithdrawal) != inactiveUser {
+	if !selected || directorySourcePassRetainedInactiveUserProfile(profile) != inactiveUser {
 		return sso.ErrDirectoryReconciliation
 	}
 	return nil
