@@ -256,7 +256,10 @@ func directoryRetainedMemberSourceProven(state directoryRetainedMemberSourceObse
 func (s *DirectoryGroupSyncService) readDirectoryRetainedMemberTargets(ctx context.Context, members []organizationpg.DirectoryTeamMemberInventoryEntry, states []directoryRetainedMemberSourceObservation) ([]directoryDriftProjection, error) {
 	locals := make([]directoryDriftProjection, len(members))
 	for i, member := range members {
-		if !directoryRetainedMemberSourceProven(states[i]) {
+		// A listed edge to a deactivated or deleted User is not proven drift
+		// evidence, but the retained lane still needs its exact local target to
+		// withdraw this connection's contribution. Classification ignores it.
+		if _, withdrawal := directorySourcePassRetainedGroupWithdrawalProfile(states[i]); !directoryRetainedMemberSourceProven(states[i]) && !withdrawal {
 			continue
 		}
 		local, err := s.readDirectoryDriftProjection(ctx, member.Parent.Scope)

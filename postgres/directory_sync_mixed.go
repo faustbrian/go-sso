@@ -217,12 +217,12 @@ func (s *DirectoryMixedSyncService) executeChildren(ctx context.Context, base *d
 				}
 			}
 			if member, ok := children[0].Membership(); ok {
-				if err := s.recheckDiscoveredGroupWithdrawalChild(ctx, base, member); err != nil {
+				if err := s.recheckDiscoveredGroupWithdrawalChildProfile(ctx, base, member, child.inactiveUserGroupWithdrawal); err != nil {
 					return err
 				}
 			}
 			if role, ok := children[0].Role(); ok {
-				if err := s.recheckDiscoveredGroupWithdrawalChild(ctx, base, role.Membership); err != nil {
+				if err := s.recheckDiscoveredGroupWithdrawalChildProfile(ctx, base, role.Membership, child.inactiveUserRoleWithdrawal); err != nil {
 					return err
 				}
 			}
@@ -318,6 +318,12 @@ func (s *DirectoryMixedSyncService) prepare(base *directorySyncChild, intent sci
 		// preserves the existing role-last profile on its installed history.
 		child.recordOwnerSuccessor = hasSuffix
 		child.activeRoleWithdrawal = s.activeRoleWithdrawal
+		if s.activeGroupWithdrawal && base.sourcePassHold != nil {
+			if err := base.requireRetainedRoleInactiveUserWithdrawal(role); err != nil {
+				return nil, err
+			}
+			child.inactiveUserRoleWithdrawal = true
+		}
 		return child, nil
 	}
 	if group, ok := intent.Membership(); ok {
@@ -326,6 +332,13 @@ func (s *DirectoryMixedSyncService) prepare(base *directorySyncChild, intent sci
 			return nil, err
 		}
 		child.activeGroupWithdrawal = s.activeGroupWithdrawal
+		if s.activeGroupWithdrawal && base.sourcePassHold != nil {
+			inactive, err := base.retainedInactiveUserWithdrawal(group)
+			if err != nil {
+				return nil, err
+			}
+			child.activeGroupWithdrawal, child.inactiveUserGroupWithdrawal = !inactive, inactive
+		}
 		return child, nil
 	}
 	return nil, sso.ErrInvalidInput

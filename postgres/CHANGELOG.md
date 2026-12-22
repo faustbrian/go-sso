@@ -17,6 +17,16 @@
   version+1 and generation+1. OAuth 2.0 and SAML cutover stay refused, and the
   copy is exclusive with SAML metadata refresh.
 
+- A selected source pass now withdraws this connection's team grant, and the
+  team role of a role-bearing Group, from a Group that still lists a User the
+  source deactivated or deleted. Before, an organization member kept through
+  another contribution also kept that grant and role. The retained-groups lane
+  commits go-scim's `DirectoryGroupInactiveUserWithdrawalField` or
+  `DirectoryGroupRoleInactiveUserWithdrawalField`, so the withdrawal holds only
+  while the User stays inactive or tombstoned. Requires go-scim/postgres with
+  those fields, and go-organization's role successor history for role-bearing
+  Groups, as the positive pass already does.
+
 - A directory source pass no longer stalls on a Group that still lists a User
   the source deleted. The positive Groups lane skips a tombstoned member like
   an inactive one, with no add. A member whose tombstone expired is unknown and

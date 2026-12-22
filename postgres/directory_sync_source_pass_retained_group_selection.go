@@ -6,6 +6,7 @@ import (
 
 	organization "github.com/faustbrian/go-organization"
 	organizationpg "github.com/faustbrian/go-organization/postgres"
+	scimorganization "github.com/faustbrian/go-scim/organization"
 	scimpostgres "github.com/faustbrian/go-scim/postgres"
 	"github.com/faustbrian/go-sso"
 )
@@ -18,8 +19,11 @@ func directorySourcePassRetainedScope(key directorySourcePassGeneration) organiz
 
 // One bounded native parent page is selected, never a repeated scan from zero.
 // Original SCIM terminal custody supplies only the original observation/epoch;
-// each candidate still needs provenance, the mapped active User and exact absent
-// direct edge, followed by the incumbent locked child fences before mutation.
+// each candidate still needs provenance and either the mapped active User with
+// an exact absent direct edge, or a listed edge to a User the source deactivated
+// or deleted, followed by the incumbent locked child fences before mutation.
+// The profile is bound into the child command ID; see
+// directorySourcePassRetainedGroupProfile.
 func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffects(ctx context.Context,
 	selection directorySourcePassPageSelection, request DirectorySourcePassAdvanceRequest, attempt *directorySourcePassAdvanceAttempt) (directorySourcePassFrontier, []sso.DirectoryDelta, error) {
 	var zero directorySourcePassFrontier
@@ -72,11 +76,15 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffect
 	if err != nil {
 		return zero, nil, err
 	}
+	roles, err := s.observeSourcePassRetainedRoles(ctx, batch, resolved, page.Entries)
+	if err != nil {
+		return zero, nil, err
+	}
 	var effects []sso.DirectoryDelta
 	for i, retained := range observed.members {
 		local := observed.locals[i]
-		if !observed.mapped[i] || observed.states[i].edge != scimpostgres.DirectoryGroupEdgeAbsent ||
-			observed.states[i].user.State != scimpostgres.DirectoryMembershipUserActive || !local.observed ||
+		profile, selected := directorySourcePassRetainedGroupWithdrawalProfile(observed.states[i])
+		if !observed.mapped[i] || !selected || !local.observed ||
 			!local.membership.Source || local.membership.Version != retained.Parent.Version || local.membership.MemberVersion != retained.Parent.MemberVersion {
 			continue
 		}
@@ -84,7 +92,7 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffect
 		if !ok || member.Action != sso.DirectoryMembershipRemove {
 			return zero, nil, sso.ErrDirectoryReconciliation
 		}
-		id, err := directorySourcePassGroupChildCommandID(key, "retained-ordinary-withdrawal", member, "")
+		id, err := directorySourcePassGroupChildCommandID(key, profile, member, "")
 		if err != nil {
 			return zero, nil, err
 		}
@@ -107,6 +115,11 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffect
 		}
 		effects = append(effects, delta)
 	}
+	roleEffects, err := s.selectSourcePassRetainedRoleEffects(key, batch, roles)
+	if err != nil {
+		return zero, nil, err
+	}
+	effects = append(effects, roleEffects...)
 	current, err := s.core.organizations.ObserveDirectoryTeamMemberInventoryPage(ctx, scope, after, limit)
 	if err != nil {
 		return zero, nil, providerError(ctx, err)
@@ -115,6 +128,9 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffect
 		return zero, nil, sso.ErrDirectoryReconciliation
 	}
 	if err := s.core.recheckDiscoveredGroupWithdrawalEntries(ctx, resolved, observed); err != nil {
+		return zero, nil, err
+	}
+	if err := s.core.recheckSourcePassRetainedRoles(ctx, resolved, roles); err != nil {
 		return zero, nil, err
 	}
 	epoch, err = source.ReadDirectorySourceEpoch(ctx, original)
@@ -136,4 +152,47 @@ func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffect
 		return zero, nil, sso.ErrDirectoryReconciliation
 	}
 	return next, effects, nil
+}
+
+const (
+	directorySourcePassRetainedOrdinaryWithdrawal     = "retained-ordinary-withdrawal"
+	directorySourcePassRetainedInactiveUserWithdrawal = "retained-inactive-user-withdrawal"
+)
+
+// An absent edge withdraws only while the User stays explicitly active. An
+// edge the source still lists withdraws when the source deactivated or deleted
+// its User: the IdP usually keeps such Users in their Groups, and the Users lane
+// never withdraws a team grant. Unproven edges and other states select nothing.
+func directorySourcePassRetainedGroupWithdrawalProfile(state directoryRetainedMemberSourceObservation) (string, bool) {
+	switch {
+	case state.edge == scimpostgres.DirectoryGroupEdgeAbsent && state.user.State == scimpostgres.DirectoryMembershipUserActive:
+		return directorySourcePassRetainedOrdinaryWithdrawal, true
+	case state.edge == scimpostgres.DirectoryGroupEdgeInactiveUser &&
+		(state.user.State == scimpostgres.DirectoryMembershipUserInactive || state.user.State == scimpostgres.DirectoryMembershipUserDeleted):
+		return directorySourcePassRetainedInactiveUserWithdrawal, true
+	default:
+		return "", false
+	}
+}
+
+// A held retained-lane child carries its selected profile only in its
+// deterministic command ID, so recovery of the same original always rebuilds
+// the same fence profile. Any other ID is not a retained-lane child.
+func (p *directorySyncChild) retainedInactiveUserWithdrawal(member scimorganization.DirectoryMembershipIntent) (bool, error) {
+	hold := p.sourcePassHold
+	if hold == nil || hold.originalVersion == 0 {
+		return false, sso.ErrDirectoryReconciliation
+	}
+	key := directorySourcePassGeneration{scope: p.admission.bindings.Scope, generation: p.generation}
+	key.generation.Version = hold.originalVersion
+	for _, profile := range []string{directorySourcePassRetainedOrdinaryWithdrawal, directorySourcePassRetainedInactiveUserWithdrawal} {
+		id, err := directorySourcePassGroupChildCommandID(key, profile, member, "")
+		if err != nil {
+			return false, err
+		}
+		if id == member.CommandID {
+			return profile == directorySourcePassRetainedInactiveUserWithdrawal, nil
+		}
+	}
+	return false, sso.ErrDirectoryReconciliation
 }

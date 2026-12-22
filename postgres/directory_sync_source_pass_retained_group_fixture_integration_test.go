@@ -32,6 +32,13 @@ type directorySourcePassRetainedGroupFixture struct {
 
 func newDirectorySourcePassRetainedGroupFixture(t *testing.T) directorySourcePassRetainedGroupFixture {
 	t.Helper()
+	return newDirectorySourcePassRetainedGroupFixtureWith(t, withdrawDiscoveredGroupMember)
+}
+
+// changeSource makes the target edge's source change that the selected pass
+// must act on, after the genuine contributions exist.
+func newDirectorySourcePassRetainedGroupFixtureWith(t *testing.T, changeSource func(*testing.T, directoryMixedJourney)) directorySourcePassRetainedGroupFixture {
+	t.Helper()
 	j := newPagedDiscoveredGroupWithdrawalJourney(t)
 	x, f := j.fixture, j.fixture.provider.f
 	reader, err := organizationpg.NewRepository(f.pool, organizationpg.Config{MaximumDuration: time.Second})
@@ -113,7 +120,7 @@ func newDirectorySourcePassRetainedGroupFixture(t *testing.T) directorySourcePas
 	if err != nil || deleted.Status != 204 {
 		t.Fatal("retire inherited unrelated Group before the selected pass", err)
 	}
-	withdrawDiscoveredGroupMember(t, j)
+	changeSource(t, j)
 	closed, err := x.sync.Cancel(f.ctx, ssopg.DirectorySyncCancelRequest{
 		GenerationID: j.generation.ID, ExpectedVersion: j.generation.Version,
 		Key: directoryGenerationKey(t, "source-pass-retained-group-predecessor"),

@@ -35,7 +35,13 @@ type directorySyncChild struct {
 	recordOwnerSuccessor  bool
 	activeRoleWithdrawal  bool
 	activeGroupWithdrawal bool
-	recoveredGroupReceipt *directoryRecoveredGroupReceipt
+	// inactiveUserGroupWithdrawal withdraws a retained edge the source still
+	// lists to a User it deactivated or deleted; it excludes activeGroupWithdrawal.
+	inactiveUserGroupWithdrawal bool
+	// inactiveUserRoleWithdrawal is the role-fence counterpart; it excludes
+	// activeRoleWithdrawal.
+	inactiveUserRoleWithdrawal bool
+	recoveredGroupReceipt      *directoryRecoveredGroupReceipt
 }
 
 func (p *directorySyncChild) Descriptor() kernel.ContributorDescriptor {
@@ -199,7 +205,14 @@ func (p *directorySyncChild) execute(ctx context.Context, coordinator *kernel.Co
 			return identity.CommandResult{}, false, err
 		}
 		evidence = []func() (identity.FeatureField, error){p.admission.source.Field, p.edge.Field, p.update.Field, p.role.update.Field}
-		if p.activeRoleWithdrawal {
+		switch {
+		case p.inactiveUserRoleWithdrawal && p.activeRoleWithdrawal:
+			return identity.CommandResult{}, false, sso.ErrForbidden
+		case p.inactiveUserRoleWithdrawal:
+			evidence = append(evidence, func() (identity.FeatureField, error) {
+				return scimpostgres.DirectoryGroupRoleInactiveUserWithdrawalField(p.edge)
+			})
+		case p.activeRoleWithdrawal:
 			evidence = append(evidence, func() (identity.FeatureField, error) {
 				return scimpostgres.DirectoryGroupRoleActiveWithdrawalField(p.edge)
 			})
@@ -213,7 +226,14 @@ func (p *directorySyncChild) execute(ctx context.Context, coordinator *kernel.Co
 		}
 		p.update = grant
 		evidence = []func() (identity.FeatureField, error){p.admission.source.Field, p.edge.Field, p.update.Field}
-		if p.activeGroupWithdrawal {
+		switch {
+		case p.inactiveUserGroupWithdrawal && p.activeGroupWithdrawal:
+			return identity.CommandResult{}, false, sso.ErrForbidden
+		case p.inactiveUserGroupWithdrawal:
+			evidence = append(evidence, func() (identity.FeatureField, error) {
+				return scimpostgres.DirectoryGroupInactiveUserWithdrawalField(p.edge)
+			})
+		case p.activeGroupWithdrawal:
 			evidence = append(evidence, func() (identity.FeatureField, error) {
 				return scimpostgres.DirectoryGroupActiveWithdrawalField(p.edge)
 			})
