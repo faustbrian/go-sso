@@ -19,18 +19,22 @@ func TestDirectorySourcePassGroupChildCommandIDGolden(t *testing.T) {
 		scope:      scim.Scope{TenantID: "tenant-a", OrganizationID: "organization-a", ProviderID: "provider-a", ConnectionID: "connection-a"},
 		generation: DirectorySyncGeneration{ID: identity.CommandID("AQEBAQEBAQEBAQEBAQEBAQ"), Version: 7, MappingVersion: 3},
 	}
-	member := scimorganization.DirectoryMembershipIntent{GroupID: "group-a", MemberID: "member-a", UserID: "user-a", TeamID: "team-a", Action: sso.DirectoryMembershipRemove}
 	for _, tc := range []struct {
 		constant, profile, role string
+		action                  sso.DirectoryMembershipAction
 		want                    identity.CommandID
 	}{
-		{"candidate", "candidate", "", "U9QGJmmoPzKgZ176_zUz7A"},
-		{directorySourcePassRetainedOrdinaryWithdrawal, "retained-ordinary-withdrawal", "", "5KSUcFuyVQvrJN8JX_BPkA"},
-		{directorySourcePassRetainedInactiveUserWithdrawal, "retained-inactive-user-withdrawal", "", "Yt3LIxDeDxOqxxWqc0Fy5Q"},
-		{directorySourcePassRetainedAbsentInactiveUserWithdrawal, "retained-absent-inactive-user-withdrawal", "", "U-Vn4TOZz-VLGxSj-MrXZQ"},
-		{directorySourcePassRetainedRoleInactiveUserWithdrawal, "retained-role-inactive-user-withdrawal", "reader", "uC0CiwEoJIy-PFjMZDjMlw"},
-		{directorySourcePassRetainedRoleAbsentInactiveUserWithdrawal, "retained-role-absent-inactive-user-withdrawal", "reader", "HLHIpNaVbFuGtGA5SRAvOw"},
+		// The positive lanes add an ordinary membership or a team role.
+		{"membership", "membership", "", sso.DirectoryMembershipAdd, "iDqAcjlpOJ3v8yVrEU6OvQ"},
+		{"role", "role", "reader", sso.DirectoryMembershipAdd, "N-s8EulmX_y8mGIDF0Xksw"},
+		{"candidate", "candidate", "", sso.DirectoryMembershipRemove, "U9QGJmmoPzKgZ176_zUz7A"},
+		{directorySourcePassRetainedOrdinaryWithdrawal, "retained-ordinary-withdrawal", "", sso.DirectoryMembershipRemove, "5KSUcFuyVQvrJN8JX_BPkA"},
+		{directorySourcePassRetainedInactiveUserWithdrawal, "retained-inactive-user-withdrawal", "", sso.DirectoryMembershipRemove, "Yt3LIxDeDxOqxxWqc0Fy5Q"},
+		{directorySourcePassRetainedAbsentInactiveUserWithdrawal, "retained-absent-inactive-user-withdrawal", "", sso.DirectoryMembershipRemove, "U-Vn4TOZz-VLGxSj-MrXZQ"},
+		{directorySourcePassRetainedRoleInactiveUserWithdrawal, "retained-role-inactive-user-withdrawal", "reader", sso.DirectoryMembershipRemove, "uC0CiwEoJIy-PFjMZDjMlw"},
+		{directorySourcePassRetainedRoleAbsentInactiveUserWithdrawal, "retained-role-absent-inactive-user-withdrawal", "reader", sso.DirectoryMembershipRemove, "HLHIpNaVbFuGtGA5SRAvOw"},
 	} {
+		member := scimorganization.DirectoryMembershipIntent{GroupID: "group-a", MemberID: "member-a", UserID: "user-a", TeamID: "team-a", Action: tc.action}
 		if tc.constant != tc.profile {
 			t.Fatal("profile name changed", tc.constant, tc.profile)
 		}
