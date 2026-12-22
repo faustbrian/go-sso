@@ -1,6 +1,10 @@
 package sso
 
-import "time"
+import (
+	"time"
+
+	identity "github.com/faustbrian/go-identity"
+)
 
 // MaxRetryAfter bounds UnavailableError.RetryAfter guidance.
 const MaxRetryAfter = time.Hour
@@ -69,21 +73,65 @@ func (e UnavailableError) RetryDelay() time.Duration {
 	return e.RetryAfter
 }
 
-// Is lets errors.Is match a legacy Error against its v1 typed class, so
-// callers can migrate to the typed errors without missing existing returns.
-// ErrThrottled belongs to the UnavailableError class, v1's home for retryable
-// throttling. The match is through errors.Is only: a legacy sentinel is not
-// a typed value, so errors.As(ErrUnavailable, &UnavailableError{}) is false.
-func (e Error) Is(target error) bool {
-	switch target.(type) {
-	case ConflictError:
-		return e == ErrConflict
-	case InvalidArgumentError:
-		return e == ErrInvalidInput
-	case UnauthorizedError:
-		return e == ErrForbidden
-	case UnavailableError:
-		return e == ErrUnavailable || e == ErrThrottled
+// errUnknownCompletion is the internal class of the v1 unknown_completion
+// variants. It is never returned; those variants also match any
+// identity.UnknownCommitError.
+const errUnknownCompletion Error = "sso: unknown completion"
+
+// errorClass is implemented by the class errors and every v1 variant.
+type errorClass interface{ ssoErrorClass() Error }
+
+// classRoot marks the four class-level errors, which match every variant of
+// their class; variants never match a sibling operation's variant.
+type classRoot interface {
+	errorClass
+	ssoClassRoot()
+}
+
+func (ConflictError) ssoErrorClass() Error        { return ErrConflict }
+func (InvalidArgumentError) ssoErrorClass() Error { return ErrInvalidInput }
+func (UnauthorizedError) ssoErrorClass() Error    { return ErrForbidden }
+func (UnavailableError) ssoErrorClass() Error     { return ErrUnavailable }
+func (ConflictError) ssoClassRoot()               {}
+func (InvalidArgumentError) ssoClassRoot()        {}
+func (UnauthorizedError) ssoClassRoot()           {}
+func (UnavailableError) ssoClassRoot()            {}
+
+func matchesErrorClass(class Error, target error) bool {
+	// target is the errors.Is comparison value, never a wrapped chain:
+	// errors.Is unwraps the error side before calling Is.
+	switch t := target.(type) {
+	//glippy:ignore error-type-assertion -- Is receives the errors.Is target, which is never unwrapped
+	case Error:
+		return t == class
+	case classRoot:
+		return t.ssoErrorClass() == class
+	//glippy:ignore error-type-assertion -- Is receives the errors.Is target, which is never unwrapped
+	case identity.UnknownCommitError:
+		return class == errUnknownCompletion
 	}
 	return false
+}
+
+// Is lets errors.Is match a legacy Error against its v1 class error and every
+// v1 operation variant of that class, so callers can migrate to the typed
+// errors without missing existing returns. ErrThrottled belongs to the
+// UnavailableError class, v1's home for retryable throttling; an
+// UnavailableError is not necessarily throttling, so the reverse match does
+// not hold. The match is through errors.Is only: a legacy sentinel is not a
+// typed value, so errors.As(ErrUnavailable, &UnavailableError{}) is false.
+// While producers still return sentinels, a sentinel matches every
+// operation's variant of its class, so variant checks cannot yet tell
+// operations apart; that holds once the typed returns land.
+func (e Error) Is(target error) bool {
+	c, ok := target.(errorClass)
+	return ok && c.ssoErrorClass() == e.class()
+}
+
+// class maps a legacy sentinel onto its v1 class sentinel.
+func (e Error) class() Error {
+	if e == ErrThrottled {
+		return ErrUnavailable
+	}
+	return e
 }

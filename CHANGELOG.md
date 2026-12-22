@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add the 84 v1 per-operation error variants for the 21 sso operations,
+  generated from the v1 contract by `scripts/generate-v1-errors.rb`. Each
+  message is its stable v1 identity. `errors.Is` matches a variant against its
+  class error and legacy sentinel; unknown-completion variants match
+  `identity.UnknownCommitError`. Variants never match a sibling operation's.
+
 - Add the v1 typed errors `ConflictError`, `InvalidArgumentError`,
   `UnauthorizedError` and `UnavailableError` (with bounded `RetryAfter`).
   `errors.Is` matches each against `ErrConflict`, `ErrInvalidInput`,
