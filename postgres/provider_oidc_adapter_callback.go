@@ -63,7 +63,8 @@ type OIDCCallbackAdapterConfig struct {
 	ObservedAt time.Time
 	// ValidUntil is the exchange deadline, derived from database time: at most
 	// 20 seconds after ObservedAt, and no later than the login transaction, its
-	// domain proof and the organization's credential authority allow.
+	// domain proof and the organization's credential authority allow. Unlike
+	// ObservedAt, it is a deadline that adapters still enforce against Clock.
 	ValidUntil   time.Time
 	UseSecrets   func(context.Context, func(clientSecret, verifier []byte) error) error
 	AcceptTokens func(context.Context, OIDCCallbackEvidence, oauth.TokenSet) (sso.TokenVersion, error)

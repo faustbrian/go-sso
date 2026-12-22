@@ -5,9 +5,10 @@
 - Admit an enterprise OAuth2 grant revocation or refresh when the database
   clock trails the application clock. Inside Work, the command's start is now
   judged on the application clock that stamped it; its deadline stays on
-  database time. `ObservedAt` and `ValidUntil` on `OIDCCallbackAdapterConfig`
-  and `OAuth2ProtocolAdapterConfig` are documented as database time that
-  adapters must not compare with `Clock`.
+  database time. On `OIDCCallbackAdapterConfig` and
+  `OAuth2ProtocolAdapterConfig`, `ObservedAt` is documented as database time
+  that adapters must not order against `Clock`, and `ValidUntil` as a deadline
+  derived from database time that adapters still enforce against `Clock`.
 
 - Reshape `EnforcementUpdateRequest` and `EnforcementUpdateResult` to the v1
   contract. The request carries `CommandID`, `OrganizationID`,

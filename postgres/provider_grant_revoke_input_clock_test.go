@@ -20,6 +20,7 @@ func TestProviderGrantRevokeInputJudgesStartOnApplicationAndDeadlineOnDatabase(t
 		{name: "application before start", input: valid, app: started.Add(-time.Nanosecond), database: started.Add(time.Second)},
 		{name: "application at deadline", input: valid, app: until, database: started.Add(time.Second)},
 		{name: "application past deadline", input: valid, app: until.Add(time.Millisecond), database: started.Add(time.Second)},
+		{name: "application at start", input: valid, app: started, database: started.Add(time.Millisecond), admit: true},
 		{name: "database trails start", input: valid, app: started.Add(time.Millisecond), database: started.Add(-11 * time.Millisecond), admit: true},
 		{name: "database leads application before deadline", input: valid, app: started.Add(time.Millisecond), database: started.Add(time.Second), admit: true},
 		{name: "zero start", input: providerGrantRevokeInput{ValidUntil: until}, app: started.Add(time.Millisecond), database: started.Add(time.Millisecond)},

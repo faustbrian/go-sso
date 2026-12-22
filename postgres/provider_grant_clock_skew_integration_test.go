@@ -92,7 +92,7 @@ func newNativeGrantLeadingClockFixture(t *testing.T, mode string, refreshErasure
 	// Without a trailing database the regression cannot be reached, so a
 	// passing run would prove nothing.
 	var trails bool
-	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT clock_timestamp() < $1`, nativeGrantLeadingClock.Now()).Scan(&trails); err != nil || !trails {
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT clock_timestamp() + interval '250 milliseconds' < $1`, nativeGrantLeadingClock.Now()).Scan(&trails); err != nil || !trails {
 		t.Fatal("the database clock does not trail the leading application clock", err)
 	}
 	return nativeGrantLeadingClockFixture{x: x, grant: grant, audience: spec.Audience, completion: completion, cookie: cookie, csrf: login.CSRF}
