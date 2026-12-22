@@ -58,13 +58,10 @@ type OAuth2ProtocolAdapterConfig struct {
 	// before ObservedAt: such a check refuses valid callbacks whenever the
 	// application clock trails the database.
 	ObservedAt time.Time
-	// ValidUntil is the exchange deadline: the earliest of 20 seconds after
-	// ObservedAt, the login transaction's expiry, the domain proof's expiry and
-	// the credential authority observation's deadline. The first two are
-	// database time, except that a pre-authentication flow expiry from its
-	// issuer's clock can cap the transaction's expiry; the last two are stamped
-	// on the application clock. Unlike ObservedAt, it is a deadline that
-	// adapters still enforce against Clock.
+	// ValidUntil is the callback's deadline. It is never later than 20 seconds
+	// after ObservedAt, and other login, proof, authority or membership bounds
+	// may make it earlier. Unlike ObservedAt, adapters must enforce it against
+	// Clock.
 	ValidUntil   time.Time
 	UseSecrets   func(context.Context, func(clientSecret, verifier []byte) error) error
 	AcceptTokens func(context.Context, OAuth2ProtocolEvidence, oauth.TokenSet) (sso.TokenVersion, error)
