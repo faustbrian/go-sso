@@ -194,8 +194,9 @@ func (ProviderSAMLMetadataRefreshRequest) MarshalText() ([]byte, error) {
 // of the organization-bound credential service. The original generic service is
 // unchanged. This configures approval, not current authorization or activation.
 // The provider must already be enabled; its exact existing proof is preserved.
+// An enabled-credential-cutover copy cannot also select refresh.
 func (s *ProviderCredentialsService) WithSAMLMetadataRefresh(approval SAMLMetadataRefreshApproval) (*ProviderCredentialsService, error) {
-	if s == nil || s.base == nil || s.base.samlValidator == nil || s.base.samlOrigin == "" || s.browserKey || !providerID(approval.ProviderID) || approval.ProviderVersion == 0 || approval.ProviderVersion == math.MaxUint64 || approval.SHA256 == [32]byte{} {
+	if s == nil || s.base == nil || s.base.samlValidator == nil || s.base.samlOrigin == "" || s.browserKey || s.enabledCutover || !providerID(approval.ProviderID) || approval.ProviderVersion == 0 || approval.ProviderVersion == math.MaxUint64 || approval.SHA256 == [32]byte{} {
 		return nil, sso.ErrInvalidInput
 	}
 	selected := *s

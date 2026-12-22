@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,5 +159,54 @@ func TestNativeEnabledCredentialCutoverDeniesPredecessorAndAdmitsSuccessor(t *te
 	}
 	if !reflect.DeepEqual(settled, enabledCutoverSnapshot(t, x)) {
 		t.Fatal("retry or stale command repeated the cutover")
+	}
+}
+
+func TestNativeEnabledCredentialCutoverConcurrentCommandsCommitOneSuccessor(t *testing.T) {
+	x := newNativeCallbackJourneyFixture(t, "linked-member")
+	ctx := x.start.enable.f.ctx
+	before := enabledCutoverSnapshot(t, x)
+	aware, err := nativeCredentialService(t, x.start.enable.base).WithEnabledCredentialCutover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := sso.NewEnabledNoCredentialOverlapPolicy()
+	requests := []sso.ProviderCredentialsRotateRequest{
+		enabledCutoverRequest(t, x, []byte("native-enterprise-racing-secret-one"), 3, 2, policy),
+		enabledCutoverRequest(t, x, []byte("native-enterprise-racing-secret-two"), 3, 2, policy),
+	}
+	type outcome struct {
+		result sso.ProviderCredentialsRotateResult
+		err    error
+	}
+	outcomes := make([]outcome, len(requests))
+	var wg sync.WaitGroup
+	release := make(chan struct{})
+	for i, request := range requests {
+		wg.Go(func() {
+			<-release
+			result, err := aware.ProviderCredentialsRotate(ctx, request)
+			outcomes[i] = outcome{result, err}
+		})
+	}
+	close(release)
+	wg.Wait()
+	committed, conflicts := 0, 0
+	for _, o := range outcomes {
+		switch {
+		case o.err == nil && o.result.Active && o.result.Version == 4 && o.result.Completion.Outcome == identity.CommitOutcomeCommitted:
+			committed++
+		case errors.Is(o.err, sso.ErrConflict) && !o.result.Active && !o.result.ReconciliationRequired:
+			conflicts++
+		default:
+			t.Fatal("concurrent cutover returned neither one commit nor a known conflict", o.err, o.result.Completion.Outcome)
+		}
+	}
+	if committed != 1 || conflicts != 1 {
+		t.Fatal("concurrent cutovers did not commit exactly one successor", committed, conflicts)
+	}
+	after := enabledCutoverSnapshot(t, x)
+	if after.version != "4" || after.enabledGeneration != "2" || after.generation != "2" || after.audits != before.audits+1 || after.events != before.events+1 || after.effects != before.effects+1 {
+		t.Fatal("concurrent cutovers installed more or less than one successor", after)
 	}
 }

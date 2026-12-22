@@ -3,11 +3,12 @@
 ## Unreleased
 
 - Add `ProviderCredentialsService.WithEnabledCredentialCutover` for the root
-  enabled no-overlap policy. It replaces an enabled provider's installed
-  client secret or SP signing key with no grace period, advancing provider
-  version, enabled credential generation and the re-sealed original domain
-  proof atomically with audit/outbox. Predecessor-bound starts and callbacks
-  are refused; disabled-only rotation and SAML IdP trust paths are unchanged.
+  enabled no-overlap policy, limited to an enabled OIDC provider's client
+  secret. It advances provider version, enabled credential generation and the
+  re-sealed original domain proof atomically with audit/outbox. Predecessor-
+  bound starts and callbacks are refused, so static login profiles must select
+  version+1 and generation+1. OAuth 2.0 and SAML cutover stay refused, and the
+  copy is exclusive with SAML metadata refresh.
 
 - Adapt an existing native Group directory generation to the public
   `DirectorySyncContributor` port with `ForGeneration`. Preserve original

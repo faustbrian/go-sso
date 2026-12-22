@@ -21,27 +21,53 @@ func TestEnabledCredentialCutoverRequiresAwareCopy(t *testing.T) {
 	if err != nil || aware == original || original.enabledCutover || !aware.enabledCutover {
 		t.Fatal("enabled cutover selection did not leave the original service unchanged", err)
 	}
-	enabled := sso.ProviderCredentialsRotateRequest{OverlapPolicy: sso.NewEnabledNoCredentialOverlapPolicy()}
-	disabled := sso.ProviderCredentialsRotateRequest{OverlapPolicy: sso.NewNoCredentialOverlapPolicy()}
+	enabled, disabled, zero := sso.NewEnabledNoCredentialOverlapPolicy(), sso.NewNoCredentialOverlapPolicy(), sso.CredentialOverlapPolicy{}
 	for _, c := range []struct {
-		service *ProviderCredentialsService
-		request sso.ProviderCredentialsRotateRequest
-		want    bool
+		service  *ProviderCredentialsService
+		policy   sso.CredentialOverlapPolicy
+		protocol string
+		want     bool
 	}{
-		{original, disabled, true},
-		{original, enabled, false},
-		{original, sso.ProviderCredentialsRotateRequest{}, false},
-		{aware, disabled, true},
-		{aware, enabled, true},
-		{aware, sso.ProviderCredentialsRotateRequest{}, false},
+		{original, disabled, providerProtocolOIDC, true},
+		{original, enabled, providerProtocolOIDC, false},
+		{original, zero, providerProtocolOIDC, false},
+		{aware, disabled, providerProtocolOIDC, true},
+		{aware, disabled, providerProtocolSAML, true},
+		{aware, enabled, providerProtocolOIDC, true},
+		// Only the proven OIDC client-secret cutover is selected.
+		{aware, enabled, providerProtocolOAuth2, false},
+		{aware, enabled, providerProtocolSAML, false},
+		{aware, enabled, "", false},
+		{aware, zero, providerProtocolOIDC, false},
 	} {
-		if got := c.service.admitsOverlapPolicy(c.request); got != c.want {
-			t.Fatal("overlap policy admission changed", c.service.enabledCutover, got)
+		if got := c.service.admitsOverlapPolicy(c.policy, c.protocol); got != c.want {
+			t.Fatal("overlap policy admission changed", c.service.enabledCutover, c.protocol, got)
 		}
 	}
+	// Enabled cutover and approved metadata refresh are exclusive in both orders.
+	saml := &ProviderCredentialsService{base: &ProviderService{samlValidator: func(context.Context, string, string, [][]byte) error { return nil }, samlOrigin: "https://sp.example"}}
+	approval := SAMLMetadataRefreshApproval{ProviderID: "provider", ProviderVersion: 3, SHA256: [32]byte{1}}
+	if _, err := saml.WithSAMLMetadataRefresh(approval); err != nil {
+		t.Fatal("ordinary SAML service lost metadata refresh selection", err)
+	}
+	samlAware, err := saml.WithEnabledCredentialCutover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refresh, err := samlAware.WithSAMLMetadataRefresh(approval); !errors.Is(err, sso.ErrInvalidInput) || refresh != nil {
+		t.Fatal("enabled cutover copy also selected metadata refresh", err)
+	}
+	refresh, err := saml.WithSAMLMetadataRefresh(approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := refresh.WithEnabledCredentialCutover(); !errors.Is(err, sso.ErrInvalidInput) || selected != nil {
+		t.Fatal("metadata refresh copy also selected enabled cutover", err)
+	}
+	request := sso.ProviderCredentialsRotateRequest{OverlapPolicy: enabled}
 	// An unaware service refuses the enabled selection before any I/O.
-	enabled.CommandID, enabled.ProviderID, enabled.ExpectedVersion = "01ARZ3NDEKTSV4RRFFQ69G5FAV", "provider", 3
-	if out, err := original.ProviderCredentialsRotate(context.Background(), enabled); !errors.Is(err, sso.ErrInvalidInput) || !reflect.DeepEqual(out, sso.ProviderCredentialsRotateResult{}) {
+	request.CommandID, request.ProviderID, request.ExpectedVersion = "01ARZ3NDEKTSV4RRFFQ69G5FAV", "provider", 3
+	if out, err := original.ProviderCredentialsRotate(context.Background(), request); !errors.Is(err, sso.ErrInvalidInput) || !reflect.DeepEqual(out, sso.ProviderCredentialsRotateResult{}) {
 		t.Fatal("disabled-only credential service accepted enabled cutover", err)
 	}
 }

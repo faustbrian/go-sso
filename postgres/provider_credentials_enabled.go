@@ -19,14 +19,19 @@ const providerCredentialsCutoverFenceSQL = `SELECT p.metadata_version::text,p.en
 // The original service is unchanged and keeps rejecting that policy.
 //
 // On the copy, a request carrying the enabled policy replaces the installed
-// OIDC or OAuth 2.0 client secret or SAML SP signing key of an already-enabled
-// provider with no usable predecessor or grace period. The provider version,
+// OIDC client secret of an already-enabled provider with no usable predecessor
+// or grace period. OAuth 2.0 and SAML providers are refused with
+// sso.ErrInvalidInput until their cutover is proven. The provider version,
 // credential generation, re-sealed configuration, re-sealed original domain
-// proof, audit and outbox change atomically or not at all. Sign-in starts,
-// callbacks and credential borrows bound to the predecessor version or
-// generation are refused after commit; new starts bind the successor.
-// Requests carrying the disabled policy keep their disabled-only behavior.
-// SAML IdP trust stays with pin rotation and approved metadata refresh.
+// proof, audit and outbox change atomically or not at all.
+//
+// After commit, sign-in starts, callbacks and credential borrows bound to the
+// predecessor version or generation are refused. A deployment whose static
+// login profile pins ProviderVersion and CredentialGeneration therefore has
+// every start refused until it selects the committed successor: version+1 and
+// generation+1. Select it only after a committed original or recovered result.
+// Requests carrying the disabled policy keep their disabled-only behavior, and
+// this copy cannot also select SAML metadata refresh.
 //
 // Selection performs no I/O and grants no authorization, enablement or
 // readiness. Fresh org:sso-credentials admission still applies to every call.
@@ -40,14 +45,13 @@ func (s *ProviderCredentialsService) WithEnabledCredentialCutover() (*ProviderCr
 }
 
 // admitsOverlapPolicy keeps the original disabled selection for every service
-// and accepts the enabled selection only on an explicitly aware copy, never for
-// SAML IdP trust.
-func (s *ProviderCredentialsService) admitsOverlapPolicy(r sso.ProviderCredentialsRotateRequest) bool {
-	if r.OverlapPolicy.Validate() == nil {
+// and accepts the enabled selection only on an explicitly aware copy and only
+// for the proven OIDC client-secret cutover.
+func (s *ProviderCredentialsService) admitsOverlapPolicy(policy sso.CredentialOverlapPolicy, protocol string) bool {
+	if policy.Validate() == nil {
 		return true
 	}
-	return s.enabledCutover && r.OverlapPolicy.ValidateForEnabledProvider() == nil &&
-		r.CredentialReference.Context().Purpose != sso.SAMLIDPSigningCertificatesPurpose
+	return s.enabledCutover && policy.ValidateForEnabledProvider() == nil && protocol == providerProtocolOIDC
 }
 
 func (p *ProviderCredentialsContributor) cutsOverEnabledCredential() bool {
