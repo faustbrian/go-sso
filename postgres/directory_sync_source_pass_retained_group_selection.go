@@ -23,8 +23,8 @@ func directorySourcePassRetainedScope(key directorySourcePassGeneration) organiz
 // an exact absent direct edge, or a listed or absent edge to a User the source
 // deactivated or deleted, followed by the incumbent locked child fences before
 // mutation.
-// The profile is bound into the child command ID; see
-// directorySourcePassRetainedGroupProfile.
+// directorySourcePassRetainedGroupWithdrawalProfile selects the profile, and
+// directorySourcePassGroupChildCommandID binds it into the child command ID.
 func (s *DirectoryMixedSyncService) selectDirectorySourcePassRetainedGroupEffects(ctx context.Context,
 	selection directorySourcePassPageSelection, request DirectorySourcePassAdvanceRequest, attempt *directorySourcePassAdvanceAttempt) (directorySourcePassFrontier, []sso.DirectoryDelta, error) {
 	var zero directorySourcePassFrontier
