@@ -176,7 +176,8 @@ func (p *directorySyncChild) requireRetainedReplayFence(ctx context.Context) err
 		return sso.ErrDirectoryReconciliation
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), service.scope.MaximumDuration)
+		//glippy:ignore context/no-background -- rollback must release the fence locks even after the caller cancels
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), service.scope.MaximumDuration)
 		defer cancel()
 		_ = tx.Rollback(cleanup)
 	}()
