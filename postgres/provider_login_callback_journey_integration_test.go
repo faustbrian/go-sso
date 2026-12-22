@@ -90,7 +90,11 @@ type nativeCallbackJourneyFixture struct {
 
 func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJourneyFixture {
 	t.Helper()
-	x := newProviderLoginStartFixture(t)
+	var app clock.Clock = clock.System{}
+	if mode == "app-clock-trailing" {
+		app = appClockTrailing{lag: 100 * time.Millisecond}
+	}
+	x := newProviderLoginStartFixtureOnClock(t, app)
 	const roleGrant = "native-enterprise-reader"
 	rolesSelected := mode == "role-grant"
 	jitFixture := strings.HasPrefix(mode, "jit")
@@ -111,10 +115,10 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 	} else {
 		seedNativeCallbackJourneyRecipient(t, x)
 	}
-	policy := kernel.CommandQueryPolicy{Authorization: nativeCallbackJourneyPolicy{}, Clock: clock.System{}, PolicyVersion: 1}
+	policy := kernel.CommandQueryPolicy{Authorization: nativeCallbackJourneyPolicy{}, Clock: app, PolicyVersion: 1}
 	x.config.Coordinator.AdmissionPolicy, x.config.Coordinator.QueryPolicy = &policy, &policy
 	var err error
-	x.service, err = ssopg.NewProviderLoginService(newProviderRouter(t, x.enable, 4), x.config)
+	x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, app), x.config)
 	if err != nil {
 		t.Fatal("compose native start with the exact callback service actor", err)
 	}
@@ -267,7 +271,7 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 	profile := x.config.Profiles[0]
 	completionConfig := ssopg.ProviderLoginCompletionConfig{
 		Audience: "native-enterprise-app", PolicyNamespace: "users", CSRFKey: csrf,
-		Issuer: session.IssuerConfig{Clock: clock.System{}, MaximumDuration: 3 * time.Second, LookupKey: lookup, TokenSize: 32, Cookie: cookie},
+		Issuer: session.IssuerConfig{Clock: app, MaximumDuration: 3 * time.Second, LookupKey: lookup, TokenSize: 32, Cookie: cookie},
 		Profiles: []ssopg.StaticOIDCCompletionProfile{{OrganizationID: profile.OrganizationID, ProviderID: profile.ProviderID,
 			Metadata: sso.OIDCStaticMetadataSpec{Issuer: nativeCallbackJourneyIssuer, AuthorizationEndpoint: nativeCallbackJourneyIssuer + "/authorize",
 				TokenEndpoint: nativeCallbackJourneyIssuer + "/token", JWKSURI: nativeCallbackJourneyIssuer + "/keys"},
@@ -327,7 +331,7 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		profiles[0].ProviderVersion, profiles[0].CredentialGeneration = version, generation
 		x.config.Profiles = profiles
 		var err error
-		x.service, err = ssopg.NewProviderLoginService(newProviderRouter(t, x.enable, 4), x.config)
+		x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, app), x.config)
 		if err != nil {
 			t.Fatal("recompose native start on the selected installation", err)
 		}

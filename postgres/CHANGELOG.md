@@ -22,6 +22,18 @@
   Users lane already deprovisioned, and selects the rest of the page. Missing,
   deleted and unproven members still refuse the page.
 
+- `ProviderRouter` now passes its `Clock` to the go-organization repository
+  it composes, so credential-authority observations on login are stamped and
+  judged on the same application clock as the router. Requires
+  go-organization/postgres with `Config.Clock`. With it, a `ProviderRouter`
+  login refuses the observation when the router clock leads database time by
+  more than five seconds, including with `clock.System` under drift.
+
+- `EnforcementSigninPolicy` keeps refusing trusted-device reuse. The updated
+  go-identity password owner now passes that sign-in stage to the policy
+  instead of denying it itself, so the error is now `sso.ErrInvalidInput`
+  rather than go-identity's password work error.
+
 - Adapt an existing native Group directory generation to the public
   `DirectorySyncContributor` port with `ForGeneration`. Preserve original
   service-account admission, registered child Work and source checkpoint

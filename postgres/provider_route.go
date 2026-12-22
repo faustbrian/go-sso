@@ -79,7 +79,7 @@ func NewProviderRouter(pool *database.Pool, config ProviderRouterConfig) (*Provi
 		defaults[scope] = entry.ProviderID
 	}
 	config.Defaults = nil
-	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: config.MaximumDuration})
+	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: config.MaximumDuration, Clock: config.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}

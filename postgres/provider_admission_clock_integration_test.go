@@ -22,6 +22,12 @@ type appClockAhead struct{ lag time.Duration }
 
 func (c appClockAhead) Now() time.Time { return time.Now().Add(c.lag) }
 
+// appClockTrailing is the application clock of a deployment whose database
+// clock runs lag ahead of it.
+type appClockTrailing struct{ lag time.Duration }
+
+func (c appClockTrailing) Now() time.Time { return time.Now().Add(-c.lag) }
+
 // trailingClockSessions validates the fixture's sessions on the application
 // clock app, ahead of the database clock.
 func trailingClockSessions(t *testing.T, f *orgFixture, app appClockAhead) *session.SessionService {

@@ -51,7 +51,19 @@ func enableRouteFixture(t *testing.T, x providerEnableFixture, second bool) sso.
 
 func newProviderRouter(t *testing.T, x providerEnableFixture, limit uint32, defaults ...ssopg.ProviderRouteDefault) *ssopg.ProviderRouter {
 	t.Helper()
-	router, err := ssopg.NewProviderRouter(x.f.pool, ssopg.ProviderRouterConfig{Clock: clock.System{}, Envelope: x.config.Envelope, MaximumDuration: 3 * time.Second, Lifetime: 8 * time.Second, PolicyVersion: 1, MaximumProviders: limit, Defaults: defaults})
+	return newProviderRouterWithClockLimit(t, x, clock.System{}, limit, defaults...)
+}
+
+// newProviderRouterWithClock composes the four-provider router on the
+// application clock app instead of the system clock.
+func newProviderRouterWithClock(t *testing.T, x providerEnableFixture, app clock.Clock) *ssopg.ProviderRouter {
+	t.Helper()
+	return newProviderRouterWithClockLimit(t, x, app, 4)
+}
+
+func newProviderRouterWithClockLimit(t *testing.T, x providerEnableFixture, app clock.Clock, limit uint32, defaults ...ssopg.ProviderRouteDefault) *ssopg.ProviderRouter {
+	t.Helper()
+	router, err := ssopg.NewProviderRouter(x.f.pool, ssopg.ProviderRouterConfig{Clock: app, Envelope: x.config.Envelope, MaximumDuration: 3 * time.Second, Lifetime: 8 * time.Second, PolicyVersion: 1, MaximumProviders: limit, Defaults: defaults})
 	if err != nil {
 		t.Fatal("configure trusted native routing", err)
 	}

@@ -159,6 +159,10 @@ func validEnforcementSigninIntent(intent passwordpg.PasswordSigninPolicyIntent) 
 	case passwordpg.PasswordSigninPolicyTOTP:
 		_, err := identity.ParseCommandID(intent.TOTPFactorID)
 		return err == nil && intent.EnrollmentVersion > 0 && intent.FactorAuthorityVersion > 0
+	case passwordpg.PasswordSigninPolicyTrustedDevice:
+		// Trusted-device reuse has no enforcement intent shape yet, so it stays
+		// refused as it was before the stage existed.
+		return false
 	default:
 		return false
 	}

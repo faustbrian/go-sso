@@ -38,6 +38,7 @@ func TestEnforcementSigninPolicyRejectsInvalidIntentAndUnavailableAuthority(t *t
 		{Stage: passwordpg.PasswordSigninPolicyOtherMFA, FactorAuthorityVersion: 1},
 		{Stage: passwordpg.PasswordSigninPolicyTOTP},
 		{Stage: passwordpg.PasswordSigninPolicyTOTP, TOTPFactorID: "factor", EnrollmentVersion: 1},
+		{Stage: passwordpg.PasswordSigninPolicyTrustedDevice},
 	} {
 		w := &enforcementSigninUnavailableWork{intent: intent}
 		if err := policy.CheckPasswordSignin(t.Context(), w, "tenant", "user"); err == nil || w.queries != 0 {

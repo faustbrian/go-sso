@@ -63,6 +63,15 @@ type providerLoginStartFixture struct {
 
 func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
 	t.Helper()
+	return newProviderLoginStartFixtureOnClock(t, clock.System{})
+}
+
+// newProviderLoginStartFixtureOnClock composes the login start with every
+// application clock, from the router to risk, pre-auth issuance and capability
+// custody, reading app. Provider setup before the start stays on the system
+// clock.
+func newProviderLoginStartFixtureOnClock(t *testing.T, app clock.Clock) providerLoginStartFixture {
+	t.Helper()
 	x := newProviderEnableFixtureForTenant(t, discoveryFixtureTenant,
 		riskpg.DurableCounterMigrationSource{Schema: providerLoginRiskSchema, Version: 318},
 	)
@@ -83,7 +92,7 @@ func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := kernel.CommandQueryPolicy{Authorization: providerLoginPolicy{}, Clock: clock.System{}, PolicyVersion: 1}
+	policy := kernel.CommandQueryPolicy{Authorization: providerLoginPolicy{}, Clock: app, PolicyVersion: 1}
 	coordinator := kernel.CoordinatorConfig{
 		MaximumDuration: 3 * time.Second, LeaseDuration: time.Minute,
 		CurrentFingerprintKeyVersion: 1, RetainedFingerprintKeys: map[uint32][32]byte{1: {0xa1}},
@@ -99,7 +108,7 @@ func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
 	}
 	sessionConfig := sessionpg.Config{Schema: "organization_sessions", MaximumDuration: time.Second}
 	executor, err := sessionpg.NewPreAuthIssueExecutor(x.f.pool, sessionpg.PreAuthIssueExecutorConfig{
-		Repository: sessionConfig, Coordinator: coordinator, Authorization: providerLoginPolicy{}, Clock: clock.System{},
+		Repository: sessionConfig, Coordinator: coordinator, Authorization: providerLoginPolicy{}, Clock: app,
 		ActorID: "native-sso-login", Action: "identity.sso.oidc-callback", Origin: origin, CallbackURL: callback.String(),
 		PolicyID: "native-sso-login", PolicyVersion: 1, AuditRetentionVersion: 1,
 	})
@@ -112,7 +121,7 @@ func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
 	}
 	issuer, err := session.NewPreAuthIssuer(executor, session.PreAuthIssuerConfig{
 		ActorID: "native-sso-login", Action: "identity.sso.oidc-callback", Origin: origin, CallbackURL: callback.String(),
-		PolicyID: "native-sso-login", PolicyVersion: 1, Clock: clock.System{}, MaximumDuration: 4 * time.Second,
+		PolicyID: "native-sso-login", PolicyVersion: 1, Clock: app, MaximumDuration: 4 * time.Second,
 		FlowTTL: 5 * time.Minute, LookupKey: flowKey, TokenSize: 32, Cookie: cookiePolicy,
 	})
 	if err != nil {
@@ -150,7 +159,7 @@ func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wall := func() time.Time { return time.Now().UTC() }
+	wall := func() time.Time { return app.Now().UTC() }
 	config := ssopg.ProviderLoginConfig{
 		TenantID: x.proof.TenantID, ActorID: "native-sso-login", Origin: origin, PolicyID: "native-sso-login",
 		GlobalAuthorityID: "organization-tests", ConfigurationID: "native-sso-login-v1",
@@ -161,7 +170,7 @@ func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
 			ProviderVersion: 3, CredentialGeneration: 1, MappingVersion: 1, Scopes: []string{"openid", "email"},
 		}},
 		Session: sessionConfig, FlowKeys: []session.DigestKey{flowKey},
-		Risk: providerLoginAdmission(t, x), Coordinator: coordinator, RequestKeys: requestKeys,
+		Risk: providerLoginAdmissionOnClock(t, x, app), Coordinator: coordinator, RequestKeys: requestKeys,
 		Capability: capabilitypg.IssuerConfig{
 			Crypto:   capability.ServiceConfig{Issuer: "https://identity.example.test", Signer: signer, Resolver: keys, Clock: wall, Limits: capability.DefaultLimits()},
 			Audience: "identity", CurrentReplayKeyVersion: 1, RetainedReplayKeys: map[uint32][32]byte{1: {0xa5}}, PreparationTimeout: time.Second,
@@ -175,7 +184,7 @@ func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
 		PKCEKeys: map[uint32][32]byte{1: {0xa8}}, CurrentPKCEKey: 1,
 		AuditRetentionPolicyVersion: 1, StateLifetime: 10 * time.Minute,
 	}
-	service, err := ssopg.NewProviderLoginService(newProviderRouter(t, x, 4), config)
+	service, err := ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x, app), config)
 	if err != nil {
 		t.Fatal("compose native provider login", err)
 	}
@@ -247,6 +256,11 @@ func installProviderLoginStartMigrations(t *testing.T, f *orgFixture) {
 
 func providerLoginAdmission(t *testing.T, x providerEnableFixture) risk.AuthenticationAdmissionCustodyConfig {
 	t.Helper()
+	return providerLoginAdmissionOnClock(t, x, clock.System{})
+}
+
+func providerLoginAdmissionOnClock(t *testing.T, x providerEnableFixture, app clock.Clock) risk.AuthenticationAdmissionCustodyConfig {
+	t.Helper()
 	policy, err := risk.NewPolicy(risk.PolicyConfig{Version: 1,
 		Limits: risk.VelocityLimits{MaxDimensions: 4, MaxCounters: 16, MaxWindow: time.Hour, MaxLimit: 120, KeyBytes: 64, RetryAfterMax: time.Hour},
 		Profiles: []risk.Profile{
@@ -271,7 +285,7 @@ func providerLoginAdmission(t *testing.T, x providerEnableFixture) risk.Authenti
 	if err != nil {
 		t.Fatal("construct native login durable risk counters", err)
 	}
-	wall := func() time.Time { return time.Now().UTC() }
+	wall := func() time.Time { return app.Now().UTC() }
 	coordinator, err := risk.NewCounterCoordinator(risk.CounterCoordinatorConfig{Policy: policy, Store: counters, Clock: wall, Keys: []risk.CounterDigestKey{counterKey}, Timeout: time.Second})
 	if err != nil {
 		t.Fatal("construct native login risk counter coordinator", err)
