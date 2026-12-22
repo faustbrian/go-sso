@@ -86,10 +86,51 @@ func (p *ProviderCredentialsContributor) requiresEnabledProvider() bool {
 // recovery are unchanged; the original service keeps rejecting that policy.
 // The cutover semantics are those of ProviderCredentialsService's selection.
 func (s *ProviderCredentialsBrowserService) WithEnabledCredentialCutover() (*ProviderCredentialsBrowserService, error) {
-	if s == nil || s.credentials == nil || s.credentials.base == nil || !s.credentials.browserKey || s.credentials.metadataApproval != nil {
+	if s == nil {
 		return nil, sso.ErrInvalidInput
 	}
-	selected := *s.credentials
+	selected, err := selectBrowserCutover(s.credentials)
+	if err != nil {
+		return nil, err
+	}
+	return &ProviderCredentialsBrowserService{credentials: selected}, nil
+}
+
+// WithEnabledCredentialCutover returns a copy of the original-browser OAuth 2.0
+// credential service that also accepts the enabled immediate cutover of an
+// already-enabled provider's client secret. Browser custody, authority and
+// exact key recovery are unchanged; the original copy keeps refusing it.
+func (s *ProviderCredentialsOAuth2BrowserService) WithEnabledCredentialCutover() (*ProviderCredentialsOAuth2BrowserService, error) {
+	if s == nil {
+		return nil, sso.ErrInvalidInput
+	}
+	selected, err := selectBrowserCutover(s.credentials)
+	if err != nil {
+		return nil, err
+	}
+	return &ProviderCredentialsOAuth2BrowserService{credentials: selected}, nil
+}
+
+// WithEnabledCredentialCutover returns a copy of the original-browser SAML SP
+// signing credential service that also accepts the enabled immediate cutover
+// of an already-enabled provider's SP signing key. IdP trust is never cut over;
+// browser custody, authority and exact key recovery are unchanged.
+func (s *ProviderCredentialsSAMLBrowserService) WithEnabledCredentialCutover() (*ProviderCredentialsSAMLBrowserService, error) {
+	if s == nil {
+		return nil, sso.ErrInvalidInput
+	}
+	selected, err := selectBrowserCutover(s.credentials)
+	if err != nil {
+		return nil, err
+	}
+	return &ProviderCredentialsSAMLBrowserService{credentials: selected}, nil
+}
+
+func selectBrowserCutover(c *ProviderCredentialsService) (*ProviderCredentialsService, error) {
+	if c == nil || c.base == nil || !c.browserKey || c.metadataApproval != nil {
+		return nil, sso.ErrInvalidInput
+	}
+	selected := *c
 	selected.enabledCutover = true
-	return &ProviderCredentialsBrowserService{credentials: &selected}, nil
+	return &selected, nil
 }

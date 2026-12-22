@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `WithEnabledCredentialCutover` to the OAuth 2.0 and SAML original-browser
+  credential services so their routes can select the enabled immediate cutover.
+  The ordinary browser services keep refusing the enabled policy.
+
 - Extend enabled immediate credential cutover to OAuth 2.0 client secrets and
   SAML SP signing keys. Predecessor-bound callbacks and starts are refused, the
   successor selection signs in with the new credential, and SAML IdP trust

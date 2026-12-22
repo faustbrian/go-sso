@@ -150,3 +150,34 @@ func TestEnabledCredentialCutoverBrowserSelectionIsExplicit(t *testing.T) {
 		t.Fatal("aware browser copy accepted a non-OIDC reference", err)
 	}
 }
+
+func TestEnabledCredentialCutoverProtocolBrowserSelectionIsExplicit(t *testing.T) {
+	browser := &ProviderCredentialsService{base: &ProviderService{}, browserKey: true}
+	for _, invalid := range []*ProviderCredentialsService{nil, {}, {base: &ProviderService{}}} {
+		if selected, err := (&ProviderCredentialsOAuth2BrowserService{credentials: invalid}).WithEnabledCredentialCutover(); !errors.Is(err, sso.ErrInvalidInput) || selected != nil {
+			t.Fatal("non-browser OAuth2 service selected cutover", err)
+		}
+		if selected, err := (&ProviderCredentialsSAMLBrowserService{credentials: invalid}).WithEnabledCredentialCutover(); !errors.Is(err, sso.ErrInvalidInput) || selected != nil {
+			t.Fatal("non-browser SAML service selected cutover", err)
+		}
+	}
+	oauth2 := &ProviderCredentialsOAuth2BrowserService{credentials: browser}
+	awareOAuth2, err := oauth2.WithEnabledCredentialCutover()
+	if err != nil || !awareOAuth2.credentials.enabledCutover || oauth2.credentials.enabledCutover {
+		t.Fatal("OAuth2 browser cutover changed the original service", err)
+	}
+	saml := &ProviderCredentialsSAMLBrowserService{credentials: browser}
+	awareSAML, err := saml.WithEnabledCredentialCutover()
+	if err != nil || !awareSAML.credentials.enabledCutover || saml.credentials.enabledCutover {
+		t.Fatal("SAML browser cutover changed the original service", err)
+	}
+	// The protocol routes keep refusing foreign references before any I/O.
+	enabled := sso.NewEnabledNoCredentialOverlapPolicy()
+	request := ProviderCredentialsBrowserRequest{ProviderID: "provider", ExpectedVersion: 3, OverlapPolicy: enabled}
+	if out, err := awareOAuth2.ProviderCredentialsRotate(context.Background(), request); !errors.Is(err, sso.ErrInvalidInput) || out.Active {
+		t.Fatal("aware OAuth2 browser copy accepted a non-OAuth2 reference", err)
+	}
+	if out, err := awareSAML.ProviderCredentialsRotate(context.Background(), request); !errors.Is(err, sso.ErrInvalidInput) || out.Active {
+		t.Fatal("aware SAML browser copy accepted a non-signer reference", err)
+	}
+}
