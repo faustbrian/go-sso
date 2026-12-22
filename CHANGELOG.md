@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the storage-neutral `identity.sso.break-glass.issue` contract:
+  `BreakGlassIssueRequest`, `BreakGlassIssueResult`, the reveal-once
+  `BreakGlassCredential` and `ValidateBreakGlassReason`. The grant lifetime
+  stays adapter-owned.
+
 - Add the storage-neutral `identity.sso.enforcement.update` contract,
   `EnforcementUpdateRequest` and `EnforcementUpdateResult`. Required mode needs
   one provider and one canonical domain; disabled mode accepts neither.
