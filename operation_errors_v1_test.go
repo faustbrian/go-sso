@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func TestV1UnavailableVariantsKeepBoundedRetryGuidance(t *testing.T) {
 
 // v1ServiceErrorsSHA256 pins the vendored v1 contract slice. Changing the
 // slice requires rerunning scripts/generate-v1-errors.rb and this constant.
-const v1ServiceErrorsSHA256 = "e159506a3544880ef9e9d5018a6953326741a74d21b4c73f3039692c67d0da0e"
+const v1ServiceErrorsSHA256 = "f3d14abd5f727fd6d622a57f725ccc3e6cfbf3eda1e3ab1d0c9f8fb03c0e3f58"
 
 func TestV1OperationErrorsMatchVendoredContract(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "v1", "sso-service-errors.json"))
@@ -105,6 +106,11 @@ func TestV1OperationErrorsMatchVendoredContract(t *testing.T) {
 		t.Fatal("operation_errors_v1.go was not generated from the pinned slice")
 	}
 	var slice struct {
+		Provenance struct {
+			Upstream       string `json:"upstream"`
+			UpstreamSHA256 string `json:"upstream_sha256"`
+			Extraction     string `json:"extraction"`
+		}
 		Operations []struct {
 			ID     string
 			Errors struct {
@@ -123,14 +129,30 @@ func TestV1OperationErrorsMatchVendoredContract(t *testing.T) {
 		"unavailable": ErrUnavailable, "unknown_completion": errUnknownCompletion,
 	}
 	var want []string
+	var wantFields [][]string
 	for _, op := range slice.Operations {
 		for _, v := range op.Errors.Variants {
 			kind := v.Identity[strings.LastIndex(v.Identity, ".")+1:]
 			if _, ok := classes[kind]; !ok || !strings.HasPrefix(v.Identity, op.ID+".") {
 				t.Fatalf("vendored variant %q has no known kind or another operation", v.Identity)
 			}
+			names := []string{}
+			for _, f := range v.Fields {
+				names = append(names, f.Name)
+			}
+			expected := []string{}
+			if kind == "unavailable" {
+				expected = []string{"RetryAfter"}
+			}
+			if !slices.Equal(names, expected) {
+				t.Fatalf("vendored variant %q has fields %v, want %v", v.Identity, names, expected)
+			}
 			want = append(want, v.Type+" "+v.Identity+" "+kind)
+			wantFields = append(wantFields, names)
 		}
+	}
+	if len(slice.Provenance.UpstreamSHA256) != 64 || slice.Provenance.Upstream == "" || slice.Provenance.Extraction == "" {
+		t.Fatal("vendored slice lost its upstream provenance")
 	}
 	if len(want) != len(v1OperationErrorVariants) {
 		t.Fatalf("vendored %d variants, generated %d", len(want), len(v1OperationErrorVariants))
@@ -139,6 +161,17 @@ func TestV1OperationErrorsMatchVendoredContract(t *testing.T) {
 		got := reflect.TypeOf(row.variant).Name() + " " + row.identity + " " + row.kind
 		if got != want[i] || row.variant.Error() != row.identity {
 			t.Fatalf("generated %q, vendored %q", got, want[i])
+		}
+		typ := reflect.TypeOf(row.variant)
+		fields := []string{}
+		for i := range typ.NumField() {
+			fields = append(fields, typ.Field(i).Name)
+		}
+		if !slices.Equal(fields, wantFields[i]) || typ.Kind() != reflect.Struct {
+			t.Fatalf("%s generated fields %v, vendored %v", row.identity, fields, wantFields[i])
+		}
+		if len(fields) == 1 && typ.Field(0).Type != reflect.TypeFor[time.Duration]() {
+			t.Fatalf("%s RetryAfter is not a time.Duration", row.identity)
 		}
 		class, ok := row.variant.(errorClass)
 		if !ok || class.ssoErrorClass() != classes[row.kind] {

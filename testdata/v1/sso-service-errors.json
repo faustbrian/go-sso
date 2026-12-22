@@ -946,5 +946,10 @@
    "method": "SigninStart"
   }
  ],
+ "provenance": {
+  "extraction": "operations whose method.interface is go:sso:Service, sorted by id; for each, id, method.name and the definition of the type <id>.errors.v1; written as sorted-key JSON with one-space indent, ASCII-escaped, trailing newline",
+  "upstream": "identity-platform v1 PUBLIC_CONTRACTS.json",
+  "upstream_sha256": "bf89e92a52c80349258667a0d3080f0ac03827ea71ecb861623f47c8339ad71c"
+ },
  "source": "PUBLIC_CONTRACTS.json v1 (sso Service operation errors subset)"
 }
