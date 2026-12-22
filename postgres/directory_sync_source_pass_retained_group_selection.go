@@ -216,7 +216,7 @@ func (p *directorySyncChild) retainedInactiveUserWithdrawal(member scimorganizat
 		directorySourcePassRetainedInactiveUserWithdrawal, directorySourcePassRetainedAbsentInactiveUserWithdrawal)
 }
 
-func (p *directorySyncChild) retainedChildProfile(member scimorganization.DirectoryMembershipIntent, roleID string, profiles ...string) (directoryInactiveUserWithdrawal, error) {
+func (p *directorySyncChild) retainedChildProfile(member scimorganization.DirectoryMembershipIntent, roleID organization.ID, profiles ...string) (directoryInactiveUserWithdrawal, error) {
 	hold := p.sourcePassHold
 	if hold == nil || hold.originalVersion == 0 {
 		return directoryNoInactiveUserWithdrawal, sso.ErrDirectoryReconciliation
