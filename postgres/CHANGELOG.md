@@ -18,6 +18,11 @@
   copy is exclusive with SAML metadata refresh.
 
 - A directory source pass no longer stalls on a Group that still lists a User
+  the source deleted. The positive Groups lane skips a tombstoned member like
+  an inactive one, with no add. A member whose tombstone expired is unknown and
+  still refuses the page.
+
+- A directory source pass no longer stalls on a Group that still lists a User
   the source deactivated. The positive Groups lane skips that member, which the
   Users lane already deprovisioned, and selects the rest of the page. Missing,
   deleted and unproven members still refuse the page.

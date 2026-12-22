@@ -68,63 +68,77 @@ func TestDirectorySourcePassGroupSelectionRejectsIncompleteUnmappedAndNestedPage
 	}
 }
 
-func TestDirectorySourcePassGroupSelectionRefusesDeletedAndUnlinkedMembers(t *testing.T) {
-	for _, name := range []string{"deleted-user", "unlinked-user", "inactive-unlinked"} {
+// Once a deleted User's tombstone expires, the Group's reference no longer
+// resolves to a User: that member is unknown, not deleted, and still refuses.
+func TestDirectorySourcePassGroupSelectionRefusesExpiredAndUnlinkedMembers(t *testing.T) {
+	for _, name := range []string{"expired-tombstone", "unlinked-user", "inactive-unlinked", "deleted-unlinked"} {
 		t.Run(name, func(t *testing.T) {
 			worker, key, page, users := directorySourcePassGroupSelectionCase(t)
 			switch name {
-			case "deleted-user":
-				users.Users[1].State = scimpostgres.DirectoryMembershipUserDeleted
+			case "expired-tombstone":
+				users.Users = users.Users[:1]
 			case "unlinked-user":
 				users.Users[1].UserID = ""
 			case "inactive-unlinked":
 				users.Users[1].UserID = ""
 				users.Users[1].State = scimpostgres.DirectoryMembershipUserInactive
+			case "deleted-unlinked":
+				users.Users[1].UserID = ""
+				users.Users[1].State = scimpostgres.DirectoryMembershipUserDeleted
 			}
 			mapped, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
 			if !errors.Is(err, sso.ErrDirectoryReconciliation) || !reflect.DeepEqual(mapped, scimorganization.DirectoryMixedBatch{}) {
-				t.Fatal("a deleted or unlinked member did not refuse the page", err)
+				t.Fatal("an expired or unlinked member did not refuse the page", err)
 			}
 		})
 	}
 }
 
-// A source keeps deactivated Users in their Groups. The same inactive User in
-// two Groups, listed before and after active members, contributes nothing and
-// leaves every other child exactly as if it were absent.
-func TestDirectorySourcePassGroupSelectionSkipsInactiveMembers(t *testing.T) {
-	worker, key, page, users := directorySourcePassGroupSelectionCase(t)
-	baseline, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// inactive-user: the ordinary Group's only member is inactive, so only the
-	// role Group's child remains, unchanged.
-	ordinary := users
-	ordinary.Users = append([]scimpostgres.DirectoryUserInventoryEntry(nil), users.Users...)
-	ordinary.Users[1].State = scimpostgres.DirectoryMembershipUserInactive
-	roleOnly, err := worker.mapDirectorySourcePassGroupPage(key, page, ordinary, 4)
-	if err != nil || len(roleOnly.Children) != 1 || len(roleOnly.Source.Deltas) != 1 ||
-		!reflect.DeepEqual(roleOnly.Children[0], baseline.Children[0]) || !reflect.DeepEqual(roleOnly.Source.Deltas[0], baseline.Source.Deltas[0]) {
-		t.Fatal("an inactive ordinary member did not leave only the role Group's child", err)
-	}
-	if _, ok := roleOnly.Children[0].Role(); !ok {
-		t.Fatal("the remaining child is not the role Group's")
-	}
-	users.Users = append(users.Users, scimpostgres.DirectoryUserInventoryEntry{ResourceID: "native-c", UserID: identity.UserID("local-c"), State: scimpostgres.DirectoryMembershipUserInactive})
-	inactive := scimpostgres.DirectoryGroupMemberReference{Type: "User", ResourceID: "native-c"}
-	page.Groups[0].Members = []scimpostgres.DirectoryGroupMemberReference{page.Groups[0].Members[0], inactive}
-	page.Groups[1].Members = []scimpostgres.DirectoryGroupMemberReference{inactive, page.Groups[1].Members[0]}
-	mapped, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
-	if err != nil || !reflect.DeepEqual(mapped, baseline) {
-		t.Fatal("an inactive member changed the selected children or refused the page", err)
-	}
-	for i := range users.Users[:2] {
-		users.Users[i].State = scimpostgres.DirectoryMembershipUserInactive
-	}
-	none, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
-	if err != nil || none.Source.Deltas != nil || none.Children != nil {
-		t.Fatal("an all-inactive page did not select nothing", err)
+// A source keeps deactivated Users in their Groups, and go-scim's User DELETE
+// leaves deleted Users' references there too. The same such User in two Groups,
+// listed before and after active members, contributes nothing and leaves every
+// other child exactly as if it were absent.
+func TestDirectorySourcePassGroupSelectionSkipsInactiveAndDeletedMembers(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state scimpostgres.DirectoryUserMembershipState
+	}{{"inactive", scimpostgres.DirectoryMembershipUserInactive}, {"deleted", scimpostgres.DirectoryMembershipUserDeleted}} {
+		state := tc.state
+		t.Run(tc.name, func(t *testing.T) {
+			worker, key, page, users := directorySourcePassGroupSelectionCase(t)
+			baseline, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The ordinary Group's only member is skipped, so only the role
+			// Group's child remains, unchanged.
+			ordinary := users
+			ordinary.Users = append([]scimpostgres.DirectoryUserInventoryEntry(nil), users.Users...)
+			ordinary.Users[1].State = state
+			roleOnly, err := worker.mapDirectorySourcePassGroupPage(key, page, ordinary, 4)
+			if err != nil || len(roleOnly.Children) != 1 || len(roleOnly.Source.Deltas) != 1 ||
+				!reflect.DeepEqual(roleOnly.Children[0], baseline.Children[0]) || !reflect.DeepEqual(roleOnly.Source.Deltas[0], baseline.Source.Deltas[0]) {
+				t.Fatal("a skipped ordinary member did not leave only the role Group's child", err)
+			}
+			if _, ok := roleOnly.Children[0].Role(); !ok {
+				t.Fatal("the remaining child is not the role Group's")
+			}
+			users.Users = append(users.Users, scimpostgres.DirectoryUserInventoryEntry{ResourceID: "native-c", UserID: identity.UserID("local-c"), State: state})
+			skipped := scimpostgres.DirectoryGroupMemberReference{Type: "User", ResourceID: "native-c"}
+			page.Groups[0].Members = []scimpostgres.DirectoryGroupMemberReference{page.Groups[0].Members[0], skipped}
+			page.Groups[1].Members = []scimpostgres.DirectoryGroupMemberReference{skipped, page.Groups[1].Members[0]}
+			mapped, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
+			if err != nil || !reflect.DeepEqual(mapped, baseline) {
+				t.Fatal("a skipped member changed the selected children or refused the page", err)
+			}
+			for i := range users.Users[:2] {
+				users.Users[i].State = state
+			}
+			none, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
+			if err != nil || none.Source.Deltas != nil || none.Children != nil {
+				t.Fatal("a page of only skipped members did not select nothing", err)
+			}
+		})
 	}
 }
 

@@ -181,11 +181,13 @@ func (s *DirectoryMixedSyncService) mapDirectorySourcePassGroupPage(key director
 			if !found || user.UserID == "" {
 				return zero, sso.ErrDirectoryReconciliation
 			}
-			// A source that deactivates a User usually keeps it in its Groups.
-			// The Users lane already deprovisions that User, so the edge earns
-			// no positive add; refusing it would stall the page on every retry.
-			// Missing, deleted and unproven members are still refused.
-			if user.State == scimpostgres.DirectoryMembershipUserInactive {
+			// A source that deactivates a User usually keeps it in its Groups,
+			// and go-scim's User DELETE leaves a tombstoned User's references.
+			// The Users lane deprovisions both, so the edge earns no positive
+			// add; refusing it would stall the page on every retry. A member
+			// whose tombstone expired is not found and is still refused, as
+			// are unproven members.
+			if user.State == scimpostgres.DirectoryMembershipUserInactive || user.State == scimpostgres.DirectoryMembershipUserDeleted {
 				continue
 			}
 			if user.State != scimpostgres.DirectoryMembershipUserActive {
