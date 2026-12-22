@@ -143,6 +143,11 @@ func (p *directorySyncChild) settle(ctx context.Context, result sso.DirectoryApp
 	if err != nil {
 		return sso.ErrDirectoryReconciliation
 	}
+	if p.canReplayRetainedGroupResult(result) {
+		// Exact recovered receipt custody, not the latest checkpoint, proves
+		// this original result. Do not write an older successor over a later one.
+		return nil
+	}
 	var committed int
 	for _, receipt := range result.ChildOutcomes {
 		if receipt.Outcome == identity.CommitOutcomeCommitted {

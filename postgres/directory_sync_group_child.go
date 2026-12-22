@@ -35,6 +35,7 @@ type directorySyncChild struct {
 	recordOwnerSuccessor  bool
 	activeRoleWithdrawal  bool
 	activeGroupWithdrawal bool
+	recoveredGroupReceipt *directoryRecoveredGroupReceipt
 }
 
 func (p *directorySyncChild) Descriptor() kernel.ContributorDescriptor {
@@ -106,6 +107,7 @@ func (p *directorySyncChild) executeOriginalAfter(ctx context.Context, beforeNew
 	reclaim := err == nil && !observed.Absent && current && p.sourcePassHold != nil && len(p.pendingOriginal) != 0 &&
 		observed.Record.Outcome == identity.CommitOutcomeInProgress && observed.Record.Feature != nil &&
 		*observed.Record.Feature == p.operation()
+	var recovered bool
 	if observed.Absent || reclaim {
 		if !current {
 			return receipt, true, nil
@@ -129,6 +131,7 @@ func (p *directorySyncChild) executeOriginalAfter(ctx context.Context, beforeNew
 			return receipt, false, sso.ErrForbidden
 		}
 		receipt, err = coordinator.RecoverFeatureCommand(ctx, query, caller)
+		recovered = err == nil
 	}
 	if err != nil && receipt.Binding.CommandID == "" {
 		return sso.Completion{}, false, providerError(ctx, err)
@@ -138,6 +141,9 @@ func (p *directorySyncChild) executeOriginalAfter(ctx context.Context, beforeNew
 	}
 	switch receipt.Outcome {
 	case identity.CommitOutcomeCommitted:
+		if recovered {
+			p.retainRecoveredGroupReceipt(receipt)
+		}
 		return receipt, false, providerError(ctx, err)
 	case identity.CommitOutcomeNotCommitted:
 		if len(p.batch.Deltas) == 1 && err != nil {

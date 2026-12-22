@@ -76,6 +76,7 @@ type DirectoryGroupSyncService struct {
 	applyAction            authorization.Action
 	memberSourceProvenance bool
 	targetedGroupPreview   bool
+	retainedGroupReplay    bool
 }
 
 // WithTargetedGroupPreview derives an independent Group service whose paged
@@ -274,6 +275,11 @@ func (s *DirectoryGroupSyncService) apply(ctx context.Context, generation identi
 	if s == nil || s.pool == nil || ctx == nil {
 		return out, sso.ErrInvalidInput
 	}
+	if s.retainedGroupReplay {
+		if err := validateRetainedGroupReplayBatch(batch); err != nil {
+			return out, err
+		}
+	}
 	if _, err := identity.ParseCommandID(string(generation)); err != nil {
 		return out, sso.ErrInvalidInput
 	}
@@ -352,7 +358,11 @@ func (e *nativeDirectoryEdgeExecutor) ExecuteMappedDirectoryMemberships(ctx cont
 		if err != nil {
 			return sso.Completion{}, false, err
 		}
-		return child.executeOriginal(ctx)
+		receipt, absent, err := child.executeOriginal(ctx)
+		if err == nil && len(mapped.Memberships) == 1 {
+			batch.recoveredGroupReceipt = child.recoveredGroupReceipt
+		}
+		return receipt, absent, err
 	})
 	e.stoppedPrefix = stopped
 	return receipts, err

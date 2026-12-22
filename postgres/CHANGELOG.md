@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add `DirectoryGroupSyncService.ForGenerationWithRetainedGroupReplay` so an
+  original single Group membership batch can replay its exact recovered
+  committed result after a later batch advanced the same running generation.
+  The result comes from the original receipt, never the latest checkpoint, and
+  replay advances nothing. Pending, canceled and foreign generations and
+  multi-child, User and role batches are refused; ordinary replay is unchanged.
+
 - Add `ProviderCredentialsService.WithEnabledCredentialCutover` for the root
   enabled no-overlap policy, limited to an enabled OIDC provider's client
   secret. It advances provider version, enabled credential generation and the
