@@ -68,6 +68,66 @@ func TestDirectorySourcePassGroupSelectionRejectsIncompleteUnmappedAndNestedPage
 	}
 }
 
+func TestDirectorySourcePassGroupSelectionRefusesDeletedAndUnlinkedMembers(t *testing.T) {
+	for _, name := range []string{"deleted-user", "unlinked-user", "inactive-unlinked"} {
+		t.Run(name, func(t *testing.T) {
+			worker, key, page, users := directorySourcePassGroupSelectionCase(t)
+			switch name {
+			case "deleted-user":
+				users.Users[1].State = scimpostgres.DirectoryMembershipUserDeleted
+			case "unlinked-user":
+				users.Users[1].UserID = ""
+			case "inactive-unlinked":
+				users.Users[1].UserID = ""
+				users.Users[1].State = scimpostgres.DirectoryMembershipUserInactive
+			}
+			mapped, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
+			if !errors.Is(err, sso.ErrDirectoryReconciliation) || !reflect.DeepEqual(mapped, scimorganization.DirectoryMixedBatch{}) {
+				t.Fatal("a deleted or unlinked member did not refuse the page", err)
+			}
+		})
+	}
+}
+
+// A source keeps deactivated Users in their Groups. The same inactive User in
+// two Groups, listed before and after active members, contributes nothing and
+// leaves every other child exactly as if it were absent.
+func TestDirectorySourcePassGroupSelectionSkipsInactiveMembers(t *testing.T) {
+	worker, key, page, users := directorySourcePassGroupSelectionCase(t)
+	baseline, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// inactive-user: the ordinary Group's only member is inactive, so only the
+	// role Group's child remains, unchanged.
+	ordinary := users
+	ordinary.Users = append([]scimpostgres.DirectoryUserInventoryEntry(nil), users.Users...)
+	ordinary.Users[1].State = scimpostgres.DirectoryMembershipUserInactive
+	roleOnly, err := worker.mapDirectorySourcePassGroupPage(key, page, ordinary, 4)
+	if err != nil || len(roleOnly.Children) != 1 || len(roleOnly.Source.Deltas) != 1 ||
+		!reflect.DeepEqual(roleOnly.Children[0], baseline.Children[0]) || !reflect.DeepEqual(roleOnly.Source.Deltas[0], baseline.Source.Deltas[0]) {
+		t.Fatal("an inactive ordinary member did not leave only the role Group's child", err)
+	}
+	if _, ok := roleOnly.Children[0].Role(); !ok {
+		t.Fatal("the remaining child is not the role Group's")
+	}
+	users.Users = append(users.Users, scimpostgres.DirectoryUserInventoryEntry{ResourceID: "native-c", UserID: identity.UserID("local-c"), State: scimpostgres.DirectoryMembershipUserInactive})
+	inactive := scimpostgres.DirectoryGroupMemberReference{Type: "User", ResourceID: "native-c"}
+	page.Groups[0].Members = []scimpostgres.DirectoryGroupMemberReference{page.Groups[0].Members[0], inactive}
+	page.Groups[1].Members = []scimpostgres.DirectoryGroupMemberReference{inactive, page.Groups[1].Members[0]}
+	mapped, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
+	if err != nil || !reflect.DeepEqual(mapped, baseline) {
+		t.Fatal("an inactive member changed the selected children or refused the page", err)
+	}
+	for i := range users.Users[:2] {
+		users.Users[i].State = scimpostgres.DirectoryMembershipUserInactive
+	}
+	none, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 4)
+	if err != nil || none.Source.Deltas != nil || none.Children != nil {
+		t.Fatal("an all-inactive page did not select nothing", err)
+	}
+}
+
 func TestDirectorySourcePassGroupSelectionRequiresExactLocalAttribution(t *testing.T) {
 	worker, key, page, users := directorySourcePassGroupSelectionCase(t)
 	mapped, err := worker.mapDirectorySourcePassGroupPage(key, page, users, 2)

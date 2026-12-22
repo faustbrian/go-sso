@@ -184,34 +184,6 @@
       "count": 1
     },
     {
-      "rule_id": "unused-identifier",
-      "path": "directory_sync_source_pass_settle_transaction.go",
-      "message_key": "unused-identifier",
-      "source_fingerprint": "13865f49331f9245aee17339e98c1a64458eded117b8321954ec8badebdab72f",
-      "count": 1
-    },
-    {
-      "rule_id": "unused-identifier",
-      "path": "directory_sync_source_pass_settle_transaction.go",
-      "message_key": "unused-identifier",
-      "source_fingerprint": "13b712a3a94bf909ef09277ccd8942e371e98c831b5ec0fcd6b721cea8270b72",
-      "count": 1
-    },
-    {
-      "rule_id": "unused-identifier",
-      "path": "directory_sync_source_pass_settle_transaction.go",
-      "message_key": "unused-identifier",
-      "source_fingerprint": "d229106344acbcd439c8d5330438551d8e9476385afb9474dc099ebd36b60235",
-      "count": 1
-    },
-    {
-      "rule_id": "unused-identifier",
-      "path": "directory_sync_source_pass_settle_transaction.go",
-      "message_key": "unused-identifier",
-      "source_fingerprint": "ec4b991d078be3f5678de812a0669bca3a4e64dfaa19e63a2fa9687d91f01a44",
-      "count": 1
-    },
-    {
       "rule_id": "missing-enum-switch-case",
       "path": "directory_sync_source_pass_settlement_codec.go",
       "message_key": "missing-cases",

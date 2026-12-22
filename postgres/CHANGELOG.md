@@ -17,6 +17,11 @@
   version+1 and generation+1. OAuth 2.0 and SAML cutover stay refused, and the
   copy is exclusive with SAML metadata refresh.
 
+- A directory source pass no longer stalls on a Group that still lists a User
+  the source deactivated. The positive Groups lane skips that member, which the
+  Users lane already deprovisioned, and selects the rest of the page. Missing,
+  deleted and unproven members still refuse the page.
+
 - Adapt an existing native Group directory generation to the public
   `DirectorySyncContributor` port with `ForGeneration`. Preserve original
   service-account admission, registered child Work and source checkpoint

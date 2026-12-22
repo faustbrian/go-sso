@@ -178,7 +178,17 @@ func (s *DirectoryMixedSyncService) mapDirectorySourcePassGroupPage(key director
 		}
 		for _, reference := range group.Members {
 			user, found := byID[reference.ResourceID]
-			if !found || user.State != scimpostgres.DirectoryMembershipUserActive || user.UserID == "" {
+			if !found || user.UserID == "" {
+				return zero, sso.ErrDirectoryReconciliation
+			}
+			// A source that deactivates a User usually keeps it in its Groups.
+			// The Users lane already deprovisions that User, so the edge earns
+			// no positive add; refusing it would stall the page on every retry.
+			// Missing, deleted and unproven members are still refused.
+			if user.State == scimpostgres.DirectoryMembershipUserInactive {
+				continue
+			}
+			if user.State != scimpostgres.DirectoryMembershipUserActive {
 				return zero, sso.ErrDirectoryReconciliation
 			}
 			candidate := scimorganization.DirectoryMembershipIntent{GroupID: group.ResourceID, MemberID: reference.ResourceID, UserID: user.UserID, Action: sso.DirectoryMembershipAdd}
