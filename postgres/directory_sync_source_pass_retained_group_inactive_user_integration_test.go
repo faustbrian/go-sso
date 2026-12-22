@@ -245,8 +245,22 @@ func deprovisionListedGroupMember(t *testing.T, j directoryMixedJourney, target 
 		copied, err := f.pool.Raw().Exec(f.ctx, `INSERT INTO organization.`+table+`
  SELECT (jsonb_populate_record(NULL::organization.`+table+`, to_jsonb(g)||jsonb_build_object('connection_id',$2::text))).*
  FROM organization.`+table+` g WHERE user_id=$1 AND connection_id<>$2`+filter, target, preservingConnection)
-		if err != nil || table == "directory_membership_grants" && copied.RowsAffected() != 1 {
+		if err != nil {
 			t.Fatal("preserve the member through another directory contribution", table, err)
+		}
+		// Each copy must exist, or the other-connection comparison tests nothing.
+		// Only users[0] is listed by the role-bearing Group.
+		var roles int64
+		if target == j.users[0] {
+			roles = 1
+		}
+		want := map[string]bool{
+			"directory_membership_grants": copied.RowsAffected() == 1,
+			"directory_team_grants":       copied.RowsAffected() >= 1,
+			"directory_team_role_grants":  copied.RowsAffected() == roles,
+		}[table]
+		if !want {
+			t.Fatal("the other connection's preserved contribution was not created", table, copied.RowsAffected())
 		}
 	}
 	current, err := x.native.Execute(f.ctx, scim.Request{Operation: scim.UserGet, Credential: x.bearer, ResourceID: target})
