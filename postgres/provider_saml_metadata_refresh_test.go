@@ -172,7 +172,7 @@ func TestSAMLMetadataRefreshRewrapsIdenticalProofWithoutRenewal(t *testing.T) {
 	}
 	wire, _ := sealed.MarshalBinary()
 	base := &ProviderService{config: ProviderServiceConfig{Envelope: payload.Envelope, KeyReference: payload.KeyReference}}
-	refreshed, err := rewrapSAMLRefreshProof(t.Context(), base, binding, wire)
+	refreshed, err := rewrapEnablementProof(t.Context(), base, providerProtocolSAML, binding, wire)
 	if err != nil {
 		t.Fatal("active-provider proof could not follow exact metadata successor", err)
 	}
@@ -199,7 +199,7 @@ func TestSAMLMetadataRefreshRewrapsIdenticalProofWithoutRenewal(t *testing.T) {
 			case "provider":
 				changed.ProviderID = "other"
 			}
-			if out, err := rewrapSAMLRefreshProof(t.Context(), base, changed, wire); err == nil || len(out) != 0 {
+			if out, err := rewrapEnablementProof(t.Context(), base, providerProtocolSAML, changed, wire); err == nil || len(out) != 0 {
 				t.Fatal("foreign or stale proof became installable", err)
 			}
 		})

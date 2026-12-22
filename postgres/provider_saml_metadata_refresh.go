@@ -271,7 +271,7 @@ func (p *ProviderCredentialsContributor) prepareSAMLMetadataRefresh(ctx context.
 	if err != nil {
 		return providerError(ctx, err)
 	}
-	proof, err := rewrapSAMLRefreshProof(ctx, base, binding, originalProof)
+	proof, err := rewrapEnablementProof(ctx, base, providerProtocolSAML, binding, originalProof)
 	if err != nil {
 		return err
 	}
@@ -284,11 +284,13 @@ func (p *ProviderCredentialsContributor) prepareSAMLMetadataRefresh(ctx context.
 	return nil
 }
 
-func rewrapSAMLRefreshProof(ctx context.Context, base *ProviderService, binding sso.CredentialReferenceContext, wire []byte) ([]byte, error) {
+// rewrapEnablementProof re-seals the exact original domain proof of an enabled
+// provider for its successor version, so the version-bound proof stays readable.
+func rewrapEnablementProof(ctx context.Context, base *ProviderService, protocol string, binding sso.CredentialReferenceContext, wire []byte) ([]byte, error) {
 	if base == nil || base.config.Envelope == nil || len(wire) == 0 || len(wire) > providerEnableProofMaximumBytes || binding.ProviderVersion == 0 || binding.ProviderVersion == math.MaxUint64 {
 		return nil, sso.ErrInvalidInput
 	}
-	oldAAD, err := providerProofContext(providerProtocolSAML, binding.TenantID, binding.OrganizationID, binding.ProviderID, binding.ProviderVersion)
+	oldAAD, err := providerProofContext(protocol, binding.TenantID, binding.OrganizationID, binding.ProviderID, binding.ProviderVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +311,7 @@ func rewrapSAMLRefreshProof(ctx context.Context, base *ProviderService, binding 
 	if err != nil || !bytes.Equal(plain, canonical) || string(proof.TenantID) != binding.TenantID || string(proof.OrganizationID) != binding.OrganizationID {
 		return nil, sso.ErrUnavailable
 	}
-	newAAD, err := providerProofContext(providerProtocolSAML, binding.TenantID, binding.OrganizationID, binding.ProviderID, binding.ProviderVersion+1)
+	newAAD, err := providerProofContext(protocol, binding.TenantID, binding.OrganizationID, binding.ProviderID, binding.ProviderVersion+1)
 	if err != nil {
 		return nil, err
 	}

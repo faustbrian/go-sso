@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +81,11 @@ type nativeCallbackJourneyFixture struct {
 	idToken          string
 	newAttempt       func(*testing.T, string, *bool, time.Time) ssopg.ProviderLoginCallbackRequest
 	linkBrowser      ssopg.ProviderLinkBrowser
+	// acceptSecret replaces the only client secret the provider accepts.
+	acceptSecret func([]byte)
+	// reselect recomposes start and plain completion on another trusted
+	// installation selection; later newAttempt calls start through it.
+	reselect func(*testing.T, uint64, uint64) *ssopg.ProviderLoginCompletionService
 }
 
 func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJourneyFixture {
@@ -160,7 +166,17 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 	replies := map[string]providerReply{originalCode: {challenge: query.Get("code_challenge"), token: idToken}}
 	var repliesMu sync.Mutex
 	secret := nativeCallbackJourneyInstalledSecret(t, x)
-	t.Cleanup(func() { clear(secret) })
+	t.Cleanup(func() {
+		repliesMu.Lock()
+		defer repliesMu.Unlock()
+		clear(secret)
+	})
+	acceptSecret := func(next []byte) {
+		repliesMu.Lock()
+		defer repliesMu.Unlock()
+		clear(secret)
+		secret = bytes.Clone(next)
+	}
 	posts := &atomic.Int32{}
 	var disable *ssopg.ProviderService
 	var drain sso.ProviderDisableRequest
@@ -172,8 +188,11 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		posts.Add(1)
 		client, encodedSecret, authenticated := r.BasicAuth()
 		decodedSecret, secretErr := url.QueryUnescape(encodedSecret)
+		repliesMu.Lock()
+		accepted := bytes.Equal([]byte(decodedSecret), secret)
+		repliesMu.Unlock()
 		if r.Method != http.MethodPost || r.URL.Path != "/token" || r.Host != nativeCallbackJourneyHost ||
-			!authenticated || client != "native-sso-client" || secretErr != nil || !bytes.Equal([]byte(decodedSecret), secret) || r.ParseForm() != nil {
+			!authenticated || client != "native-sso-client" || secretErr != nil || !accepted || r.ParseForm() != nil {
 			t.Error("provider did not receive the exact configured endpoint and installed credential")
 			http.Error(w, "invalid client fixture", http.StatusUnauthorized)
 			return
@@ -302,11 +321,38 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		t.Cleanup(input.Destroy)
 		return ssopg.ProviderLoginCallbackRequest{Input: input, Browser: browser, ReceivedRedirectURI: profile.ProtocolRedirectURI}
 	}
-	return nativeCallbackJourneyFixture{start: x, completion: completion, completionConfig: completionConfig, csrf: csrf, lookup: lookup, started: started, posts: posts, idToken: idToken, newAttempt: newAttempt, linkBrowser: linkBrowser,
+	reselect := func(t *testing.T, version, generation uint64) *ssopg.ProviderLoginCompletionService {
+		t.Helper()
+		profiles := slices.Clone(x.config.Profiles)
+		profiles[0].ProviderVersion, profiles[0].CredentialGeneration = version, generation
+		x.config.Profiles = profiles
+		var err error
+		x.service, err = ssopg.NewProviderLoginService(newProviderRouter(t, x.enable, 4), x.config)
+		if err != nil {
+			t.Fatal("recompose native start on the selected installation", err)
+		}
+		next, err := ssopg.NewProviderLoginCompletionService(x.service, completionConfig)
+		if err != nil {
+			t.Fatal("recompose native completion on the selected installation", err)
+		}
+		return next
+	}
+	return nativeCallbackJourneyFixture{start: x, completion: completion, reselect: reselect, completionConfig: completionConfig, csrf: csrf, lookup: lookup, started: started, posts: posts, idToken: idToken, newAttempt: newAttempt, linkBrowser: linkBrowser, acceptSecret: acceptSecret,
 		request: ssopg.ProviderLoginCallbackRequest{Input: input, Browser: x.browser, ReceivedRedirectURI: profile.ProtocolRedirectURI}}
 }
 
 func newNativeCallbackJourneyAttempt(t *testing.T, x providerLoginStartFixture, code string) (ssopg.ProviderLoginBrowser, sso.SigninStartResult) {
+	t.Helper()
+	browser, attempt, err := startNativeCallbackJourneyAttempt(t, x, code)
+	if err != nil || attempt.Completion.Outcome != identity.CommitOutcomeCommitted {
+		t.Fatal("commit second native provider start", err)
+	}
+	return browser, attempt
+}
+
+// startNativeCallbackJourneyAttempt issues a fresh real browser and returns the
+// native start outcome unchecked.
+func startNativeCallbackJourneyAttempt(t *testing.T, x providerLoginStartFixture, code string) (ssopg.ProviderLoginBrowser, sso.SigninStartResult, error) {
 	t.Helper()
 	ctx := x.enable.f.ctx
 	prepared, err := x.flowIssuer.Prepare(session.PreAuthPrepareInput{CommandID: commandID(t), TenantID: x.config.TenantID,
@@ -335,10 +381,7 @@ func newNativeCallbackJourneyAttempt(t *testing.T, x providerLoginStartFixture, 
 		t.Fatal("bind distinct login start key", err)
 	}
 	attempt, err := x.service.SigninStart(ctx, request, browser)
-	if err != nil || attempt.Completion.Outcome != identity.CommitOutcomeCommitted {
-		t.Fatal("commit second native provider start", err)
-	}
-	return browser, attempt
+	return browser, attempt, err
 }
 
 func prepareNativeCallbackJourneyProvider(t *testing.T, x *providerLoginStartFixture, jit bool) {

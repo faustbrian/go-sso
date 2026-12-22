@@ -61,6 +61,7 @@ type ProviderCredentialsService struct {
 	profile          ProviderCredentialsConfig
 	browserKey       bool
 	metadataApproval *SAMLMetadataRefreshApproval
+	enabledCutover   bool
 }
 
 // NewProviderCredentialsService snapshots the organization-bound native service
@@ -166,7 +167,7 @@ func (s *ProviderCredentialsService) rotate(ctx context.Context, r sso.ProviderC
 func (s *ProviderCredentialsService) rotateIngress(ctx context.Context, r sso.ProviderCredentialsRotateRequest, key identity.IdempotencyKey, ingress providerCredentialIngress) (out sso.ProviderCredentialsRotateResult, err error) {
 	_, commandErr := identity.ParseCommandID(string(r.CommandID))
 	refresh := ingress.metadataRefresh()
-	if s == nil || s.base == nil || ctx == nil || !providerID(r.ProviderID) || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 || (!refresh && r.OverlapPolicy.Validate() != nil) || (refresh && (s.metadataApproval == nil || s.browserKey)) {
+	if s == nil || s.base == nil || ctx == nil || !providerID(r.ProviderID) || r.ExpectedVersion == 0 || r.ExpectedVersion == math.MaxUint64 || (!refresh && !s.admitsOverlapPolicy(r)) || (refresh && (s.metadataApproval == nil || s.browserKey)) {
 		return out, sso.ErrInvalidInput
 	}
 	if s.browserKey {
@@ -309,6 +310,8 @@ func (s *ProviderCredentialsService) rotationIntentIngress(r sso.ProviderCredent
 	overlap := "none"
 	if ingress.metadataRefresh() {
 		overlap = "approved-metadata-overlap"
+	} else if r.OverlapPolicy.ValidateForEnabledProvider() == nil {
+		overlap = "enabled-immediate-cutover"
 	}
 	fields := []identity.FeatureField{
 		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: s.base.updateOrganization}},

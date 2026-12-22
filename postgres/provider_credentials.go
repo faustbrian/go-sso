@@ -50,6 +50,9 @@ func (p *ProviderCredentialsContributor) operation() identity.FeatureOperation {
 	if p.refreshesSAMLMetadata() {
 		op.SchemaID = "sso-active-saml-approved-metadata-overlap-v1"
 	}
+	if p.cutsOverEnabledCredential() {
+		op.SchemaID = "sso-" + enabledCredentialCutoverProfile
+	}
 	return op
 }
 
@@ -149,6 +152,9 @@ func (p *ProviderCredentialsContributor) requestContext(b kernel.RequestKeyPrepa
 	}
 	if p.refreshesSAMLMetadata() {
 		profile = "active-saml-approved-metadata-overlap-v1"
+	}
+	if p.cutsOverEnabledCredential() {
+		profile = enabledCredentialCutoverProfile
 	}
 	return envelope.NewContext(map[string]string{"owner": "sso/provider-credentials-request", "profile": profile, "binding": hex.EncodeToString(digest[:])})
 }
@@ -276,7 +282,7 @@ func (p *ProviderCredentialsContributor) prepare(ctx context.Context, b kernel.R
 	}
 	metadataHash, credentialHash := sha256.Sum256(p.metadata), sha256.Sum256(p.credentialWire)
 	var proofHash [32]byte
-	if p.refreshesSAMLMetadata() {
+	if p.requiresEnabledProvider() {
 		proofHash = sha256.Sum256(p.enablementProof)
 	}
 	frame, err := json.Marshal(struct {
@@ -320,10 +326,11 @@ func credentialsAdmissionFrame(a providerAdmission) providerCredentialsAdmission
 const providerCredentialsConfigurationColumnsSQL = `SELECT p.metadata_version::text,COALESCE(p.metadata_mapping_version,p.mapping_version)::text,COALESCE(p.metadata_configuration_envelope,p.configuration_envelope),p.pending_domains,p.enabled,COALESCE(c.generation,0)::text`
 const providerCredentialsConfigurationFromSQL = ` FROM sso_providers.providers p LEFT JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3`
 const providerCredentialsConfigurationSQL = providerCredentialsConfigurationColumnsSQL + providerCredentialsConfigurationFromSQL
+const providerCredentialsCutoverConfigurationSQL = providerCredentialsConfigurationColumnsSQL + `,p.enablement_proof,COALESCE(p.enablement_credential_generation,0)::text` + providerCredentialsConfigurationFromSQL
 
 func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) error {
 	s := p.service.base
-	var versionText, mappingText, generationText string
+	var versionText, mappingText, generationText, enabledGenerationText string
 	var ciphertext []byte
 	var originalProof []byte
 	var pending int32
@@ -336,6 +343,10 @@ func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) 
 		query = providerCredentialsConfigurationColumnsSQL + `,p.enablement_proof` + providerCredentialsConfigurationFromSQL
 		values = append(values, &originalProof)
 	}
+	if p.cutsOverEnabledCredential() {
+		query = providerCredentialsCutoverConfigurationSQL
+		values = append(values, &originalProof, &enabledGenerationText)
+	}
 	err := s.pool.Raw().QueryRow(ctx, query, string(s.authentication.TenantID), s.updateOrganization, p.request.ProviderID).Scan(values...)
 	if err != nil {
 		return providerError(ctx, err)
@@ -347,9 +358,9 @@ func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) 
 	if version != p.request.ExpectedVersion {
 		return sso.ErrConflict
 	}
-	// Ordinary rotations stay disabled-only; approved overlap refresh stays active.
-	expectedEnabled := p.refreshesSAMLMetadata()
-	if enabled != expectedEnabled {
+	// Ordinary rotations stay disabled-only; approved overlap refresh and the
+	// explicitly selected immediate cutover act only on an enabled provider.
+	if enabled != p.requiresEnabledProvider() {
 		return sso.ErrInvalidInput
 	}
 	p.previousGeneration, err = strconv.ParseUint(generationText, 10, 64)
@@ -365,6 +376,10 @@ func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) 
 		if p.credentialIngress().Context().Generation != p.previousGeneration+1 {
 			return sso.ErrConflict
 		}
+	}
+	// Cutover replaces only the credential the enabled installation admits.
+	if p.cutsOverEnabledCredential() && enabledGenerationText != generationText {
+		return sso.ErrConflict
 	}
 	p.mappingVersion, err = strconv.ParseUint(mappingText, 10, 64)
 	if err != nil || p.mappingVersion == 0 {
@@ -392,9 +407,17 @@ func (p *ProviderCredentialsContributor) loadConfiguration(ctx context.Context) 
 		if err == nil && p.replacesSAMLIDPPins() {
 			return p.prepareSAMLIDPPins(ctx, current)
 		}
+		if err != nil {
+			return err
+		}
+	} else if _, err = readProviderConfigurationDomains(protocol, p.metadata, p.mappingVersion, int(pending)); err != nil {
 		return err
 	}
-	_, err = readProviderConfigurationDomains(protocol, p.metadata, p.mappingVersion, int(pending))
+	if p.cutsOverEnabledCredential() {
+		// The original domain proof is sealed to the provider version. Carry its
+		// identical bytes to the successor version without renewing them.
+		p.enablementProof, err = rewrapEnablementProof(ctx, s, protocol, p.credentialIngress().Context(), originalProof)
+	}
 	return err
 }
 
@@ -582,7 +605,12 @@ func (p *ProviderCredentialsContributor) requireProvider(ctx context.Context, w 
 			generation++
 		}
 	}
-	rows, err := w.Query(ctx, `SELECT p.metadata_version::text,p.enabled,COALESCE(c.generation,0)::text FROM sso_providers.providers p LEFT JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 FOR UPDATE OF p`, string(p.binding.TenantID), p.service.base.updateOrganization, p.binding.RecordID)
+	// Generic credentials predate enablement storage; only cutover reads it.
+	query := providerCredentialsFenceSQL
+	if p.cutsOverEnabledCredential() {
+		query = providerCredentialsCutoverFenceSQL
+	}
+	rows, err := w.Query(ctx, query, string(p.binding.TenantID), p.service.base.updateOrganization, p.binding.RecordID)
 	if err != nil {
 		return err
 	}
@@ -590,12 +618,19 @@ func (p *ProviderCredentialsContributor) requireProvider(ctx context.Context, w 
 	if !rows.Next() {
 		return identity.ForbiddenError{}
 	}
-	var actualVersion, actualGeneration string
+	var actualVersion, actualGeneration, enabledGeneration string
 	var enabled bool
-	if err = rows.Scan(&actualVersion, &enabled, &actualGeneration); err != nil {
+	values := []any{&actualVersion, &enabled, &actualGeneration}
+	if p.cutsOverEnabledCredential() {
+		values = append(values, &enabledGeneration)
+	}
+	if err = rows.Scan(values...); err != nil {
 		return err
 	}
-	if rows.Next() || rows.Err() != nil || enabled != p.refreshesSAMLMetadata() || actualVersion != strconv.FormatUint(version, 10) || actualGeneration != strconv.FormatUint(generation, 10) {
+	if rows.Next() || rows.Err() != nil || enabled != p.requiresEnabledProvider() || actualVersion != strconv.FormatUint(version, 10) || actualGeneration != strconv.FormatUint(generation, 10) {
+		return identity.ConflictError{}
+	}
+	if p.cutsOverEnabledCredential() && enabledGeneration != actualGeneration {
 		return identity.ConflictError{}
 	}
 	rows.Close()
@@ -684,7 +719,7 @@ func (p *ProviderCredentialsContributor) RestoreFeaturePreparation(ctx context.C
 	if json.Unmarshal(plain, &output) != nil || output.Generation != generation || output.Commitment != p.commitment || output.MappingVersion != p.mappingVersion || len(output.Metadata) == 0 || len(output.Metadata) > providerConfigurationEnvelopeMaximumBytes {
 		return identity.Command{}, kernel.CommandPlan{}, sso.ErrUnavailable
 	}
-	if (p.refreshesSAMLMetadata() && (len(output.EnablementProof) == 0 || len(output.EnablementProof) > providerEnableProofMaximumBytes)) || (!p.refreshesSAMLMetadata() && len(output.EnablementProof) != 0) {
+	if (p.requiresEnabledProvider() && (len(output.EnablementProof) == 0 || len(output.EnablementProof) > providerEnableProofMaximumBytes)) || (!p.requiresEnabledProvider() && len(output.EnablementProof) != 0) {
 		return identity.Command{}, kernel.CommandPlan{}, sso.ErrUnavailable
 	}
 	p.enablementProof = output.EnablementProof
@@ -716,7 +751,9 @@ func (p *ProviderCredentialsContributor) ApplyFeature(ctx context.Context, w ker
 	}
 	s := p.service.base
 	var n int64
-	if p.refreshesSAMLMetadata() {
+	if p.cutsOverEnabledCredential() {
+		n, err = w.Exec(ctx, cutoverProviderCredentialSQL, string(b.TenantID), s.updateOrganization, b.RecordID, strconv.FormatUint(p.request.ExpectedVersion+1, 10), p.metadata, strconv.FormatUint(p.mappingVersion, 10), strconv.FormatUint(p.request.ExpectedVersion, 10), p.enablementProof, strconv.FormatUint(p.request.CredentialReference.Context().Generation, 10), strconv.FormatUint(p.previousGeneration, 10))
+	} else if p.refreshesSAMLMetadata() {
 		n, err = w.Exec(ctx, refreshProviderSAMLMetadataSQL, string(b.TenantID), s.updateOrganization, b.RecordID, strconv.FormatUint(p.request.ExpectedVersion+1, 10), p.metadata, strconv.FormatUint(p.mappingVersion, 10), strconv.FormatUint(p.request.ExpectedVersion, 10), p.enablementProof)
 	} else {
 		n, err = w.Exec(ctx, `UPDATE sso_providers.providers SET metadata_version=$4::numeric,metadata_configuration_envelope=$5,metadata_mapping_version=$6::numeric WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 AND metadata_version=$7::numeric AND NOT enabled`, string(b.TenantID), s.updateOrganization, b.RecordID, strconv.FormatUint(p.request.ExpectedVersion+1, 10), p.metadata, strconv.FormatUint(p.mappingVersion, 10), strconv.FormatUint(p.request.ExpectedVersion, 10))
