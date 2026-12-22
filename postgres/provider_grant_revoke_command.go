@@ -209,8 +209,8 @@ func (p *providerGrantPhase) requireCurrent(ctx context.Context, w kernel.Work, 
 	if !valid || readErr != nil {
 		return identity.ForbiddenError{}
 	}
-	now, err := w.DatabaseTime(ctx)
-	if err != nil || !p.input.validAt(now) {
+	databaseNow, err := w.DatabaseTime(ctx)
+	if err != nil || !p.input.validAtDatabase(start.router.config.Clock.Now().UTC(), databaseNow) {
 		return identity.ForbiddenError{}
 	}
 	return p.checkOriginal(ctx)

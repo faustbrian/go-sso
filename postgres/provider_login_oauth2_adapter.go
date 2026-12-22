@@ -41,19 +41,29 @@ type OAuth2ProtocolEvidence struct {
 // AcceptTokens only prepares encrypted output. It returns no durable reference
 // before the native coordinator's final commit.
 type OAuth2ProtocolAdapterConfig struct {
-	Transaction            sso.LoginTransaction
-	CredentialGeneration   uint64
-	Profile                oauth.OAuth2UserInfoProfile
-	IdentityProof          sso.IdentityProofPolicy
-	Mapping                sso.AttributeMapping
-	RoleClaimNames         []string
-	Authorization          oauth.AuthorizationParameters
-	CapabilityExpiresAt    time.Time
-	Clock                  oauth.Clock
-	HTTPClient             *http.Client
-	ObservedAt, ValidUntil time.Time
-	UseSecrets             func(context.Context, func(clientSecret, verifier []byte) error) error
-	AcceptTokens           func(context.Context, OAuth2ProtocolEvidence, oauth.TokenSet) (sso.TokenVersion, error)
+	Transaction          sso.LoginTransaction
+	CredentialGeneration uint64
+	Profile              oauth.OAuth2UserInfoProfile
+	IdentityProof        sso.IdentityProofPolicy
+	Mapping              sso.AttributeMapping
+	RoleClaimNames       []string
+	Authorization        oauth.AuthorizationParameters
+	CapabilityExpiresAt  time.Time
+	// Clock is the router's application clock, which judges provider tokens.
+	Clock      oauth.Clock
+	HTTPClient *http.Client
+	// ObservedAt is the database time at which the callback found its login
+	// transaction. It is not on Clock's timeline, so an adapter must never
+	// compare it with Clock.Now(), for example to require Clock.Now() not
+	// before ObservedAt: such a check refuses valid callbacks whenever the
+	// application clock trails the database.
+	ObservedAt time.Time
+	// ValidUntil is the exchange deadline, derived from database time: at most
+	// 20 seconds after ObservedAt, and no later than the login transaction, its
+	// domain proof and the organization's credential authority allow.
+	ValidUntil   time.Time
+	UseSecrets   func(context.Context, func(clientSecret, verifier []byte) error) error
+	AcceptTokens func(context.Context, OAuth2ProtocolEvidence, oauth.TokenSet) (sso.TokenVersion, error)
 }
 
 func (OAuth2ProtocolAdapterConfig) Format(w fmt.State, _ rune) {

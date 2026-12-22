@@ -174,6 +174,14 @@ func (p *providerGrantPhase) restoreInput(ctx context.Context, k kernel.RequestK
 	return err
 }
 
+// validAtDatabase revalidates the input inside Work. StartedAt was stamped by
+// the router's application clock, so the not-before check uses that clock: a
+// database clock that trails it would otherwise make a just-started command
+// look not yet started. Database time still bounds the deadline.
+func (i providerGrantRevokeInput) validAtDatabase(applicationNow, databaseNow time.Time) bool {
+	return i.validAt(applicationNow) && databaseNow.Before(i.ValidUntil)
+}
+
 func (i providerGrantRevokeInput) validAt(now time.Time) bool {
 	return !i.StartedAt.IsZero() && !now.Before(i.StartedAt) && now.Before(i.ValidUntil) &&
 		!i.ValidUntil.After(i.StartedAt.Add(20*time.Second))
