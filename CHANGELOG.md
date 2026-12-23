@@ -10,6 +10,15 @@
   that adapters must not order against `Clock`, and `ValidUntil` as a deadline
   that adapters enforce against `Clock`.
 
+- `BreakGlassIssueRequest` gains `ExpiresAt`, the v1 bounded expiry: zero
+  selects the full `MaxBreakGlassLifetime` (fifteen minutes) and a
+  whole-second UTC instant shortens the grant. `BreakGlassExpiry` returns the
+  exact expiry for an issuance instant and refuses one that is not after it or
+  exceeds the bound; it never clamps. Recipients now follow the identity user
+  ID profile (`ValidBreakGlassRecipient`): 1..128 bytes of UTF-8 with no space
+  or control character, so non-ASCII IDs are accepted and longer ones, which
+  v1 allows up to 256 bytes but no identity user can have, are refused.
+
 - Reshape `EnforcementUpdateRequest` and `EnforcementUpdateResult` to the v1
   contract. The request carries `CommandID`, `OrganizationID`,
   `ExpectedVersion`, `VerifiedDomains` (1..128), `Mode`, `RecoveryExclusions`

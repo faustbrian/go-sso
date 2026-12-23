@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	identity "github.com/faustbrian/go-identity"
 	organization "github.com/faustbrian/go-organization"
@@ -46,31 +47,44 @@ func TestBreakGlassIssueRequestAcceptsOnlyBoundedScopedRequests(t *testing.T) {
 	if err := longest.Validate(); err != nil {
 		t.Fatalf("128-byte names refused: %v", err)
 	}
+	multibyte := breakGlassIssueRequest(t)
+	multibyte.Recipient = "recipiént-Drei"
+	multibyte.ExpiresAt = time.Unix(1_900_000_000, 0).UTC()
+	if err := multibyte.Validate(); err != nil {
+		t.Fatalf("UTF-8 recipient or whole-second expiry refused: %v", err)
+	}
 	last := breakGlassIssueRequest(t)
 	last.PolicyVersion = math.MaxUint64 - 1
 	if err := last.Validate(); err != nil {
 		t.Fatalf("last revision refused: %v", err)
 	}
 	for name, mutate := range map[string]func(*sso.BreakGlassIssueRequest){
-		"empty tenant":        func(r *sso.BreakGlassIssueRequest) { r.TenantID = "" },
-		"spaced organization": func(r *sso.BreakGlassIssueRequest) { r.OrganizationID = "organization Two" },
-		"oversized recipient": func(r *sso.BreakGlassIssueRequest) { r.Recipient = identity.UserID(strings.Repeat("u", 129)) },
-		"missing recipient":   func(r *sso.BreakGlassIssueRequest) { r.Recipient = "" },
-		"zero revision":       func(r *sso.BreakGlassIssueRequest) { r.PolicyVersion = 0 },
-		"exhausted revision":  func(r *sso.BreakGlassIssueRequest) { r.PolicyVersion = math.MaxUint64 },
-		"missing key":         func(r *sso.BreakGlassIssueRequest) { r.IdempotencyKey = identity.IdempotencyKey{} },
-		"empty reason":        func(r *sso.BreakGlassIssueRequest) { r.Reason = "" },
-		"blank reason":        func(r *sso.BreakGlassIssueRequest) { r.Reason = " \t " },
-		"oversized reason":    func(r *sso.BreakGlassIssueRequest) { r.Reason = strings.Repeat("r", sso.MaxBreakGlassReasonBytes+1) },
-		"invalid UTF-8":       func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage \xff" },
-		"newline injection":   func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\nforged audit line" },
-		"NUL":                 func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\x00" },
-		"line separator Zl":   func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\u2028forged audit line" },
-		"paragraph sep Zp":    func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\u2029forged audit line" },
-		"bidi override Cf":    func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage \u202edesrever" },
-		"zero-width Cf":       func(r *sso.BreakGlassIssueRequest) { r.Reason = "out\u200bage" },
-		"non-ASCII tenant":    func(r *sso.BreakGlassIssueRequest) { r.TenantID = "tenänt" },
-		"non-ASCII recipient": func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipiént" },
+		"empty tenant":            func(r *sso.BreakGlassIssueRequest) { r.TenantID = "" },
+		"spaced organization":     func(r *sso.BreakGlassIssueRequest) { r.OrganizationID = "organization Two" },
+		"oversized recipient":     func(r *sso.BreakGlassIssueRequest) { r.Recipient = identity.UserID(strings.Repeat("u", 129)) },
+		"missing recipient":       func(r *sso.BreakGlassIssueRequest) { r.Recipient = "" },
+		"zero revision":           func(r *sso.BreakGlassIssueRequest) { r.PolicyVersion = 0 },
+		"exhausted revision":      func(r *sso.BreakGlassIssueRequest) { r.PolicyVersion = math.MaxUint64 },
+		"missing key":             func(r *sso.BreakGlassIssueRequest) { r.IdempotencyKey = identity.IdempotencyKey{} },
+		"empty reason":            func(r *sso.BreakGlassIssueRequest) { r.Reason = "" },
+		"blank reason":            func(r *sso.BreakGlassIssueRequest) { r.Reason = " \t " },
+		"oversized reason":        func(r *sso.BreakGlassIssueRequest) { r.Reason = strings.Repeat("r", sso.MaxBreakGlassReasonBytes+1) },
+		"invalid UTF-8":           func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage \xff" },
+		"newline injection":       func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\nforged audit line" },
+		"NUL":                     func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\x00" },
+		"line separator Zl":       func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\u2028forged audit line" },
+		"paragraph sep Zp":        func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage\u2029forged audit line" },
+		"bidi override Cf":        func(r *sso.BreakGlassIssueRequest) { r.Reason = "outage \u202edesrever" },
+		"zero-width Cf":           func(r *sso.BreakGlassIssueRequest) { r.Reason = "out\u200bage" },
+		"non-ASCII tenant":        func(r *sso.BreakGlassIssueRequest) { r.TenantID = "tenänt" },
+		"spaced recipient":        func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient Three" },
+		"control recipient":       func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient\u0085" },
+		"invalid UTF-8 recipient": func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient\xff" },
+		"v1-length recipient":     func(r *sso.BreakGlassIssueRequest) { r.Recipient = identity.UserID(strings.Repeat("u", 256)) },
+		"subsecond expiry":        func(r *sso.BreakGlassIssueRequest) { r.ExpiresAt = time.Unix(1_900_000_000, 1).UTC() },
+		"non-UTC expiry": func(r *sso.BreakGlassIssueRequest) {
+			r.ExpiresAt = time.Unix(1_900_000_000, 0).In(time.FixedZone("east", 3600))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := breakGlassIssueRequest(t)
@@ -105,5 +119,30 @@ func TestBreakGlassIssueValuesNeverSerialize(t *testing.T) {
 	}
 	if _, err := result.MarshalText(); !errors.Is(err, sso.ErrSensitiveSerialization) {
 		t.Fatal("result text serialization allowed")
+	}
+}
+
+func TestBreakGlassExpiryOnlyShortensTheBound(t *testing.T) {
+	issued := time.Unix(1_900_000_000, 0).UTC()
+	r := breakGlassIssueRequest(t)
+	if got, err := r.BreakGlassExpiry(issued); err != nil || !got.Equal(issued.Add(sso.MaxBreakGlassLifetime)) {
+		t.Fatal("zero expiry did not select the full bound", got, err)
+	}
+	for _, ok := range []time.Duration{time.Second, 5 * time.Minute, sso.MaxBreakGlassLifetime} {
+		r.ExpiresAt = issued.Add(ok)
+		if got, err := r.BreakGlassExpiry(issued); err != nil || !got.Equal(r.ExpiresAt) {
+			t.Fatalf("expiry %v after issuance refused or clamped: %v %v", ok, got, err)
+		}
+	}
+	for name, at := range map[string]time.Time{
+		"above the bound": issued.Add(sso.MaxBreakGlassLifetime + time.Second),
+		"at issuance":     issued,
+		"in the past":     issued.Add(-time.Second),
+		"subsecond":       issued.Add(time.Minute + time.Millisecond),
+	} {
+		r.ExpiresAt = at
+		if got, err := r.BreakGlassExpiry(issued); !errors.Is(err, sso.ErrInvalidInput) || !got.IsZero() {
+			t.Fatalf("%s expiry accepted: %v", name, got)
+		}
 	}
 }
