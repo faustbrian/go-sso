@@ -14,16 +14,16 @@ require (
 	github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220090830-f3d12263605d
 	github.com/faustbrian/go-clock v1.2.1
 	github.com/faustbrian/go-identifier/v2 v2.1.0
-	github.com/faustbrian/go-identity v0.0.0-20261222154141-d7b976d1d5f9
+	github.com/faustbrian/go-identity v0.0.0-20261223102525-023a920c6877
 	github.com/faustbrian/go-identity/email v0.0.0-20261130091526-b13c306ed19c
-	github.com/faustbrian/go-identity/mfa/postgres v0.0.0-20261221095929-698013bf231b
+	github.com/faustbrian/go-identity/mfa/postgres v0.0.0-20261223100226-1d5fd3f66f10
 	github.com/faustbrian/go-identity/oauth v0.0.0-20261221041809-e96faccca907
 	github.com/faustbrian/go-identity/password/postgres v0.0.0-20261221095929-698013bf231b
-	github.com/faustbrian/go-identity/postgres v0.0.0-20261222184434-70e56a0eb6e9
-	github.com/faustbrian/go-identity/risk v0.0.0-20261220060228-0938c5bf38b8
+	github.com/faustbrian/go-identity/postgres v0.0.0-20261223094408-97a1f9f88ec0
+	github.com/faustbrian/go-identity/risk v0.0.0-20261221120007-d4bdcf0b5767
 	github.com/faustbrian/go-identity/risk/postgres v0.0.0-20261220081444-9dec90fba9e9
-	github.com/faustbrian/go-identity/session v0.0.0-20261221041125-02065ce261ec
-	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261221045524-ea78d18e37ca
+	github.com/faustbrian/go-identity/session v0.0.0-20261223122352-ac94edde1540
+	github.com/faustbrian/go-identity/session/postgres v0.0.0-20261223163609-c2be9633b736
 	github.com/faustbrian/go-identity/session/valkey v0.0.0-20261130022610-bd61ce6a057a
 	github.com/faustbrian/go-migrations/v3 v3.2.2
 	github.com/faustbrian/go-organization v0.0.0-20261221100704-f01ff60adc03
@@ -39,7 +39,7 @@ require (
 	github.com/faustbrian/go-sso/oauth2 v0.0.0-20261221070703-4151171568de
 	github.com/faustbrian/go-sso/oidc v0.0.0-20261220084131-a7dbe74b1e10
 	github.com/faustbrian/go-sso/saml v0.0.0-20261220120144-c9030c5362cb
-	github.com/faustbrian/go-transactional-outbox/postgres/identity v0.0.0-20261221033407-7b82e3c62b23
+	github.com/faustbrian/go-transactional-outbox/postgres/identity v0.0.0-20261221074011-0755ca69e933
 	github.com/faustbrian/go-transactional-outbox/v2 v2.1.2
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/knroy/go-xml/v2 v2.3.1
@@ -51,12 +51,13 @@ require (
 	github.com/faustbrian/go-authentication v1.2.2 // indirect
 	github.com/faustbrian/go-authentication/oidc v1.1.0 // indirect
 	github.com/faustbrian/go-authentication/oidc/v2 v2.0.1-0.20261113095502-c3c7b7cba8f4 // indirect
+	github.com/faustbrian/go-authorization/v5 v5.1.0 // indirect
 	github.com/faustbrian/go-circuit-breaker v1.1.0 // indirect
 	github.com/faustbrian/go-http-client/v2 v2.1.0 // indirect
 	github.com/faustbrian/go-identity/delivery v0.0.0-20261220073612-ec0e8a0fe838 // indirect
 	github.com/faustbrian/go-identity/delivery/postgres v0.0.0-20261214020623-6dd2a7cfe758 // indirect
 	github.com/faustbrian/go-identity/i18n v0.0.0-20261205082907-133b39edc2dd // indirect
-	github.com/faustbrian/go-identity/mfa v0.0.0-20261220081957-1eef5724f4d1 // indirect
+	github.com/faustbrian/go-identity/mfa v0.0.0-20261221100135-f2723fa26144 // indirect
 	github.com/faustbrian/go-identity/otp v0.0.0-20261221042454-4ae90cfc229a // indirect
 	github.com/faustbrian/go-identity/otp/postgres v0.0.0-20261221055601-a36b4891340d // indirect
 	github.com/faustbrian/go-identity/password v0.0.0-20261221041238-aa903c260921 // indirect
@@ -64,7 +65,8 @@ require (
 	github.com/faustbrian/go-identity/username v0.0.0-20261220062139-e8b912bba3be // indirect
 	github.com/faustbrian/go-migrations/v2 v2.0.0 // indirect
 	github.com/faustbrian/go-password/v2 v2.1.0 // indirect
-	github.com/faustbrian/go-webauthn v0.0.0-20261128045753-8003cc30c990 // indirect
+	github.com/faustbrian/go-webauthn v0.0.0-20261222070629-4d49dd76443b // indirect
+	github.com/faustbrian/go-webauthn/postgres v0.0.0-20261222070629-4d49dd76443b // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect

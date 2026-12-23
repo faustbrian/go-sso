@@ -43,6 +43,10 @@ type ProviderLoginCompletionConfig struct {
 	Issuer                    session.IssuerConfig
 	CSRFKey                   session.CSRFKey
 	Profiles                  []StaticOIDCCompletionProfile
+	// LastLoginMethod, when set, records LoginMethod ("sso") as the durable
+	// last-login observation inside each successful signin's own commit. The
+	// policy must allow it.
+	LastLoginMethod *session.LastLoginMethodPolicy
 }
 
 // ProviderLoginCallbackRequest is for an owned query transport after parsing
@@ -123,6 +127,11 @@ func NewProviderLoginCompletionService(start *ProviderLoginService, config Provi
 	effect, err := sessionpg.NewSSOOIDCSigninEffect(start.config.Session, policy, start.router.organizations)
 	if err != nil {
 		return nil, sso.ErrInvalidInput
+	}
+	if config.LastLoginMethod != nil {
+		if effect, err = effect.WithLastLoginMethod(*config.LastLoginMethod, LoginMethod); err != nil {
+			return nil, sso.ErrInvalidInput
+		}
 	}
 	config.Issuer.Clock = start.router.config.Clock
 	if _, err := session.NewSSOOIDCSessionIssuerWithCSRF(&providerLoginCallbackPhase{}, config.Issuer, config.CSRFKey); err != nil {

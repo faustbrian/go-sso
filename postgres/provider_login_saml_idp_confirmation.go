@@ -29,6 +29,10 @@ type ProviderSAMLIDPConfirmationConfig struct {
 	Issuer   session.IssuerConfig
 	CSRFKey  session.CSRFKey
 	Remember session.RememberPolicy
+	// LastLoginMethod, when set, records LoginMethod ("sso") as the durable
+	// last-login observation inside each successful signin's own commit. The
+	// policy must allow it.
+	LastLoginMethod *session.LastLoginMethodPolicy
 }
 
 func (ProviderSAMLIDPConfirmationConfig) Format(f fmt.State, _ rune) {
@@ -78,6 +82,11 @@ func NewProviderSAMLIDPConfirmationService(arrival *ProviderSAMLIDPArrivalServic
 	effect, err := sessionpg.NewSSOSAMLIDPConfirmationEffect(c.Session, policy, arrival.admission.router.organizations)
 	if err != nil {
 		return nil, sso.ErrInvalidInput
+	}
+	if c.LastLoginMethod != nil {
+		if effect, err = effect.WithLastLoginMethod(*c.LastLoginMethod, LoginMethod); err != nil {
+			return nil, sso.ErrInvalidInput
+		}
 	}
 	c.Issuer.Clock = arrival.admission.router.config.Clock
 	if _, err := session.NewSSOSAMLIDPConfirmationSessionIssuerWithCSRF(&samlIDPConfirmationPhase{}, c.Issuer, c.CSRFKey); err != nil {
