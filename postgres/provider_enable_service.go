@@ -44,7 +44,8 @@ func (s *ProviderService) WithProviderEnableAuthorization(owner ProviderEnableAu
 	bound := *s
 	// The proof read and organization version fence must refer to the same
 	// primary as Work, including when the base service borrows other readers.
-	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration})
+	// Admission validates its observation on Clock, so it observes on Clock.
+	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration, Clock: s.config.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
