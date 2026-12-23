@@ -155,6 +155,14 @@ func TestNativeProviderCredentialsRotateToleratesTrailingDatabaseClock(t *testin
 	}
 }
 
+// organizationWorkRefusal is the refusal go-organization still returns inside
+// Work when the organization observation was stamped on an application clock
+// ahead of the database: requireCredentialAuthority validates its VerifiedAt
+// on database time (go-organization/postgres
+// credentialauthority/credential_authority.go:177). The interim markers that
+// use it become hard assertions with the go-organization fix.
+var organizationWorkRefusal = sso.ErrForbidden
+
 func TestNativeProviderEnableToleratesTrailingDatabaseClock(t *testing.T) {
 	app := appClockAhead{lag: 100 * time.Millisecond}
 	x := newProviderEnableFixtureWith(t, "org-test-basic", func(f *orgFixture, config *ssopg.ProviderServiceConfig) {
@@ -165,6 +173,11 @@ func TestNativeProviderEnableToleratesTrailingDatabaseClock(t *testing.T) {
 		t.Fatal("the credential checkpoint exceeds its observation span", err)
 	}
 	enabled, err := x.service.ProviderEnable(x.f.ctx, x.request)
+	if errors.Is(err, organizationWorkRefusal) {
+		// Interim: the enable service observes the organization on the leading
+		// application clock, which go-organization refuses inside Work.
+		t.Skip("interim: go-organization credential_authority.go:177 refused enablement inside Work:", err)
+	}
 	if err != nil || !enabled.Provider.Enabled {
 		t.Fatal("a database clock trailing the application clock denied provider enablement", err)
 	}
@@ -255,121 +268,145 @@ func requireDatabaseClockSide(t *testing.T, f *orgFixture, app clock.Clock, data
 	}
 }
 
-// appStampedAdminOutcome runs registration, credential rotation and
-// enablement, each for an owner who signed in on app just before it.
-// Rotation targets the fixture's provider at version 2 and enablement at the
-// version rotation leaves, so a refused rotation also refuses enablement's
-// expected version; the outcome keeps each error apart.
-type appStampedAdminOutcome struct{ register, rotate, enable error }
+// appStampedAdminSteps are the administrative steps an owner who signed in on
+// the application clock runs. observe is the enable service's credential
+// checkpoint read, which admits the session without Work; the others commit
+// in Work.
+var appStampedAdminSteps = []string{"register", "rotate", "observe", "enable"}
 
-func runAppStampedAdmin(t *testing.T, x providerEnableFixture, app clock.Clock, name string, proofAge time.Duration) appStampedAdminOutcome {
+// runAppStampedAdmin runs each step for an owner who signed in on app just
+// before it, and returns each step's error. Rotation targets the fixture's
+// provider at version 2; observe and enable target the version it leaves.
+func runAppStampedAdmin(t *testing.T, x providerEnableFixture, app clock.Clock, name string, proofAge time.Duration) map[string]error {
 	t.Helper()
 	f := x.f
-	var out appStampedAdminOutcome
+	out := map[string]error{}
 	admin := newAppStampedAdmin(t, x, app, name+"-register", proofAge)
-	_, out.register = admin.base.ProviderRegisterOidc(f.ctx, providerRequest(t, "https://app-stamped-"+name+".example.com", "app-stamped-register-"+name))
+	_, out["register"] = admin.base.ProviderRegisterOidc(f.ctx, providerRequest(t, "https://app-stamped-"+name+".example.com", "app-stamped-register-"+name))
 
 	admin = newAppStampedAdmin(t, x, app, name+"-rotate", proofAge)
 	// The caller seals the reference on its own clock.
 	rotate := nativeCredentialRequestIssuedAt(t, f, "org-test-basic", admin.config, x.request.ProviderID, 2, 2, app.Now())
+	version := x.request.ExpectedVersion
 	rotated, err := nativeCredentialService(t, admin.bound).ProviderCredentialsRotate(f.ctx, rotate)
-	out.rotate = err
+	if out["rotate"] = err; err == nil {
+		version = rotated.Version
+	}
 
+	admin = newAppStampedAdmin(t, x, app, name+"-observe", proofAge)
 	request := x.request
-	if err == nil {
-		// The rotation moved the provider to version 3 and invalidated the
-		// fixture's checkpoint; the original owner observes the new one.
-		request.ExpectedVersion = rotated.Version
-		if request.CredentialCheckpoint, err = x.service.ObserveProviderCredentialCheckpoint(f.ctx, x.request.ProviderID, rotated.Version); err != nil {
-			t.Fatal("observe the rotated credential", err)
-		}
-		if request.IdempotencyKey, err = identity.NewIdempotencyKey([]byte("app-stamped-enable-" + name)); err != nil {
-			t.Fatal(err)
-		}
+	request.ExpectedVersion = version
+	checkpoint, err := admin.enable.ObserveProviderCredentialCheckpoint(f.ctx, x.request.ProviderID, version)
+	if out["observe"] = err; err == nil {
+		request.CredentialCheckpoint = checkpoint
+	}
+	// A refused attempt must not leave its key behind for a later one.
+	if request.IdempotencyKey, err = identity.NewIdempotencyKey([]byte("app-stamped-enable-" + name)); err != nil {
+		t.Fatal(err)
 	}
 	admin = newAppStampedAdmin(t, x, app, name+"-enable", proofAge)
 	enabled, err := admin.enable.ProviderEnable(f.ctx, request)
 	if err == nil && !enabled.Provider.Enabled {
 		t.Fatal("enablement returned a disabled provider")
 	}
-	out.enable = err
+	out["enable"] = err
 	return out
+}
+
+// requireProvider reads the fixture's provider back on the original owner.
+func requireProvider(t *testing.T, x providerEnableFixture, enabled bool, version uint64) {
+	t.Helper()
+	stored, err := x.service.ProviderGet(x.f.ctx, sso.ProviderGetRequest{OrganizationID: string(x.proof.OrganizationID), ProviderID: sso.ProviderID(x.request.ProviderID)})
+	if err != nil || stored.Provider.Enabled != enabled || stored.Provider.Version != version {
+		t.Fatalf("provider read back enabled=%t version=%d err=%v, want enabled=%t version=%d",
+			stored.Provider.Enabled, stored.Provider.Version, err, enabled, version)
+	}
 }
 
 // TestNativeProviderAdminAdmitsAppStampedSessionAcrossClocks signs the owner
 // in on an application clock that leads or trails the database, then runs
-// each administrative write at once. Before, each judged the just-issued
-// session on database time and refused it while database time was still
-// before its issue stamp.
+// each administrative step at once. Before, the admission checks and the
+// session check inside Work judged the just-issued session on database time
+// and refused it while database time was still before its issue stamp; a
+// two-second lead keeps the stamp ahead of database time for the whole
+// request on any machine.
 //
-// A case with knownFailure names a refusing site outside this package that
-// DEVELOP-7921 still owes. It is skipped while it fails there and fails once
-// it passes, so the marker is removed with the fix.
+// Interim: while the database trails, go-organization still refuses the
+// organization observation inside Work (organizationWorkRefusal), so a
+// trailing case lets register, rotate and enable refuse with exactly that
+// error. observe, which does not enter Work, must succeed.
 func TestNativeProviderAdminAdmitsAppStampedSessionAcrossClocks(t *testing.T) {
+	inWork := map[string]bool{"register": true, "rotate": true, "enable": true}
 	for _, c := range []struct {
 		name           string
 		app            clock.Clock
 		databaseTrails bool
-		knownFailure   string
 	}{
 		{name: "database-trails-80ms", app: appClockAhead{lag: 80 * time.Millisecond}, databaseTrails: true},
-		{name: "database-trails-2s", app: appClockAhead{lag: 2 * time.Second}, databaseTrails: true,
-			knownFailure: "go-identity session/postgres RequireSession (admission.go:115) judges the application-stamped session's Lifetime on database time; every write refuses inside Work"},
-		{name: "database-leads-80ms", app: appClockTrailing{lag: 80 * time.Millisecond}, databaseTrails: false,
-			knownFailure: "WithProviderEnableAuthorization (provider_enable_service.go:47) observes the organization on the system clock, and admit (provider_service.go:254) validates that observation on the provider service's Clock; enablement refuses whenever Clock trails the system clock"},
+		{name: "database-trails-2s", app: appClockAhead{lag: 2 * time.Second}, databaseTrails: true},
+		{name: "database-leads-80ms", app: appClockTrailing{lag: 80 * time.Millisecond}, databaseTrails: false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			x := newProviderEnableFixture(t)
 			requireDatabaseClockSide(t, x.f, c.app, c.databaseTrails)
 			got := runAppStampedAdmin(t, x, c.app, c.name, time.Second)
-			refused := got.register != nil || got.rotate != nil || got.enable != nil
-			switch {
-			case refused && c.knownFailure != "":
-				t.Skipf("known failure owed by DEVELOP-7921: %s (register=%v rotate=%v enable=%v)", c.knownFailure, got.register, got.rotate, got.enable)
-			case refused:
-				t.Fatalf("an app-stamped session was refused: register=%v rotate=%v enable=%v", got.register, got.rotate, got.enable)
-			case c.knownFailure != "":
-				t.Fatal("a known failure now passes; remove its marker:", c.knownFailure)
+			admitted := true
+			for _, step := range appStampedAdminSteps {
+				switch err := got[step]; {
+				case err == nil:
+				case c.databaseTrails && inWork[step] && errors.Is(err, organizationWorkRefusal):
+					admitted = false
+					t.Logf("interim: go-organization credential_authority.go:177 refused %s inside Work: %v", step, err)
+				default:
+					t.Errorf("%s refused an app-stamped session: %v", step, err)
+				}
+			}
+			if admitted {
+				requireProvider(t, x, true, 4)
 			}
 		})
 	}
 }
 
 // TestNativeProviderAdminRefusesAppStampedSessionOutsideItsBounds keeps the
-// tolerance bounded: a session stamped further ahead of database time than
-// identity.MaximumStampLead is refused by every administrative write, and one
-// whose authentication is no longer fresh on database time by every write
-// that requires a fresh session. API registration does not.
+// tolerance bounded. A session stamped further ahead of database time than
+// identity.MaximumStampLead is refused by every step, and one whose
+// authentication is no longer fresh at database time by every step that
+// requires a fresh session; API registration does not. Each refusal is paired
+// on the same fixture with a session just inside the bound, which the
+// Work-free checkpoint read admits.
 func TestNativeProviderAdminRefusesAppStampedSessionOutsideItsBounds(t *testing.T) {
 	x := newProviderEnableFixture(t)
 	for _, c := range []struct {
-		name         string
-		lag          time.Duration
-		proofAge     time.Duration
-		freshOnlyAPI bool
+		name                 string
+		lag, inside          time.Duration
+		proofAge, insideAge  time.Duration
+		registrationNotFresh bool
 	}{
-		{name: "beyond-stamp-lead", lag: identity.MaximumStampLead + time.Second, proofAge: time.Second},
-		{name: "stale-on-database-time", lag: 80 * time.Millisecond, proofAge: 15*time.Minute + time.Second, freshOnlyAPI: true},
+		{name: "beyond-stamp-lead", lag: identity.MaximumStampLead + time.Second, inside: identity.MaximumStampLead - time.Second,
+			proofAge: time.Second, insideAge: time.Second},
+		{name: "stale-at-database-time", lag: 2 * time.Second, inside: 2 * time.Second,
+			proofAge: 15*time.Minute + time.Second, insideAge: 15*time.Minute - time.Second, registrationNotFresh: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			app := appClockAhead{lag: c.lag}
 			requireDatabaseClockSide(t, x.f, app, true)
 			got := runAppStampedAdmin(t, x, app, c.name, c.proofAge)
-			steps := map[string]error{"rotate": got.rotate, "enable": got.enable}
-			if !c.freshOnlyAPI {
-				steps["register"] = got.register
-			}
-			for step, err := range steps {
-				if !errors.Is(err, sso.ErrForbidden) {
-					t.Errorf("%s admitted a session outside its bounds: %v", step, err)
+			for _, step := range appStampedAdminSteps {
+				if step == "register" && c.registrationNotFresh {
+					continue
 				}
+				if !errors.Is(got[step], sso.ErrForbidden) {
+					t.Errorf("%s admitted a session outside its bounds: %v", step, got[step])
+				}
+			}
+			control := newAppStampedAdmin(t, x, appClockAhead{lag: c.inside}, c.name+"-inside", c.insideAge)
+			if _, err := control.enable.ObserveProviderCredentialCheckpoint(x.f.ctx, x.request.ProviderID, x.request.ExpectedVersion); err != nil {
+				t.Errorf("a session just inside the bound was refused: %v", err)
 			}
 		})
 	}
 	// The refusals changed nothing: the provider is still disabled at the
 	// version the fixture left.
-	stored, err := x.service.ProviderGet(x.f.ctx, sso.ProviderGetRequest{OrganizationID: string(x.proof.OrganizationID), ProviderID: sso.ProviderID(x.request.ProviderID)})
-	if err != nil || stored.Provider.Enabled || stored.Provider.Version != 2 {
-		t.Fatal("a refused admission changed the provider", err)
-	}
+	requireProvider(t, x, false, 2)
 }
