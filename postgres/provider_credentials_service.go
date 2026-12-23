@@ -115,7 +115,7 @@ func (s *ProviderCredentialsService) admit(ctx context.Context) (a providerAdmis
 	if err != nil {
 		return providerAdmission{}, sso.ErrForbidden
 	}
-	lifetime, err := providerSessionLifetime(a.session.Session, a.verified)
+	lifetime, err := a.session.Session.LifetimeAcross(a.verified)
 	if err != nil || !lifetime.Fresh {
 		return providerAdmission{}, sso.ErrForbidden
 	}

@@ -291,9 +291,8 @@ func (s *EnforcementAdminAdmissionService) observe(ctx context.Context, r Enforc
 		return out, storeError(ctx, err)
 	}
 	evaluated := s.clock.Now()
-	primary, err := record.Lifetime(evaluated)
 	action := purpose.action(member.Actor.Role)
-	if err != nil || !primary.Fresh || evaluated.Before(started) || evaluated.Before(factor.VerifiedAt) ||
+	if !enforcementSessionTimely(record, factor.VerifiedAt, started, evaluated) ||
 		read.ValidateAt(evaluated) != nil || member.Validate(query, evaluated) != nil || action == "" {
 		return out, sso.ErrForbidden
 	}
@@ -349,4 +348,21 @@ func enforcementAdmissionDeadline(anchor time.Time, deadlines ...time.Time) time
 		}
 	}
 	return earliest
+}
+
+// enforcementSessionTimely judges a password and TOTP session on the
+// application clock at evaluated, after the admission started at started on
+// that clock. The session's stamps and the factor's VerifiedAt may come from
+// database time, so each is accepted up to identity.MaximumStampLead ahead of
+// evaluated, and expiry and freshness are judged at evaluated or at the
+// latest stamp when that is later.
+func enforcementSessionTimely(record session.Session, verifiedAt, started, evaluated time.Time) bool {
+	if evaluated.Before(started) {
+		return false
+	}
+	if _, err := identity.DeadlineInstant(evaluated, verifiedAt); err != nil {
+		return false
+	}
+	primary, err := record.LifetimeAcross(evaluated)
+	return err == nil && primary.Fresh
 }

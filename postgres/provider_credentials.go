@@ -590,7 +590,7 @@ func (p *ProviderCredentialsContributor) admit(ctx context.Context, w kernel.Wor
 	if err != nil {
 		return err
 	}
-	lifetime, err := providerSessionLifetime(a.session.Session, at)
+	lifetime, err := a.session.Session.LifetimeAcross(at)
 	if err != nil || !lifetime.Fresh || !a.sessionValid() || at.Before(a.verified) || !at.Before(a.until) || a.clock == nil || p.credentialIngress().ValidateAt(a.clock.Now()) != nil {
 		return identity.ForbiddenError{}
 	}
