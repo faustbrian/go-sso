@@ -51,8 +51,8 @@ const MaxBreakGlassLifetime = 15 * time.Minute
 // an ExpiresAt that is not after its issuance instant or is more than
 // MaxBreakGlassLifetime after it; it is never silently clamped.
 //
-// Recipient follows identity.UserID: 1..128 bytes of valid UTF-8 with no
-// spaces or control characters. The v1 contract allows up to 256 bytes, but no
+// Recipient follows the identity directory ID profile: 1..128 bytes of valid
+// UTF-8 with no space, C0 control or DEL character. The v1 contract allows up to 256 bytes, but no
 // identity user can have such an ID, so a longer recipient is refused.
 type BreakGlassIssueRequest struct {
 	TenantID       identity.TenantID
@@ -77,15 +77,16 @@ func (r BreakGlassIssueRequest) Validate() error {
 	return ValidateBreakGlassReason(r.Reason)
 }
 
-// ValidBreakGlassRecipient reports whether a recipient fits the identity user
-// ID profile the signed grant carries: 1..128 bytes of valid UTF-8 with no
-// space, control or DEL character.
+// ValidBreakGlassRecipient reports whether a recipient fits the identity
+// directory ID profile the signed grant carries: 1..128 bytes of valid UTF-8
+// with no rune at or below U+0020 and no DEL. It matches the profile exactly,
+// so other Unicode, including C1 controls, is accepted as identity accepts it.
 func ValidBreakGlassRecipient(id identity.UserID) bool {
 	if len(id) == 0 || len(id) > 128 || !utf8.ValidString(string(id)) {
 		return false
 	}
 	for _, r := range string(id) {
-		if r <= ' ' || r == 0x7f || unicode.IsControl(r) {
+		if r <= ' ' || r == 0x7f {
 			return false
 		}
 	}

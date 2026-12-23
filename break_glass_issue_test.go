@@ -53,6 +53,11 @@ func TestBreakGlassIssueRequestAcceptsOnlyBoundedScopedRequests(t *testing.T) {
 	if err := multibyte.Validate(); err != nil {
 		t.Fatalf("UTF-8 recipient or whole-second expiry refused: %v", err)
 	}
+	c1 := breakGlassIssueRequest(t)
+	c1.Recipient = "recipient\u0085"
+	if err := c1.Validate(); err != nil {
+		t.Fatalf("C1 recipient that identity accepts was refused: %v", err)
+	}
 	last := breakGlassIssueRequest(t)
 	last.PolicyVersion = math.MaxUint64 - 1
 	if err := last.Validate(); err != nil {
@@ -78,7 +83,8 @@ func TestBreakGlassIssueRequestAcceptsOnlyBoundedScopedRequests(t *testing.T) {
 		"zero-width Cf":           func(r *sso.BreakGlassIssueRequest) { r.Reason = "out\u200bage" },
 		"non-ASCII tenant":        func(r *sso.BreakGlassIssueRequest) { r.TenantID = "tenänt" },
 		"spaced recipient":        func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient Three" },
-		"control recipient":       func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient\u0085" },
+		"C0 control recipient":    func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient\u0007" },
+		"DEL recipient":           func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient\u007f" },
 		"invalid UTF-8 recipient": func(r *sso.BreakGlassIssueRequest) { r.Recipient = "recipient\xff" },
 		"v1-length recipient":     func(r *sso.BreakGlassIssueRequest) { r.Recipient = identity.UserID(strings.Repeat("u", 256)) },
 		"subsecond expiry":        func(r *sso.BreakGlassIssueRequest) { r.ExpiresAt = time.Unix(1_900_000_000, 1).UTC() },
