@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -183,5 +184,73 @@ func TestEnforcementV1CorrelationBindsKeyAndWholeRequest(t *testing.T) {
 		if correlate(changed) == original {
 			t.Fatalf("changing the %s kept the original correlation", name)
 		}
+	}
+}
+
+func TestEnforcementV1DiscloseOnlyTheCallersOwnOriginalCommand(t *testing.T) {
+	required, _ := sso.ParseEnforcementMode("required")
+	k, _ := identity.NewIdempotencyKey([]byte("k1"))
+	r := sso.EnforcementUpdateRequest{CommandID: deactivationTestCommandID(t), OrganizationID: "organization", ExpectedVersion: 7,
+		VerifiedDomains: []string{"a.example"}, Mode: required, IdempotencyKey: k}
+	const correlation = "correlation-a"
+	own := identity.CommandResult{Outcome: identity.CommitOutcomeCommitted,
+		Binding: identity.CommandBinding{CommandID: r.CommandID, UserID: "admin-a", ActorID: "admin-a", RecordID: "organization", CorrelationID: correlation},
+		Feature: &identity.FeatureReceipt{Operation: enforcementAdminUpdate, BeforeVersion: 7, AfterVersion: 8}}
+	got, err := enforcementV1Disclose(own, "admin-a", r, correlation, r.VerifiedDomains)
+	if err != nil || got.PolicyVersion != 8 || got.Completion.Binding.CommandID != r.CommandID {
+		t.Fatal("own committed command was not replayed", err)
+	}
+	var first error
+	for name, change := range map[string]func(*identity.CommandResult) (identity.UserID, string){
+		"another administrator": func(*identity.CommandResult) (identity.UserID, string) { return "admin-b", correlation },
+		"another organization": func(c *identity.CommandResult) (identity.UserID, string) {
+			c.Binding.RecordID = "other-org"
+			return "admin-a", correlation
+		},
+		"another key": func(*identity.CommandResult) (identity.UserID, string) { return "admin-a", "correlation-b" },
+		"another command": func(c *identity.CommandResult) (identity.UserID, string) {
+			c.Binding.CommandID = deactivationTestCommandID(t)
+			return "admin-a", correlation
+		},
+		"not committed": func(c *identity.CommandResult) (identity.UserID, string) {
+			c.Outcome = identity.CommitOutcomeNotCommitted
+			return "admin-a", correlation
+		},
+	} {
+		receipt := own
+		actor, corr := change(&receipt)
+		got, err := enforcementV1Disclose(receipt, actor, r, corr, r.VerifiedDomains)
+		if !errors.Is(err, sso.ConflictError{}) || !reflect.DeepEqual(got, sso.EnforcementUpdateResult{}) {
+			t.Fatalf("%s: got %v and a disclosed completion", name, err)
+		}
+		if first == nil {
+			first = err
+		}
+		if err != first {
+			t.Fatalf("%s: conflict differs from the others", name)
+		}
+	}
+	for _, outcome := range []identity.CommitOutcome{identity.CommitOutcomeUnknown, identity.CommitOutcomeInProgress} {
+		receipt := own
+		receipt.Outcome = outcome
+		if _, err := enforcementV1Disclose(receipt, "admin-a", r, correlation, r.VerifiedDomains); !errors.Is(err, sso.EnforcementUpdateUnknownCompletionError{}) {
+			t.Fatalf("outcome %v did not map to the unknown completion: %v", outcome, err)
+		}
+	}
+}
+
+func TestEnforcementV1CorrelationIgnoresExclusionOrder(t *testing.T) {
+	required, _ := sso.ParseEnforcementMode("required")
+	k, _ := identity.NewIdempotencyKey([]byte("k1"))
+	a, b := v1TestExclusion(t, v1TestOwner(t), 8), v1TestExclusion(t, enforcementRecoveryOwner{user: "admin-b", totp: string(deactivationTestCommandID(t)), enrollment: 1, authority: 1}, 8)
+	r := sso.EnforcementUpdateRequest{CommandID: deactivationTestCommandID(t), OrganizationID: "organization", ExpectedVersion: 7,
+		VerifiedDomains: []string{"a.example"}, Mode: required, IdempotencyKey: k}
+	one, err := enforcementV1Correlation(r, enforcementV1Declaration{domains: r.VerifiedDomains, exclusions: []sso.RecoveryExclusion{a, b}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := enforcementV1Correlation(r, enforcementV1Declaration{domains: r.VerifiedDomains, exclusions: []sso.RecoveryExclusion{b, a}})
+	if err != nil || one != two {
+		t.Fatal("exclusion order changed the correlation", err)
 	}
 }

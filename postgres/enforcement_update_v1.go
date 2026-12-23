@@ -133,15 +133,11 @@ func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, a
 	// A retry of the same CommandID, key and request returns its journaled
 	// outcome before any route, proof or MFA version is recomputed, so drift
 	// between the attempts cannot turn a replay into a conflict.
+	actor := admission.Actor()
 	if journaled, found, err := s.journaledEnforcementUpdate(ctx, auth, admission, r.CommandID, required); err != nil {
-		out.Completion = journaled
 		return out, enforcementV1Error(err)
 	} else if found {
-		out.Completion = journaled
-		if journaled.Binding.CorrelationID != correlation {
-			return out, sso.ConflictError{}
-		}
-		return enforcementV1Result(journaled, r, declared.domains)
+		return enforcementV1Disclose(journaled, actor, r, correlation, declared.domains)
 	}
 	var receipt identity.CommandResult
 	if required {
@@ -163,12 +159,42 @@ func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, a
 		// The reservation found this exact command and intent already
 		// journaled: replay a terminal receipt, reconcile anything else.
 		receipt, err = s.replayEnforcementUpdate(ctx, auth, admission, receipt, required)
+		if err == nil {
+			return enforcementV1Disclose(receipt, actor, r, correlation, declared.domains)
+		}
 	}
-	out.Completion = receipt
 	if err != nil {
-		return out, enforcementV1Error(err)
+		var unknown identity.UnknownCommitError
+		if errors.As(err, &unknown) && receipt.Binding.CommandID == r.CommandID {
+			return sso.EnforcementUpdateResult{Completion: receipt}, sso.EnforcementUpdateUnknownCompletionError{}
+		}
+		return sso.EnforcementUpdateResult{}, enforcementV1Error(err)
 	}
-	return enforcementV1Result(receipt, r, declared.domains)
+	return enforcementV1Disclose(receipt, actor, r, correlation, declared.domains)
+}
+
+// enforcementV1Disclose returns a journaled or fresh receipt only when it is
+// this caller's own command for this organization and its exact original
+// request. Another administrator's or organization's command, or another key
+// or request under the same CommandID, is a ConflictError that discloses no
+// completion. A terminal NotCommitted command is a conflict too: retry with a
+// new CommandID. A pending or unknown command is the v1 unknown completion.
+func enforcementV1Disclose(receipt identity.CommandResult, actor identity.UserID, r sso.EnforcementUpdateRequest, correlation string, domains []string) (sso.EnforcementUpdateResult, error) {
+	b := receipt.Binding
+	if b.CommandID != r.CommandID || b.UserID != actor || identity.UserID(b.ActorID) != actor || b.RecordID != string(r.OrganizationID) || b.CorrelationID != correlation {
+		return sso.EnforcementUpdateResult{}, sso.ConflictError{}
+	}
+	switch receipt.Outcome {
+	case identity.CommitOutcomeCommitted:
+		return enforcementV1Result(receipt, r, domains)
+	case identity.CommitOutcomeNotCommitted, identity.CommitOutcomeConflict:
+		return sso.EnforcementUpdateResult{}, sso.ConflictError{}
+	case identity.CommitOutcomeUnknown, identity.CommitOutcomeInProgress:
+		return sso.EnforcementUpdateResult{Completion: receipt}, sso.EnforcementUpdateUnknownCompletionError{}
+	case identity.CommitOutcomeInvalid:
+		return sso.EnforcementUpdateResult{}, sso.ErrUnavailable
+	}
+	return sso.EnforcementUpdateResult{}, sso.ErrUnavailable
 }
 
 // enforcementV1Correlation binds the idempotency key and the complete
@@ -188,6 +214,7 @@ func enforcementV1Correlation(r sso.EnforcementUpdateRequest, declared enforceme
 		}
 	}
 	write("sso.enforcement.update.v1.correlation", string(key[:]), string(r.OrganizationID), strconv.FormatUint(r.ExpectedVersion, 10), r.Mode.Name())
+	write(strconv.Itoa(len(declared.domains)))
 	write(declared.domains...)
 	specs := make([]string, 0, len(declared.exclusions))
 	for _, e := range declared.exclusions {
@@ -198,6 +225,7 @@ func enforcementV1Correlation(r sso.EnforcementUpdateRequest, declared enforceme
 		specs = append(specs, fmt.Sprintf("%q|%q|%q|%d|%q|%d|%d", spec.TenantID, spec.OrganizationID, spec.UserID, spec.PolicyVersion, spec.FactorID, spec.EnrollmentVersion, spec.FactorAuthorityVersion))
 	}
 	slices.Sort(specs)
+	write(strconv.Itoa(len(specs)))
 	write(specs...)
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -213,6 +241,10 @@ func (s *EnforcementUpdateKeyedService) journaledEnforcementUpdate(ctx context.C
 	var forbidden identity.ForbiddenError
 	if errors.As(err, &forbidden) || errors.Is(err, sso.ErrForbidden) {
 		return identity.CommandResult{}, false, nil
+	}
+	var unknown identity.UnknownCommitError
+	if errors.As(err, &unknown) {
+		return identity.CommandResult{}, false, sso.EnforcementUpdateUnknownCompletionError{}
 	}
 	if err != nil {
 		return receipt, true, err

@@ -20,7 +20,15 @@
   Route, domain-proof or MFA version drift between the attempts no longer turns
   that replay into a conflict; the same `CommandID` with another key or request
   still conflicts. The owners' receipt `QueryPolicy` must authorize the
-  administrator's own enforcement-update receipts for the lookup to find them.
+  administrator's own enforcement-update receipts for the lookup to find them. A
+  replay discloses only the caller's own command for the same organization;
+  another administrator's, organization's, key's or request's command under
+  that `CommandID` is a `ConflictError` with no completion. A terminal
+  NotCommitted command is a conflict (retry with a new `CommandID`), and a
+  pending or unknown one returns `EnforcementUpdateUnknownCompletionError`.
+  The command `CorrelationID` changes from the `CommandID` to this binding, so
+  a v1 command journaled by the previous version conflicts on retry; retry it
+  under a new `CommandID`.
 
 - Add `EnforcementPolicyDomainsMigrationSource`, which records each required
   enforcement revision's verified domains. Install it before running this
