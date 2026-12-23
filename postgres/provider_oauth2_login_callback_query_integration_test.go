@@ -87,8 +87,10 @@ func TestNativeOAuth2LoginCallbackQueryScale(t *testing.T) {
 	// timeout, and it and the steps after it run on their own budget rather
 	// than what remains of the fixture's 90 seconds. The measured queries keep
 	// a 10-second guard against a hang; their cost is asserted separately,
-	// from EXPLAIN execution time and plan shape.
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	// from EXPLAIN execution time and plan shape. The budget stays below the
+	// 5-minute pre-auth flow TTL the fixture issued, so an overrun fails here
+	// with a deadline instead of later as an expired callback.
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	tx, err := f.pool.Raw().Begin(ctx)
 	if err != nil {
