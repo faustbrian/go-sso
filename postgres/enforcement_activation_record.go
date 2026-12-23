@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	organization "github.com/faustbrian/go-organization"
 	"strconv"
 
 	identity "github.com/faustbrian/go-identity"
@@ -62,7 +63,7 @@ func validEnforcementActivationPredecessor(version uint64) bool {
 	return version > 0 && version < ^uint64(0)-1
 }
 
-func stageEnforcementActivation(ctx context.Context, w kernel.Work, binding identity.CommandBinding, lifecycle kernel.LifecyclePlan, owner enforcementRecoveryOwner) error {
+func stageEnforcementActivation(ctx context.Context, w kernel.Work, binding identity.CommandBinding, lifecycle kernel.LifecyclePlan, owner enforcementRecoveryOwner, domain string) error {
 	if binding.UserID != owner.user || !validEnforcementActivationPredecessor(lifecycle.BeforeVersion) ||
 		enforcementAdminUpdate.ValidateRecordVersions(lifecycle.BeforeVersion, lifecycle.AfterVersion) != nil {
 		return identity.ForbiddenError{}
@@ -76,10 +77,53 @@ func stageEnforcementActivation(ctx context.Context, w kernel.Work, binding iden
 	if count != 1 {
 		return identity.ConflictError{}
 	}
+	if canonical, err := organization.CanonicalDomain(domain); err != nil || canonical != domain {
+		return identity.ForbiddenError{}
+	}
+	inserted, err := w.Exec(ctx, insertEnforcementPolicyDomainSQL, string(binding.TenantID), binding.RecordID,
+		strconv.FormatUint(lifecycle.AfterVersion, 10), domain)
+	if err != nil {
+		return err
+	}
+	if inserted != 1 {
+		return identity.UnavailableError{}
+	}
 	return nil
 }
 
-func requireEnforcementActivationRecord(ctx context.Context, w kernel.Work, binding identity.CommandBinding, version uint64, owner enforcementRecoveryOwner) error {
+// readEnforcementPolicyDomains returns the recorded domain set of one exact
+// required revision. Callers hold the policy row lock from their CAS.
+func readEnforcementPolicyDomains(ctx context.Context, w kernel.Work, tenant identity.TenantID, org string, version uint64) ([]string, error) {
+	rows, err := w.Query(ctx, readEnforcementPolicyDomainsSQL, string(tenant), org, strconv.FormatUint(version, 10))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var domains []string
+	for rows.Next() {
+		var domain string
+		if err := rows.Scan(&domain); err != nil {
+			return nil, err
+		}
+		domains = append(domains, domain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(domains) > 128 {
+		return nil, identity.UnavailableError{}
+	}
+	return domains, nil
+}
+
+func requireEnforcementActivationRecord(ctx context.Context, w kernel.Work, binding identity.CommandBinding, version uint64, owner enforcementRecoveryOwner, domain string) error {
+	domains, err := readEnforcementPolicyDomains(ctx, w, binding.TenantID, binding.RecordID, version)
+	if err != nil {
+		return err
+	}
+	if len(domains) != 1 || domains[0] != domain {
+		return identity.UnavailableError{}
+	}
 	rows, err := w.Query(ctx, checkEnforcementActivationSQL, string(binding.TenantID), binding.RecordID,
 		strconv.FormatUint(version, 10), string(owner.user), owner.totp,
 		strconv.FormatUint(owner.enrollment, 10), strconv.FormatUint(owner.authority, 10))

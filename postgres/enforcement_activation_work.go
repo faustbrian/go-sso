@@ -26,6 +26,9 @@ type enforcementActivationPhase struct {
 	route       enforcementProviderReadiness
 	recovery    enforcementRecoveryReadiness
 	recoverable enforcementRecoveryOwner
+	// domain is the routed verified domain bound in the command intent; it is
+	// recorded as the successor revision's enforcement domain set.
+	domain string
 }
 
 func (*enforcementActivationPhase) Descriptor() kernel.ContributorDescriptor {
@@ -52,7 +55,7 @@ func (p *enforcementActivationPhase) ApplyFeature(ctx context.Context, w kernel.
 	if err != nil {
 		return identity.FeatureReceipt{}, err
 	}
-	if err := stageEnforcementActivation(ctx, w, binding, p.lifecycle, p.recoverable); err != nil {
+	if err := stageEnforcementActivation(ctx, w, binding, p.lifecycle, p.recoverable, p.domain); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	if err := p.requireUsableSuccessor(ctx, w, binding); err != nil {
@@ -90,7 +93,7 @@ func (p *enforcementActivationPhase) requireActivationAuthority(ctx context.Cont
 }
 
 func (p *enforcementActivationPhase) requireUsableSuccessor(ctx context.Context, w kernel.Work, binding identity.CommandBinding) error {
-	if err := requireEnforcementActivationRecord(ctx, w, binding, p.lifecycle.AfterVersion, p.recoverable); err != nil {
+	if err := requireEnforcementActivationRecord(ctx, w, binding, p.lifecycle.AfterVersion, p.recoverable, p.domain); err != nil {
 		return err
 	}
 	// Test the original authenticated owner's independent password/TOTP path

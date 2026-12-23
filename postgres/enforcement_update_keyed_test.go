@@ -31,9 +31,9 @@ func keyedEnforcementRequest(t *testing.T, mode string) EnforcementUpdateKeyedRe
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := EnforcementUpdateKeyedRequest{Authentication: EnforcementAdminRequest{TenantID: "tenant", OrganizationID: "organization"}, ExpectedVersion: 7, Mode: selected, Key: key}
+	r := EnforcementUpdateKeyedRequest{Authentication: EnforcementAdminRequest{TenantID: "tenant", OrganizationID: "organization"}, ExpectedVersion: 7, Mode: selected, Domain: "example.com", Key: key}
 	if mode == "required" {
-		r.Provider, r.Domain = "provider", "example.com"
+		r.Provider = "provider"
 	}
 	return r
 }
@@ -66,6 +66,7 @@ func TestEnforcementUpdateKeyedRequiresConfiguredOwnerAndExactIntent(t *testing.
 				}
 			},
 			func(r *EnforcementUpdateKeyedRequest) { r.Domain = "Example.COM" },
+			func(r *EnforcementUpdateKeyedRequest) { r.Domain = "" },
 		} {
 			changed := r
 			change(&changed)
@@ -259,30 +260,6 @@ func TestEnforcementUpdateKeyedProjectsOnlyExactHistoricalReceipt(t *testing.T) 
 		foreign.Binding.CommandID = deactivationTestCommandID(t)
 		if _, err := enforcementUpdateKeyedResult(r, binding, foreign, nil); !errors.Is(err, sso.ErrUnavailable) {
 			t.Fatal("another original command acquired historical success", err)
-		}
-	}
-}
-
-func TestEnforcementUpdateKeyedRequestBindsRootTransitionToAuthenticatedScope(t *testing.T) {
-	for _, mode := range []string{"required", "disabled"} {
-		want := keyedEnforcementRequest(t, mode)
-		root := want.transition()
-		got, err := NewEnforcementUpdateKeyedRequest(want.Authentication, root)
-		if err != nil || !reflect.DeepEqual(got, want) || got.transition() != root {
-			t.Fatalf("%s root transition not mapped exactly: %v", mode, err)
-		}
-		for name, change := range map[string]func(*EnforcementAdminRequest, *sso.EnforcementUpdateRequest){
-			"other tenant": func(a *EnforcementAdminRequest, _ *sso.EnforcementUpdateRequest) { a.TenantID = "other-tenant" },
-			"other organization": func(_ *EnforcementAdminRequest, r *sso.EnforcementUpdateRequest) {
-				r.OrganizationID = "other-organization"
-			},
-			"invalid transition": func(_ *EnforcementAdminRequest, r *sso.EnforcementUpdateRequest) { r.ExpectedVersion = 0 },
-		} {
-			auth, transition := want.Authentication, root
-			change(&auth, &transition)
-			if got, err := NewEnforcementUpdateKeyedRequest(auth, transition); !errors.Is(err, sso.ErrInvalidInput) || got != (EnforcementUpdateKeyedRequest{}) {
-				t.Fatalf("%s %s admitted: %v", mode, name, err)
-			}
 		}
 	}
 }

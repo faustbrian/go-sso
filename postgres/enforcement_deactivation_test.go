@@ -46,7 +46,7 @@ func TestEnforcementDeactivationRejectsInvalidVersionsBeforeObservation(t *testi
 func TestEnforcementDeactivationIntentRetainsOriginalActorTOTPAndExactRevision(t *testing.T) {
 	binding := deactivationTestBinding(t)
 	owner := enforcementRecoveryOwner{user: binding.UserID, totp: string(deactivationTestCommandID(t)), enrollment: 4, authority: 7}
-	command, err := newEnforcementDeactivationCommand(binding, owner, 9)
+	command, err := newEnforcementDeactivationCommand(binding, owner, 9, []string{"a.example", "b.example"}, enforcementV1Declaration{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +62,7 @@ func TestEnforcementDeactivationIntentRetainsOriginalActorTOTPAndExactRevision(t
 		"sso.enforcement.recovery.factor":                   {Kind: identity.FeatureText, Text: owner.totp},
 		"sso.enforcement.recovery.enrollment-version":       {Kind: identity.FeatureUint64, Uint64: 4},
 		"sso.enforcement.recovery.factor-authority-version": {Kind: identity.FeatureUint64, Uint64: 7},
+		"sso.enforcement.verified-domains":                  {Kind: identity.FeatureText, Text: "a.example\nb.example"},
 	}
 	if len(intent.Fields) != len(want) {
 		t.Fatal("deactivation omitted or added command intent")
@@ -78,7 +79,7 @@ func TestEnforcementDeactivationIntentRetainsOriginalActorTOTPAndExactRevision(t
 		t.Fatal("caller projection rewrote retained deactivation intent")
 	}
 	owner.user = "foreign"
-	if _, err := newEnforcementDeactivationCommand(binding, owner, 9); err == nil {
+	if _, err := newEnforcementDeactivationCommand(binding, owner, 9, []string{"example.com"}, enforcementV1Declaration{}); err == nil {
 		t.Fatal("foreign actor was substituted for the authenticated TOTP owner")
 	}
 }
@@ -86,7 +87,7 @@ func TestEnforcementDeactivationIntentRetainsOriginalActorTOTPAndExactRevision(t
 func TestEnforcementDeactivationPhaseFencesOrdinaryOperationAndExactLifecycle(t *testing.T) {
 	binding := deactivationTestBinding(t)
 	owner := enforcementRecoveryOwner{user: binding.UserID, totp: string(deactivationTestCommandID(t)), enrollment: 4, authority: 7}
-	command, err := newEnforcementDeactivationCommand(binding, owner, 9)
+	command, err := newEnforcementDeactivationCommand(binding, owner, 9, []string{"example.com"}, enforcementV1Declaration{})
 	if err != nil {
 		t.Fatal(err)
 	}

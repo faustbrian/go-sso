@@ -109,10 +109,10 @@ func NewEnforcementActivationService(pool *database.Pool, config EnforcementActi
 // one successor revision and associated audit and lifecycle outcome. On an
 // ambiguous commit recover the original CommandID, never mint a substitute.
 func (s *EnforcementActivationService) Activate(ctx context.Context, request EnforcementActivationRequest) (EnforcementActivationResult, error) {
-	return s.activate(ctx, request, string(request.CommandID))
+	return s.activate(ctx, request, string(request.CommandID), enforcementV1Declaration{})
 }
 
-func (s *EnforcementActivationService) activate(ctx context.Context, request EnforcementActivationRequest, correlation string) (EnforcementActivationResult, error) {
+func (s *EnforcementActivationService) activate(ctx context.Context, request EnforcementActivationRequest, correlation string, declared enforcementV1Declaration) (EnforcementActivationResult, error) {
 	var out EnforcementActivationResult
 	if ctx == nil || s == nil || s.admin == nil || !validEnforcementActivationPredecessor(request.ExpectedVersion) || request.Provider == "" || !providerID(correlation) {
 		return out, sso.ErrInvalidInput
@@ -147,6 +147,9 @@ func (s *EnforcementActivationService) activate(ctx context.Context, request Enf
 	if err != nil {
 		return out, sso.ErrForbidden
 	}
+	if err := declared.requireActivation(tenant, org, request.ExpectedVersion+1, owner, selected.Proof.Key.Domain); err != nil {
+		return out, err
+	}
 	b := identity.CommandBinding{CommandID: request.CommandID, TenantID: tenant, UserID: owner.user,
 		ActorID: identity.ActorID(owner.user), ActorKind: authorization.SubjectUser, RecordID: string(org),
 		OperationID: enforcementAdminUpdate.OperationID, SchemaID: enforcementAdminUpdate.SchemaID, SchemaVersion: enforcementAdminUpdate.SchemaVersion,
@@ -159,12 +162,16 @@ func (s *EnforcementActivationService) activate(ctx context.Context, request Enf
 		identity.FeatureField{Name: "sso.enforcement.domain-version", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.Proof.ProofVersion}},
 		identity.FeatureField{Name: "sso.enforcement.credential-generation", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.CredentialGeneration}},
 	)
+	fields, err = declared.bind(fields)
+	if err != nil {
+		return out, err
+	}
 	command, err := identity.NewFeatureCommand(identity.FeatureCommandSpec{Binding: b, Operation: enforcementAdminUpdate, Fields: fields})
 	if err != nil {
 		return out, providerError(ctx, err)
 	}
 	phase := &enforcementActivationPhase{command: command, admin: s.admin, admission: a, csrf: request.Authentication.CSRF,
-		provider: request.Provider, route: route, recovery: recovery, recoverable: owner,
+		provider: request.Provider, route: route, recovery: recovery, recoverable: owner, domain: selected.Proof.Key.Domain,
 		lifecycle: kernel.LifecyclePlan{EventType: enforcementActivationEvent, BeforeVersion: request.ExpectedVersion, AfterVersion: request.ExpectedVersion + 1}}
 	receipt, err := s.commitActivation(ctx, b, phase)
 	out.Receipt = receipt
@@ -247,7 +254,8 @@ func commitEnforcementMutation(ctx context.Context, coordinator *kernel.Coordina
 		return result, providerError(ctx, err)
 	}
 	if reservation == (kernel.Reservation{}) {
-		return result, sso.ErrConflict
+		// The exact command and intent are already journaled.
+		return result, errEnforcementJournaled{}
 	}
 	work, err := coordinator.Begin(ctx, reservation)
 	if err != nil {

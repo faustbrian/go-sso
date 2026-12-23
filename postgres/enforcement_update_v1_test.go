@@ -1,0 +1,142 @@
+package postgres
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	identity "github.com/faustbrian/go-identity"
+	"github.com/faustbrian/go-sso"
+)
+
+func v1TestOwner(t *testing.T) enforcementRecoveryOwner {
+	t.Helper()
+	return enforcementRecoveryOwner{user: "admin", totp: string(deactivationTestCommandID(t)), enrollment: 4, authority: 7}
+}
+
+func v1TestExclusion(t *testing.T, owner enforcementRecoveryOwner, version uint64) sso.RecoveryExclusion {
+	t.Helper()
+	e, err := sso.NewRecoveryExclusion(sso.RecoveryExclusionSpec{TenantID: "tenant", OrganizationID: "organization", UserID: owner.user,
+		PolicyVersion: version, FactorID: identity.CommandID(owner.totp), EnrollmentVersion: owner.enrollment, FactorAuthorityVersion: owner.authority})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestEnforcementV1DeclaredSetsMustEqualDerivedSets(t *testing.T) {
+	owner := v1TestOwner(t)
+	exact := enforcementV1Declaration{selected: true, domains: []string{"example.com"}, exclusions: []sso.RecoveryExclusion{v1TestExclusion(t, owner, 8)}}
+	if err := exact.requireActivation("tenant", "organization", 8, owner, "example.com"); err != nil {
+		t.Fatal("exact declaration refused", err)
+	}
+	if err := (enforcementV1Declaration{}).requireActivation("tenant", "organization", 8, owner, "example.com"); err != nil {
+		t.Fatal("native profile declared nothing but was refused", err)
+	}
+	other := owner
+	other.enrollment++
+	mismatches := map[string]enforcementV1Declaration{
+		"other domain":         {selected: true, domains: []string{"other.example"}, exclusions: exact.exclusions},
+		"extra domain":         {selected: true, domains: []string{"example.com", "other.example"}, exclusions: exact.exclusions},
+		"no exclusion":         {selected: true, domains: exact.domains},
+		"stale enrollment":     {selected: true, domains: exact.domains, exclusions: []sso.RecoveryExclusion{v1TestExclusion(t, other, 8)}},
+		"wrong policy version": {selected: true, domains: exact.domains, exclusions: []sso.RecoveryExclusion{v1TestExclusion(t, owner, 7)}},
+		"extra exclusion":      {selected: true, domains: exact.domains, exclusions: []sso.RecoveryExclusion{v1TestExclusion(t, owner, 8), v1TestExclusion(t, other, 8)}},
+	}
+	var first error
+	for name, d := range mismatches {
+		err := d.requireActivation("tenant", "organization", 8, owner, "example.com")
+		if !errors.Is(err, sso.ConflictError{}) {
+			t.Fatalf("%s: got %v, want conflict", name, err)
+		}
+		if first == nil {
+			first = err
+		}
+		if err != first || fmt.Sprintf("%#v|%v", err, err) != fmt.Sprintf("%#v|%v", first, first) {
+			t.Fatalf("%s: mismatch error differs and could reveal which element differed", name)
+		}
+	}
+	if err := (enforcementV1Declaration{selected: true, exclusions: exact.exclusions}).requireDeactivation(); err != first {
+		t.Fatal("disabled mode with declared exclusions did not give the identical conflict", err)
+	}
+	if err := (enforcementV1Declaration{selected: true}).requireDeactivation(); err != nil {
+		t.Fatal("disabled mode with the derived empty set refused", err)
+	}
+	for _, native := range []error{identity.ConflictError{}, fmt.Errorf("work: %w", identity.ConflictError{}), sso.ErrConflict} {
+		if got := enforcementV1Error(native); got != first {
+			t.Fatalf("native conflict %v is distinguishable from a declared-set mismatch", native)
+		}
+	}
+	if got := enforcementV1Error(sso.ErrForbidden); got != sso.ErrForbidden {
+		t.Fatal("non-conflict error was reclassified")
+	}
+}
+
+func TestEnforcementV1BindsTheIdempotencyKeyIntoTheIntent(t *testing.T) {
+	key := func(raw string) identity.IdempotencyKey {
+		k, err := identity.NewIdempotencyKey([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	base := []identity.FeatureField{{Name: "sso.enforcement.mode", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "disabled"}}}
+	if got, err := (enforcementV1Declaration{}).bind(base); err != nil || len(got) != 1 {
+		t.Fatal("native profile gained an idempotency field", err)
+	}
+	a, err := enforcementV1Declaration{selected: true, key: key("Key-A")}.bind(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := enforcementV1Declaration{selected: true, key: key("Key-A")}.bind(base)
+	b, _ := enforcementV1Declaration{selected: true, key: key("Key-B")}.bind(base)
+	if len(a) != 2 || a[1].Name != "sso.enforcement.idempotency-key" || a[1].Value.Kind != identity.FeatureBytes || len(a[1].Value.Bytes) != 32 {
+		t.Fatal("idempotency key not bound as one 32-byte digest field")
+	}
+	if !bytes.Equal(a[1].Value.Bytes, again[1].Value.Bytes) || bytes.Equal(a[1].Value.Bytes, b[1].Value.Bytes) {
+		t.Fatal("key digest is not stable per key and distinct across keys")
+	}
+	if bytes.Contains(a[1].Value.Bytes, []byte("Key-A")) {
+		t.Fatal("raw idempotency key entered the intent")
+	}
+	if _, err := (enforcementV1Declaration{selected: true}).bind(base); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("v1 declaration without a key bound an intent", err)
+	}
+}
+
+func TestEnforcementUpdateV1RefusesBeforeNativeAccess(t *testing.T) {
+	s := &EnforcementUpdateKeyedService{activation: &EnforcementActivationService{}, deactivation: &EnforcementDeactivationService{}}
+	auth := EnforcementAdminRequest{TenantID: "tenant", OrganizationID: "organization"}
+	request := func(mode string, domains ...string) sso.EnforcementUpdateRequest {
+		selected, err := sso.ParseEnforcementMode(mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, _ := identity.NewIdempotencyKey([]byte("v1-key"))
+		r := sso.EnforcementUpdateRequest{CommandID: deactivationTestCommandID(t), OrganizationID: "organization", ExpectedVersion: 7,
+			VerifiedDomains: domains, Mode: selected, IdempotencyKey: k}
+		if mode == "required" {
+			r.RecoveryExclusions = []sso.RecoveryExclusion{v1TestExclusion(t, v1TestOwner(t), 8)}
+		}
+		return r
+	}
+	for name, c := range map[string]struct {
+		auth EnforcementAdminRequest
+		r    sso.EnforcementUpdateRequest
+	}{
+		"multi-domain required":  {auth, request("required", "a.example", "b.example")},
+		"foreign organization":   {EnforcementAdminRequest{TenantID: "tenant", OrganizationID: "other"}, request("disabled", "a.example")},
+		"invalid tenant binding": {EnforcementAdminRequest{OrganizationID: "organization"}, request("disabled", "a.example")},
+		"invalid request":        {auth, sso.EnforcementUpdateRequest{}},
+	} {
+		if _, err := s.EnforcementUpdate(context.Background(), c.auth, c.r); !errors.Is(err, sso.ErrInvalidInput) {
+			t.Fatalf("%s: got %v, want invalid argument", name, err)
+		}
+	}
+	var unset *EnforcementUpdateKeyedService
+	if _, err := unset.EnforcementUpdate(context.Background(), auth, request("disabled", "a.example")); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("unconfigured service accepted a request", err)
+	}
+}

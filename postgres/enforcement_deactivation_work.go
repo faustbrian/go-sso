@@ -7,6 +7,7 @@ import (
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	"github.com/faustbrian/go-identity/session"
+	"github.com/faustbrian/go-sso"
 )
 
 // Ordinary deactivation uses the existing update contract, not the separate
@@ -17,6 +18,8 @@ type enforcementDeactivationPhase struct {
 	admin     *EnforcementAdminAdmissionService
 	admission EnforcementAdminAdmission
 	csrf      session.CSRFToken
+	// domains is the sorted declared domain set bound in the command intent.
+	domains []string
 }
 
 func (*enforcementDeactivationPhase) Descriptor() kernel.ContributorDescriptor {
@@ -55,6 +58,16 @@ func (p *enforcementDeactivationPhase) ApplyFeature(ctx context.Context, w kerne
 		return identity.FeatureReceipt{}, err
 	}
 	if count != 1 {
+		return identity.FeatureReceipt{}, identity.ConflictError{}
+	}
+	// The CAS above holds the policy row lock, so the recorded set of the
+	// required revision cannot change before commit. Any mismatch, including a
+	// revision with no recorded set, is the same conflict.
+	recorded, err := readEnforcementPolicyDomains(ctx, w, binding.TenantID, binding.RecordID, p.lifecycle.BeforeVersion)
+	if err != nil {
+		return identity.FeatureReceipt{}, err
+	}
+	if len(recorded) == 0 || !sso.SameEnforcementDomains(p.domains, recorded) {
 		return identity.FeatureReceipt{}, identity.ConflictError{}
 	}
 	return identity.FeatureReceipt{Operation: enforcementAdminUpdate, BeforeVersion: p.lifecycle.BeforeVersion, AfterVersion: p.lifecycle.AfterVersion}, nil

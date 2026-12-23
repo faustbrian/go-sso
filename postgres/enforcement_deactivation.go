@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
@@ -41,6 +43,15 @@ type EnforcementDeactivationRequest struct {
 	Authentication  EnforcementAdminRequest
 	CommandID       identity.CommandID
 	ExpectedVersion uint64
+	// VerifiedDomains declares the current required revision's recorded domain
+	// set (1..128 unique canonical domains). It is never trusted: deactivation
+	// compares it exactly with the recorded set under the policy row lock and
+	// fails with a conflict that does not reveal which element differed. A
+	// revision with no recorded set, activated before
+	// EnforcementPolicyDomainsMigrationSource, always conflicts here; recover it
+	// with the emergency break-glass disable, then activate it again, which
+	// records its domain.
+	VerifiedDomains []string
 }
 
 // EnforcementDeactivationResult contains the disabled successor policy and
@@ -100,10 +111,10 @@ func NewEnforcementDeactivationService(pool *database.Pool, config EnforcementDe
 // Stale revisions do not change policy. After an unknown outcome, recover the
 // original CommandID; do not repeat the mutation under a new identity.
 func (s *EnforcementDeactivationService) Deactivate(ctx context.Context, request EnforcementDeactivationRequest) (EnforcementDeactivationResult, error) {
-	return s.deactivate(ctx, request, string(request.CommandID))
+	return s.deactivate(ctx, request, string(request.CommandID), enforcementV1Declaration{})
 }
 
-func (s *EnforcementDeactivationService) deactivate(ctx context.Context, request EnforcementDeactivationRequest, correlation string) (EnforcementDeactivationResult, error) {
+func (s *EnforcementDeactivationService) deactivate(ctx context.Context, request EnforcementDeactivationRequest, correlation string, declared enforcementV1Declaration) (EnforcementDeactivationResult, error) {
 	var out EnforcementDeactivationResult
 	if ctx == nil || s == nil || s.admin == nil || !validEnforcementDeactivationPredecessor(request.ExpectedVersion) || !providerID(correlation) {
 		return out, sso.ErrInvalidInput
@@ -111,6 +122,10 @@ func (s *EnforcementDeactivationService) deactivate(ctx context.Context, request
 	if _, err := identity.ParseCommandID(string(request.CommandID)); err != nil {
 		return out, sso.ErrInvalidInput
 	}
+	if err := sso.ValidateEnforcementDomains(request.VerifiedDomains); err != nil {
+		return out, sso.ErrInvalidInput
+	}
+	domains := slices.Sorted(slices.Values(request.VerifiedDomains))
 	ctx, cancel := context.WithTimeout(ctx, s.admin.maximum)
 	defer cancel()
 
@@ -131,11 +146,14 @@ func (s *EnforcementDeactivationService) deactivate(ctx context.Context, request
 		ActorID: identity.ActorID(actor.user), ActorKind: authorization.SubjectUser, RecordID: string(organization),
 		OperationID: enforcementAdminUpdate.OperationID, SchemaID: enforcementAdminUpdate.SchemaID, SchemaVersion: enforcementAdminUpdate.SchemaVersion,
 		PolicyID: s.policyID, PolicyVersion: uint64(s.admin.policy), CorrelationID: correlation}
-	command, err := newEnforcementDeactivationCommand(binding, actor, request.ExpectedVersion)
+	if err := declared.requireDeactivation(); err != nil {
+		return out, err
+	}
+	command, err := newEnforcementDeactivationCommand(binding, actor, request.ExpectedVersion, domains, declared)
 	if err != nil {
 		return out, providerError(ctx, err)
 	}
-	phase := &enforcementDeactivationPhase{command: command, admin: s.admin, admission: admission, csrf: request.Authentication.CSRF,
+	phase := &enforcementDeactivationPhase{command: command, admin: s.admin, admission: admission, csrf: request.Authentication.CSRF, domains: domains,
 		lifecycle: kernel.LifecyclePlan{EventType: enforcementActivationEvent, BeforeVersion: request.ExpectedVersion, AfterVersion: request.ExpectedVersion + 1}}
 	coordinator, registry, err := s.coordinator(phase)
 	if err != nil {
@@ -158,7 +176,7 @@ func (s *EnforcementDeactivationService) deactivate(ctx context.Context, request
 	return EnforcementDeactivationResult{Policy: policy, Receipt: receipt}, nil
 }
 
-func newEnforcementDeactivationCommand(binding identity.CommandBinding, actor enforcementRecoveryOwner, expectedVersion uint64) (identity.Command, error) {
+func newEnforcementDeactivationCommand(binding identity.CommandBinding, actor enforcementRecoveryOwner, expectedVersion uint64, domains []string, declared enforcementV1Declaration) (identity.Command, error) {
 	if !validEnforcementDeactivationPredecessor(expectedVersion) || binding.UserID != actor.user {
 		return identity.Command{}, identity.ForbiddenError{}
 	}
@@ -167,7 +185,13 @@ func newEnforcementDeactivationCommand(binding identity.CommandBinding, actor en
 	fields := append(actor.fields(binding.RecordID),
 		identity.FeatureField{Name: "sso.enforcement.mode", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "disabled"}},
 		identity.FeatureField{Name: "sso.enforcement.expected-version", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: expectedVersion}},
+		// Domains never contain a newline, so the sorted join is injective.
+		identity.FeatureField{Name: "sso.enforcement.verified-domains", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: strings.Join(domains, "\n")}},
 	)
+	fields, err := declared.bind(fields)
+	if err != nil {
+		return identity.Command{}, err
+	}
 	return identity.NewFeatureCommand(identity.FeatureCommandSpec{Binding: binding, Operation: enforcementAdminUpdate, Fields: fields})
 }
 

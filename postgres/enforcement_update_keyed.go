@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
@@ -33,7 +34,8 @@ func (EnforcementUpdateKeyedConfig) MarshalText() ([]byte, error) {
 
 // EnforcementUpdateKeyedRequest selects only disabled-to-required with one
 // explicit OIDC provider and canonical verified domain, or required-to-disabled
-// with no provider/domain. Preserve the entire transition and Key across retries.
+// with no provider and the current required revision's recorded domain, which
+// must match exactly or the update fails with a conflict. Preserve the entire transition and Key across retries.
 // Current password/TOTP cookie and CSRF custody are rechecked every time. The
 // transport must reject mixed credentials and enforce its exact trusted Origin.
 // No command ID, actor, factor or recovery exclusion can be supplied.
@@ -56,30 +58,25 @@ func (EnforcementUpdateKeyedRequest) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 
-// EnforcementUpdateKeyedResult is the root operation result: the sole native
-// receipt and, only on committed success, its exact historical policy successor.
-type EnforcementUpdateKeyedResult = sso.EnforcementUpdateResult
-
-// NewEnforcementUpdateKeyedRequest binds the storage-neutral transition to the
-// native cookie/CSRF custody. The transition's tenant and organization must
-// equal the authenticated scope exactly; a mismatch returns ErrInvalidInput
-// rather than selecting either scope. It performs no I/O or authorization.
-func NewEnforcementUpdateKeyedRequest(auth EnforcementAdminRequest, r sso.EnforcementUpdateRequest) (EnforcementUpdateKeyedRequest, error) {
-	if err := r.Validate(); err != nil || auth.TenantID != r.TenantID || auth.OrganizationID != r.OrganizationID {
-		return EnforcementUpdateKeyedRequest{}, sso.ErrInvalidInput
-	}
-	return EnforcementUpdateKeyedRequest{
-		Authentication: auth, ExpectedVersion: r.ExpectedVersion, Mode: r.Mode,
-		Provider: r.ProviderID, Domain: r.Domain, Key: r.IdempotencyKey,
-	}, nil
+// EnforcementUpdateKeyedResult carries the sole native receipt and, only on
+// committed success, its exact historical policy successor. Neither is current
+// policy or sign-in authority. Unknown outcomes carry no policy projection.
+type EnforcementUpdateKeyedResult struct {
+	Policy  sso.EnforcementPolicy
+	Receipt identity.CommandResult
 }
 
-// transition projects the keyed request onto the root operation contract.
-func (r EnforcementUpdateKeyedRequest) transition() sso.EnforcementUpdateRequest {
-	return sso.EnforcementUpdateRequest{
-		TenantID: r.Authentication.TenantID, OrganizationID: r.Authentication.OrganizationID,
-		ExpectedVersion: r.ExpectedVersion, Mode: r.Mode, ProviderID: r.Provider, Domain: r.Domain, IdempotencyKey: r.Key,
-	}
+func (EnforcementUpdateKeyedResult) Format(w fmt.State, _ rune) {
+	_, _ = w.Write([]byte("sso.postgres.EnforcementUpdateKeyedResult(redacted)"))
+}
+func (EnforcementUpdateKeyedResult) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (EnforcementUpdateKeyedResult) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (EnforcementUpdateKeyedResult) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.EnforcementUpdateKeyedResult(redacted)")
 }
 
 // EnforcementUpdateKeyedService adds original-request custody to the existing
@@ -128,7 +125,27 @@ func NewEnforcementUpdateKeyedService(activation *EnforcementActivationService, 
 }
 
 func validateEnforcementUpdateKeyedRequest(r EnforcementUpdateKeyedRequest) error {
-	return r.transition().Validate()
+	if !providerID(string(r.Authentication.TenantID)) || !providerID(string(r.Authentication.OrganizationID)) ||
+		!validEnforcementDeactivationPredecessor(r.ExpectedVersion) || r.Key == (identity.IdempotencyKey{}) {
+		return sso.ErrInvalidInput
+	}
+	domain, err := organization.CanonicalDomain(r.Domain)
+	if err != nil || domain != r.Domain {
+		return sso.ErrInvalidInput
+	}
+	switch r.Mode.Name() {
+	case "required":
+		if !validEnforcementActivationPredecessor(r.ExpectedVersion) || !providerID(string(r.Provider)) {
+			return sso.ErrInvalidInput
+		}
+	case "disabled":
+		if r.Provider != "" {
+			return sso.ErrInvalidInput
+		}
+	default:
+		return sso.ErrInvalidInput
+	}
+	return nil
 }
 
 // Update executes only the acknowledged new mapping winner through Activate or
@@ -183,11 +200,11 @@ func (s *EnforcementUpdateKeyedService) Update(ctx context.Context, r Enforcemen
 	if owner.candidate == original {
 		if required {
 			var result EnforcementActivationResult
-			result, err = s.activation.activate(ctx, EnforcementActivationRequest{Authentication: r.Authentication, CommandID: original.CommandID, ExpectedVersion: r.ExpectedVersion, Domain: r.Domain, Provider: r.Provider}, original.CorrelationID)
+			result, err = s.activation.activate(ctx, EnforcementActivationRequest{Authentication: r.Authentication, CommandID: original.CommandID, ExpectedVersion: r.ExpectedVersion, Domain: r.Domain, Provider: r.Provider}, original.CorrelationID, enforcementV1Declaration{})
 			out.Receipt = result.Receipt
 		} else {
 			var result EnforcementDeactivationResult
-			result, err = s.deactivation.deactivate(ctx, EnforcementDeactivationRequest{Authentication: r.Authentication, CommandID: original.CommandID, ExpectedVersion: r.ExpectedVersion}, original.CorrelationID)
+			result, err = s.deactivation.deactivate(ctx, EnforcementDeactivationRequest{Authentication: r.Authentication, CommandID: original.CommandID, ExpectedVersion: r.ExpectedVersion, VerifiedDomains: []string{r.Domain}}, original.CorrelationID, enforcementV1Declaration{})
 			out.Receipt = result.Receipt
 		}
 	} else {

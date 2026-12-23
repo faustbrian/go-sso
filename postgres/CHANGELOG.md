@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Add `EnforcementPolicyDomainsMigrationSource`, which records each required
+  enforcement revision's verified domains. Install it before running this
+  version: activation writes its routed domain in the same transaction and
+  fails closed without the table. There is no backfill, because the command
+  journal stores intent only as keyed digests; a revision activated before the
+  migration has no recorded domain and its ordinary disable fails with a
+  conflict. The emergency break-glass disable never reads domains. Operator
+  recovery: disable such a policy with the emergency break-glass disable,
+  then activate it again, which records its domain. The migration bounds its
+  brief foreign-key lock with a five-second `lock_timeout`; the runner must
+  retry it on that timeout. The foreign key is NO ACTION, so a future
+  organization-deletion cascade must delete domain rows before the policy row.
+- Consumer notes for this version: install
+  `EnforcementPolicyDomainsMigrationSource` before upgrading; the http/sso
+  enforcement-update disable must now carry the current domain; and a keyed
+  disable that was in flight across the upgrade cannot be retried under its
+  original key, because its intent now includes the domain.
+- `EnforcementDeactivationRequest` gains `VerifiedDomains`, compared exactly
+  with the recorded set under the policy row lock. The keyed update's disabled
+  mode now carries the current domain in `Domain`. A mismatch is a conflict.
+- Add `EnforcementUpdateKeyedService.EnforcementUpdate`, the v1
+  `identity.sso.enforcement.update` operation keyed by `CommandID`, with the
+  idempotency key bound into the intent. Required mode routes its single
+  declared domain to a provider; more than one domain is refused as an
+  unsupported profile. Declared domains and recovery exclusions must equal
+  the derived sets; every mismatch is the same `ConflictError`.
+- `EnforcementUpdateKeyedResult` is again a native struct, no longer an alias
+  of the root result; it still redacts and refuses serialization.
+- `NewEnforcementUpdateKeyedRequest` is removed; use `EnforcementUpdate` for
+  the v1 shape.
+
 - Add `NewBreakGlassIssueKeyedRequest`, which binds the root
   `sso.BreakGlassIssueRequest` to the authenticated cookie scope, and
   `BreakGlassIssueKeyedResult.Operation`, which projects the root result with
