@@ -782,7 +782,7 @@ func requireProviderAdminSessionDeadline(ctx context.Context, w kernel.Work, a p
 		return identity.ForbiddenError{}
 	}
 	if fresh {
-		lifetime, err := a.session.Session.Lifetime(at)
+		lifetime, err := providerSessionLifetime(a.session.Session, at)
 		if err != nil || !lifetime.Fresh {
 			return identity.ForbiddenError{}
 		}

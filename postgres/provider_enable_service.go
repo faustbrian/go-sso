@@ -74,7 +74,7 @@ func (s *ProviderService) admitFreshProviderWrite(ctx context.Context, observe f
 	if err != nil {
 		return providerAdmission{}, sso.ErrForbidden
 	}
-	lifetime, err := a.session.Session.Lifetime(a.verified)
+	lifetime, err := providerSessionLifetime(a.session.Session, a.verified)
 	if err != nil || !lifetime.Fresh {
 		return providerAdmission{}, sso.ErrForbidden
 	}

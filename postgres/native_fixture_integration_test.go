@@ -489,6 +489,16 @@ func (f *orgFixture) seedUser(t *testing.T, tenant identity.TenantID, user ident
 	if _, e := authority.InitializeAuthority(f.ctx, f.pool.Raw(), policyScope, time.Second); e != nil {
 		t.Fatal(e)
 	}
+	f.seedSession(t, tenant, user, "", time.Now().UTC().Truncate(time.Microsecond), time.Second)
+}
+
+// seedSession issues a password session for an existing user, stamped at now
+// on whichever clock the caller reads, with its proof issued proofAge
+// earlier. suffix keeps the session and family IDs of a second session apart
+// from the first. The session becomes the user's fixture authentication.
+func (f *orgFixture) seedSession(t *testing.T, tenant identity.TenantID, user identity.UserID, suffix string, now time.Time, proofAge time.Duration) {
+	t.Helper()
+	policyScope := authority.AuthorityScope{TenantID: authorization.TenantID(tenant), PolicyNamespace: "users", SubjectID: authorization.SubjectID(user)}
 	remember, e := session.ResolveRememberPolicy(session.BrowserSession, session.LifetimeConfig{Default: session.BrowserSession, AbsoluteTTL: time.Hour, IdleTTL: 30 * time.Minute, RefreshAfter: 5 * time.Minute, FreshFor: 15 * time.Minute})
 	if e != nil {
 		t.Fatal(e)
@@ -497,7 +507,7 @@ func (f *orgFixture) seedUser(t *testing.T, tenant identity.TenantID, user ident
 	if e != nil {
 		t.Fatal(e)
 	}
-	sessionID, family := "session-"+string(user), "family-"+string(user)
+	sessionID, family := "session-"+string(user)+suffix, "family-"+string(user)+suffix
 	sk, e := sessionpg.SessionAuthorityKeys(tenant, user, family, sessionID)
 	if e != nil {
 		t.Fatal(e)
@@ -524,8 +534,7 @@ func (f *orgFixture) seedUser(t *testing.T, tenant identity.TenantID, user ident
 	if e != nil {
 		t.Fatal(e)
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	metadata := session.AuthenticationMetadata{Kind: session.AuthenticationVerified, Proof: proofauthentication.Proof{ID: "abcdefghijklmnopqrstuv", Tenant: string(tenant), Subject: string(user), Method: "password", Assurance: proofauthentication.AssuranceSingleFactor, Purpose: "session-issue", Audience: f.profile.Audience, IssuedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute)}, ProofVersion: 1, CredentialID: "password", CredentialVersion: 1}
+	metadata := session.AuthenticationMetadata{Kind: session.AuthenticationVerified, Proof: proofauthentication.Proof{ID: "abcdefghijklmnopqrstuv", Tenant: string(tenant), Subject: string(user), Method: "password", Assurance: proofauthentication.AssuranceSingleFactor, Purpose: "session-issue", Audience: f.profile.Audience, IssuedAt: now.Add(-proofAge), ExpiresAt: now.Add(time.Minute)}, ProofVersion: 1, CredentialID: "password", CredentialVersion: 1}
 	record, e := session.NewSession(session.SessionSpec{SessionID: sessionID, FamilyID: family, TenantID: tenant, UserID: user, Audience: f.profile.Audience, Version: 1, FamilyVersion: 1, Remember: remember, Authority: vector, Lookup: digest, Authentication: metadata, IssuedAt: now, LastActivityAt: now})
 	if e != nil {
 		t.Fatal(e)

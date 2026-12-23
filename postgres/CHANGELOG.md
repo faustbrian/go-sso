@@ -59,6 +59,18 @@
   replacement that changes the certificates, clears the pin. An exact retry
   after the document's validUntil is refused as invalid input.
 
+- Admit a just-issued owner session when the database clock trails the
+  application clock that stamped it. Browser provider registration, credential
+  rotation, enablement, disablement, directory sync and the other
+  administrative writes that require a fresh session judged it on database
+  time, before its issue stamp, and refused with `ErrForbidden`; an 80ms
+  clock step was enough. Through go-identity's `DeadlineInstant`, a session
+  stamped up to `MaximumStampLead` (five seconds) ahead of database time now
+  counts as issued then, and its expiry and freshness are judged at database
+  time, or at its latest stamp when that is later. A session stamped further
+  ahead is still refused. Requires a go-identity that exports
+  `DeadlineInstant`.
+
 - Break-glass consume config, service, begin and consume requests, and the
   consume result now log only a redacted label through `slog` instead of a
   serialization error. `BreakGlassConsume` documents that a used grant is
