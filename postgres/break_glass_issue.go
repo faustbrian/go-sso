@@ -67,6 +67,9 @@ type BreakGlassIssueRequest struct {
 	PolicyVersion  uint64
 	Recipient      identity.UserID
 	Reason         string
+	// ExpiresAt optionally shortens the grant; see sso.BreakGlassIssueRequest.
+	// Zero is the full fifteen minutes.
+	ExpiresAt time.Time
 }
 
 func (BreakGlassIssueRequest) Format(s fmt.State, _ rune) {
@@ -204,8 +207,8 @@ func NewBreakGlassIssueService(pool *database.Pool, config BreakGlassIssueConfig
 
 // BreakGlassIssue approves only the real current organization owner with
 // fresh password/TOTP and exact CSRF plus a separate policy Allow. It commits
-// the one-use, fifteen-minute grant and issue audit together, with no policy
-// or session effect. Replay and uncertain commits return no credential.
+// the one-use grant, at most fifteen minutes long and shortened by ExpiresAt,
+// and the issue audit together, with no policy or session effect. Replay and uncertain commits return no credential.
 func (s *BreakGlassIssueService) BreakGlassIssue(ctx context.Context, r BreakGlassIssueRequest) (out BreakGlassIssueResult, err error) {
 	return s.breakGlassIssue(ctx, r, string(r.CommandID), EnforcementAdminAdmission{}, nil)
 }
@@ -219,7 +222,7 @@ func (s *BreakGlassIssueService) breakGlassIssue(ctx context.Context, r BreakGla
 		}
 	}()
 	if s == nil || s.admin == nil || ctx == nil || r.PolicyVersion == 0 || r.PolicyVersion == ^uint64(0) ||
-		!providerID(string(r.Recipient)) || !validBreakGlassIssueReason(r.Reason) {
+		!sso.ValidBreakGlassRecipient(r.Recipient) || !validBreakGlassIssueReason(r.Reason) {
 		return out, sso.ErrInvalidInput
 	}
 	if _, err := identity.ParseCommandID(string(r.CommandID)); err != nil {
@@ -253,7 +256,12 @@ func (s *BreakGlassIssueService) breakGlassIssue(ctx context.Context, r BreakGla
 	digest := providerLoginPayloadMAC(s.config.ReasonCommitmentKey, 1, "identity.sso.break-glass.reason.v1",
 		[]byte(tenant), []byte(b.ActorID), []byte(b.UserID), []byte(b.RecordID), []byte(b.CommandID),
 		[]byte(strconv.FormatUint(recipient.AuthorityVersion, 10)), []byte(r.Reason))
-	intent := kernel.SSOBreakGlassIssueIntent{PolicyVersion: r.PolicyVersion, IssuedAt: claim.evaluated.UTC().Truncate(time.Second), ReasonDigest: digest}
+	issuedAt := claim.evaluated.UTC().Truncate(time.Second)
+	expires, err := sso.BreakGlassIssueRequest{ExpiresAt: r.ExpiresAt}.BreakGlassExpiry(issuedAt)
+	if err != nil {
+		return out, sso.ErrInvalidInput
+	}
+	intent := kernel.SSOBreakGlassIssueIntent{PolicyVersion: r.PolicyVersion, IssuedAt: issuedAt, ReasonDigest: digest, ExpiresAt: r.ExpiresAt}
 	fields, err := kernel.SSOBreakGlassIssueFields(intent)
 	if err != nil {
 		return out, providerError(ctx, err)
@@ -262,7 +270,7 @@ func (s *BreakGlassIssueService) breakGlassIssue(ctx context.Context, r BreakGla
 	if err != nil {
 		return out, providerError(ctx, err)
 	}
-	issued, err := s.config.Issuer.PrepareSSOBreakGlass(ctx, b, intent.PolicyVersion, intent.IssuedAt)
+	issued, err := s.config.Issuer.PrepareSSOBreakGlassUntil(ctx, b, intent.PolicyVersion, intent.IssuedAt, expires)
 	if err != nil {
 		return out, providerError(ctx, err)
 	}
@@ -293,7 +301,6 @@ func (s *BreakGlassIssueService) breakGlassIssue(ctx context.Context, r BreakGla
 	if err != nil {
 		return out, err
 	}
-	expires := intent.IssuedAt.Add(15 * time.Minute)
 	return BreakGlassIssueResult{AuditID: result.AuditEventID, ExpiresAt: expires, reveal: &breakGlassDisclosure{
 		issuedAt: intent.IssuedAt, expiresAt: expires, maximum: s.config.MaximumDuration,
 		clock: s.admin.clock, envelope: s.config.Envelope, context: aad, sealed: sealed,

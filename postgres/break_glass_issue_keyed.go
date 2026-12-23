@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
@@ -32,14 +33,17 @@ func (BreakGlassIssueKeyedConfig) MarshalText() ([]byte, error) {
 // enforcement revision, recipient and reason. Retain all of them across retries.
 // Authentication is always current ordinary password/TOTP cookie and stored
 // CSRF custody; trusted transport independently enforces its exact Origin and
-// rejects mixed credentials. The native grant lifetime remains fifteen minutes;
-// callers cannot choose a different lifetime or supply execution authority.
+// rejects mixed credentials. The grant lifetime is at most fifteen minutes;
+// ExpiresAt may only shorten it and callers cannot supply execution authority.
 type BreakGlassIssueKeyedRequest struct {
 	Authentication EnforcementAdminRequest
 	PolicyVersion  uint64
 	Recipient      identity.UserID
 	Reason         string
-	Key            identity.IdempotencyKey
+	// ExpiresAt optionally shortens the grant; it is part of the original
+	// request and must be preserved across retries.
+	ExpiresAt time.Time
+	Key       identity.IdempotencyKey
 }
 
 func (BreakGlassIssueKeyedRequest) Format(w fmt.State, _ rune) {
@@ -91,7 +95,10 @@ func (BreakGlassIssueKeyedService) MarshalText() ([]byte, error) {
 
 // NewBreakGlassIssueKeyedService performs local validation only. The original
 // owner's envelope, primary, policy and one-use issuer remain the sole owners.
-// Selecting it does not change the existing direct CommandID API.
+// Selecting it does not change the existing direct CommandID API. Because it
+// performs no I/O it cannot detect a missing request-key expiry migration;
+// without that migration an exact retry of a committed issuance fails as
+// unavailable, so install it before enabling the keyed owner.
 func NewBreakGlassIssueKeyedService(issue *BreakGlassIssueService, config BreakGlassIssueKeyedConfig) (*BreakGlassIssueKeyedService, error) {
 	if issue == nil || issue.admin == nil || issue.directory == nil || issue.config.Issuer == nil ||
 		issue.config.Envelope == nil || issue.config.Coordinator.QueryPolicy == nil ||
@@ -106,6 +113,19 @@ func NewBreakGlassIssueKeyedService(issue *BreakGlassIssueService, config BreakG
 	return s, nil
 }
 
+// breakGlassIssueKeyedExpiry checks the requested expiry against the
+// observed issuance instant, which the original issuance also uses. An exact
+// retry after a shortened grant's expiry is refused here as well.
+func breakGlassIssueKeyedExpiry(admission EnforcementAdminAdmission, r BreakGlassIssueKeyedRequest) error {
+	if admission.state == nil {
+		return sso.ErrForbidden
+	}
+	if _, err := r.operation().BreakGlassExpiry(admission.state.evaluated.UTC().Truncate(time.Second)); err != nil {
+		return sso.ErrInvalidInput
+	}
+	return nil
+}
+
 func validateBreakGlassIssueKeyedRequest(r BreakGlassIssueKeyedRequest) error {
 	return r.operation().Validate()
 }
@@ -118,13 +138,14 @@ func NewBreakGlassIssueKeyedRequest(auth EnforcementAdminRequest, r sso.BreakGla
 	if err := r.Validate(); err != nil || auth.TenantID != r.TenantID || auth.OrganizationID != r.OrganizationID {
 		return BreakGlassIssueKeyedRequest{}, sso.ErrInvalidInput
 	}
-	return BreakGlassIssueKeyedRequest{Authentication: auth, PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason, Key: r.IdempotencyKey}, nil
+	return BreakGlassIssueKeyedRequest{Authentication: auth, PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason,
+		ExpiresAt: r.ExpiresAt, Key: r.IdempotencyKey}, nil
 }
 
 // operation projects the keyed request onto the root operation contract.
 func (r BreakGlassIssueKeyedRequest) operation() sso.BreakGlassIssueRequest {
 	return sso.BreakGlassIssueRequest{TenantID: r.Authentication.TenantID, OrganizationID: r.Authentication.OrganizationID,
-		PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason, IdempotencyKey: r.Key}
+		PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason, ExpiresAt: r.ExpiresAt, IdempotencyKey: r.Key}
 }
 
 // Operation projects the native outcome onto the root result. Credential is
@@ -172,8 +193,21 @@ func (s *BreakGlassIssueKeyedService) Issue(ctx context.Context, r BreakGlassIss
 		return out, sso.ErrUnavailable
 	}
 	scope := owner.scope()
-	prepared, wire, err := coordinator.ResolvePreparedRequestKey(ctx, scope, r.Key, intent,
-		s.decision(r, owner.actor, "identity.request-admission", scope.RouteID), owner.registration(), owner)
+	admissionDecision := s.decision(r, owner.actor, "identity.request-admission", scope.RouteID)
+	// An exact retry of an already mapped key replays its original outcome even
+	// after a shortened grant expired. Only an unmapped key checks the expiry
+	// bound, before the key is mapped or consumed.
+	_, existing, mapped, err := coordinator.ReadPreparedRequestKey(ctx, scope, r.Key, intent, admissionDecision, owner.registration(), owner)
+	clear(existing)
+	if err != nil {
+		return out, providerError(ctx, err)
+	}
+	if !mapped {
+		if err := breakGlassIssueKeyedExpiry(admission, r); err != nil {
+			return out, err
+		}
+	}
+	prepared, wire, err := coordinator.ResolvePreparedRequestKey(ctx, scope, r.Key, intent, admissionDecision, owner.registration(), owner)
 	defer clear(wire)
 	if err != nil {
 		return out, providerError(ctx, err)
@@ -185,7 +219,7 @@ func (s *BreakGlassIssueKeyedService) Issue(ctx context.Context, r BreakGlassIss
 	var issue BreakGlassIssueResult
 	if owner.candidate == original {
 		issue, err = s.issue.breakGlassIssue(ctx, BreakGlassIssueRequest{Authentication: r.Authentication, CommandID: original.CommandID,
-			PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason}, original.CorrelationID, admission, &out.Receipt)
+			PolicyVersion: r.PolicyVersion, Recipient: r.Recipient, Reason: r.Reason, ExpiresAt: r.ExpiresAt}, original.CorrelationID, admission, &out.Receipt)
 	} else {
 		out.Receipt, err = coordinator.ExpirePreparedFeatureCommand(ctx, providerRecovery(original),
 			s.decision(r, owner.actor, "identity.user", string(r.Recipient)), owner.registration(), owner)

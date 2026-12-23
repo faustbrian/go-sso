@@ -350,3 +350,74 @@ func TestBreakGlassIssueRootCredentialRevealsLiveCustodyOnce(t *testing.T) {
 		t.Fatal("replayed or recovered commit projected a credential", err)
 	}
 }
+
+func TestBreakGlassIssueKeyedIntentBindsOnlyAShortenedExpiry(t *testing.T) {
+	base := &BreakGlassIssueService{config: BreakGlassIssueConfig{PolicyID: "policy", ReasonCommitmentKey: [32]byte{1}, KeyReference: "key"}}
+	r := keyedBreakGlassRequest(t)
+	original, err := breakGlassIssueKeyedIntent(r, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields, _ := original.Fields()
+	for _, f := range fields {
+		if f.Name == "expires-at" {
+			t.Fatal("default expiry changed the original seven-field intent")
+		}
+	}
+	shortened := r
+	shortened.ExpiresAt = time.Unix(1_900_000_000, 0).UTC()
+	first, err := breakGlassIssueKeyedIntent(shortened, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := shortened
+	other.ExpiresAt = shortened.ExpiresAt.Add(time.Minute)
+	second, err := breakGlassIssueKeyedIntent(other, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := first.Fields()
+	b, _ := second.Fields()
+	if len(a) != len(fields)+1 || reflect.DeepEqual(a, b) || reflect.DeepEqual(a, fields) {
+		t.Fatal("a shortened expiry is not bound into the keyed intent")
+	}
+	if err := validateBreakGlassIssueKeyedRequest(shortened); err != nil {
+		t.Fatal("whole-second UTC expiry refused", err)
+	}
+	shortened.ExpiresAt = shortened.ExpiresAt.Add(time.Millisecond)
+	if err := validateBreakGlassIssueKeyedRequest(shortened); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("subsecond expiry admitted", err)
+	}
+	utf8Recipient := r
+	utf8Recipient.Recipient = "empfänger"
+	if err := validateBreakGlassIssueKeyedRequest(utf8Recipient); err != nil {
+		t.Fatal("identity-profile UTF-8 recipient refused", err)
+	}
+}
+
+func TestBreakGlassIssueKeyedRefusesAnOutOfBoundExpiryBeforeTheKey(t *testing.T) {
+	evaluated := time.Date(2026, 12, 23, 12, 0, 0, 900_000_000, time.UTC)
+	admission := EnforcementAdminAdmission{state: &enforcementAdminEvidence{evaluated: evaluated}}
+	issued := evaluated.Truncate(time.Second)
+	r := keyedBreakGlassRequest(t)
+	for name, c := range map[string]struct {
+		at time.Time
+		ok bool
+	}{
+		"default":         {time.Time{}, true},
+		"shortened":       {issued.Add(5 * time.Minute), true},
+		"exact bound":     {issued.Add(15 * time.Minute), true},
+		"above the bound": {issued.Add(15*time.Minute + time.Second), false},
+		"at issuance":     {issued, false},
+		"in the past":     {issued.Add(-time.Minute), false},
+	} {
+		r.ExpiresAt = c.at
+		err := breakGlassIssueKeyedExpiry(admission, r)
+		if c.ok != (err == nil) || !c.ok && !errors.Is(err, sso.ErrInvalidInput) {
+			t.Fatalf("%s: got %v", name, err)
+		}
+	}
+	if err := breakGlassIssueKeyedExpiry(EnforcementAdminAdmission{}, r); !errors.Is(err, sso.ErrForbidden) {
+		t.Fatal("unobserved admission admitted an expiry check", err)
+	}
+}

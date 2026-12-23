@@ -10,16 +10,16 @@ require (
 	github.com/faustbrian/go-authentication/v3 v3.0.1-0.20261130081348-ffad6255d76c
 	github.com/faustbrian/go-authorization/v3 v3.1.0
 	github.com/faustbrian/go-authorization/v4 v4.0.1-0.20261129161619-ccea0014f4c4
-	github.com/faustbrian/go-capability/postgres/identity v0.0.0-20261221073046-9763ae8bc613
+	github.com/faustbrian/go-capability/postgres/identity v0.0.0-20261223012424-5a52dccc0044
 	github.com/faustbrian/go-capability/v2 v2.1.1-0.20261220090830-f3d12263605d
 	github.com/faustbrian/go-clock v1.2.1
 	github.com/faustbrian/go-identifier/v2 v2.1.0
-	github.com/faustbrian/go-identity v0.0.0-20261221085729-6bfcd49173e0
+	github.com/faustbrian/go-identity v0.0.0-20261222154141-d7b976d1d5f9
 	github.com/faustbrian/go-identity/email v0.0.0-20261130091526-b13c306ed19c
 	github.com/faustbrian/go-identity/mfa/postgres v0.0.0-20261221095929-698013bf231b
 	github.com/faustbrian/go-identity/oauth v0.0.0-20261221041809-e96faccca907
 	github.com/faustbrian/go-identity/password/postgres v0.0.0-20261221095929-698013bf231b
-	github.com/faustbrian/go-identity/postgres v0.0.0-20261221100412-17f5ba9a6e41
+	github.com/faustbrian/go-identity/postgres v0.0.0-20261222184434-70e56a0eb6e9
 	github.com/faustbrian/go-identity/risk v0.0.0-20261220060228-0938c5bf38b8
 	github.com/faustbrian/go-identity/risk/postgres v0.0.0-20261220081444-9dec90fba9e9
 	github.com/faustbrian/go-identity/session v0.0.0-20261221041125-02065ce261ec
@@ -34,7 +34,7 @@ require (
 	github.com/faustbrian/go-scim/organization v0.0.0-20261220063108-be418ef769e3
 	github.com/faustbrian/go-scim/postgres v0.0.0-20261222181212-4def9f26b3b5
 	github.com/faustbrian/go-secret-envelope/v2 v2.0.3
-	github.com/faustbrian/go-sso v0.0.0-20261222181515-8e19e1e961d2
+	github.com/faustbrian/go-sso v0.0.0-20261223103446-e276d150ba28
 	github.com/faustbrian/go-sso/domain-verification v0.0.0-20261114033730-562e61a62734
 	github.com/faustbrian/go-sso/oauth2 v0.0.0-20261221070703-4151171568de
 	github.com/faustbrian/go-sso/oidc v0.0.0-20261220084131-a7dbe74b1e10

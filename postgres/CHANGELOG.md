@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Break-glass issuance honours a shortened expiry: `BreakGlassIssueRequest`
+  and `BreakGlassIssueKeyedRequest` gain `ExpiresAt`, which signs the grant
+  through `PrepareSSOBreakGlassUntil` and binds the expiry into the kernel
+  intent and, for keyed requests, the request-key intent. Zero keeps exactly
+  fifteen minutes and the original intents. An expiry that is not after the
+  issuance instant or exceeds fifteen minutes is refused with
+  `ErrInvalidInput`, never clamped. Recipients follow the identity user ID
+  profile, so UTF-8 IDs are accepted. A keyed request checks the expiry
+  against its observed issuance instant before the key is mapped, so an
+  out-of-bound expiry consumes no key. Pins the go-sso root with the bounded
+  expiry and the go-identity kernel and go-capability issuer that accept it.
+- A keyed issuance prepared before the Zl/Zp/Cf reason tightening whose
+  reason contains such a character fails its exact retry with
+  `ErrInvalidInput`; issue a new request with a plain reason.
+
 - A selected source pass now also withdraws this connection's team grant, and
   the team role of a role-bearing Group, when the source deactivated or deleted
   a User and also removed it from the Group. Before, an organization member

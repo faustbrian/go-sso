@@ -59,7 +59,7 @@ func breakGlassIssueKeyedIntent(r BreakGlassIssueKeyedRequest, issue *BreakGlass
 	digest := providerLoginPayloadMAC(issue.config.ReasonCommitmentKey, 1, "identity.sso.break-glass.keyed-reason.v1",
 		[]byte(r.Authentication.TenantID), []byte(r.Authentication.OrganizationID), []byte(r.Recipient),
 		[]byte(strconv.FormatUint(r.PolicyVersion, 10)), []byte(r.Reason))
-	return identity.NewRequestIntent([]identity.FeatureField{
+	fields := []identity.FeatureField{
 		{Name: "tenant", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.Authentication.TenantID)}},
 		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.Authentication.OrganizationID)}},
 		{Name: "recipient", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.Recipient)}},
@@ -67,7 +67,13 @@ func breakGlassIssueKeyedIntent(r BreakGlassIssueKeyedRequest, issue *BreakGlass
 		{Name: "reason", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: digest[:]}},
 		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: issue.config.PolicyID}},
 		{Name: "key-reference", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: issue.config.KeyReference}},
-	})
+	}
+	// A shortened expiry is part of the original request; the default keeps
+	// the original seven-field intent unchanged.
+	if !r.ExpiresAt.IsZero() {
+		fields = append(fields, identity.FeatureField{Name: "expires-at", Value: identity.FeatureValue{Kind: identity.FeatureTime, Time: r.ExpiresAt}})
+	}
+	return identity.NewRequestIntent(fields)
 }
 
 func (*breakGlassIssueKeyedOwner) registration() kernel.FeatureRegistration {
