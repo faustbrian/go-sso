@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
@@ -138,5 +139,49 @@ func TestEnforcementUpdateV1RefusesBeforeNativeAccess(t *testing.T) {
 	var unset *EnforcementUpdateKeyedService
 	if _, err := unset.EnforcementUpdate(context.Background(), auth, request("disabled", "a.example")); !errors.Is(err, sso.ErrInvalidInput) {
 		t.Fatal("unconfigured service accepted a request", err)
+	}
+}
+
+func TestEnforcementV1CorrelationBindsKeyAndWholeRequest(t *testing.T) {
+	key := func(raw string) identity.IdempotencyKey {
+		k, err := identity.NewIdempotencyKey([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	required, _ := sso.ParseEnforcementMode("required")
+	disabled, _ := sso.ParseEnforcementMode("disabled")
+	owner := v1TestOwner(t)
+	base := sso.EnforcementUpdateRequest{CommandID: deactivationTestCommandID(t), OrganizationID: "organization", ExpectedVersion: 7,
+		VerifiedDomains: []string{"a.example", "b.example"}, Mode: required, RecoveryExclusions: []sso.RecoveryExclusion{v1TestExclusion(t, owner, 8)}, IdempotencyKey: key("k1")}
+	correlate := func(r sso.EnforcementUpdateRequest) string {
+		t.Helper()
+		got, err := enforcementV1Correlation(r, enforcementV1Declaration{domains: slices.Sorted(slices.Values(r.VerifiedDomains)), exclusions: r.RecoveryExclusions})
+		if err != nil || len(got) != 64 || !providerID(got) {
+			t.Fatal("correlation is not a 64-character printable digest", got, err)
+		}
+		return got
+	}
+	original := correlate(base)
+	same := base
+	same.IdempotencyKey = key("k1")
+	same.VerifiedDomains = []string{"b.example", "a.example"}
+	if correlate(same) != original {
+		t.Fatal("the same key and request produced another correlation")
+	}
+	for name, change := range map[string]func(*sso.EnforcementUpdateRequest){
+		"key":       func(r *sso.EnforcementUpdateRequest) { r.IdempotencyKey = key("k2") },
+		"version":   func(r *sso.EnforcementUpdateRequest) { r.ExpectedVersion++ },
+		"mode":      func(r *sso.EnforcementUpdateRequest) { r.Mode = disabled },
+		"domain":    func(r *sso.EnforcementUpdateRequest) { r.VerifiedDomains = []string{"a.example"} },
+		"exclusion": func(r *sso.EnforcementUpdateRequest) { r.RecoveryExclusions = nil },
+		"org":       func(r *sso.EnforcementUpdateRequest) { r.OrganizationID = "other" },
+	} {
+		changed := base
+		change(&changed)
+		if correlate(changed) == original {
+			t.Fatalf("changing the %s kept the original correlation", name)
+		}
 	}
 }

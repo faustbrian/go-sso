@@ -14,6 +14,14 @@
   profile, an older instance that resumes a held page with this profile fails
   closed until every instance runs this version.
 
+- `EnforcementUpdate` binds the idempotency key and the whole original request
+  into the command correlation and, before recomputing anything, returns the
+  journaled outcome of a retry with the same `CommandID`, key and request.
+  Route, domain-proof or MFA version drift between the attempts no longer turns
+  that replay into a conflict; the same `CommandID` with another key or request
+  still conflicts. The owners' receipt `QueryPolicy` must authorize the
+  administrator's own enforcement-update receipts for the lookup to find them.
+
 - Add `EnforcementPolicyDomainsMigrationSource`, which records each required
   enforcement revision's verified domains. Install it before running this
   version: activation writes its routed domain in the same transaction and

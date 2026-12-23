@@ -3,8 +3,11 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
@@ -94,7 +97,10 @@ func (d enforcementV1Declaration) bind(fields []identity.FeatureField) ([]identi
 // Retrying the same CommandID, key and intent returns the original
 // Completion: a committed command replays its receipt, and a pending or
 // unknown one is reconciled through recovery rather than reported as a
-// conflict. Recovery never applies another transition.
+// conflict. Recovery never applies another transition. The lookup uses the
+// owners' receipt QueryPolicy, which must authorize the administrator's own
+// identity.sso.enforcement.update receipts; a policy that denies them makes
+// every retry recompute, so drift then fails closed with a conflict.
 func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, auth EnforcementAdminRequest, r sso.EnforcementUpdateRequest) (sso.EnforcementUpdateResult, error) {
 	var out sso.EnforcementUpdateResult
 	if ctx == nil || s == nil || s.activation == nil || s.deactivation == nil || r.Validate() != nil ||
@@ -120,7 +126,23 @@ func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, a
 	if err != nil {
 		return out, err
 	}
-	correlation := string(r.CommandID)
+	correlation, err := enforcementV1Correlation(r, declared)
+	if err != nil {
+		return out, sso.ErrInvalidInput
+	}
+	// A retry of the same CommandID, key and request returns its journaled
+	// outcome before any route, proof or MFA version is recomputed, so drift
+	// between the attempts cannot turn a replay into a conflict.
+	if journaled, found, err := s.journaledEnforcementUpdate(ctx, auth, admission, r.CommandID, required); err != nil {
+		out.Completion = journaled
+		return out, enforcementV1Error(err)
+	} else if found {
+		out.Completion = journaled
+		if journaled.Binding.CorrelationID != correlation {
+			return out, sso.ConflictError{}
+		}
+		return enforcementV1Result(journaled, r, declared.domains)
+	}
 	var receipt identity.CommandResult
 	if required {
 		route, routeErr := s.routeEnforcementDomain(ctx, auth, declared.domains[0])
@@ -149,18 +171,71 @@ func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, a
 	return enforcementV1Result(receipt, r, declared.domains)
 }
 
-func (s *EnforcementUpdateKeyedService) replayEnforcementUpdate(ctx context.Context, auth EnforcementAdminRequest, admission EnforcementAdminAdmission, receipt identity.CommandResult, required bool) (identity.CommandResult, error) {
-	if receipt.Outcome == identity.CommitOutcomeCommitted {
-		return receipt, nil
+// enforcementV1Correlation binds the idempotency key and the complete
+// original request into the command correlation, so a journaled command can be
+// matched to its exact original request without recomputing derived state.
+func enforcementV1Correlation(r sso.EnforcementUpdateRequest, declared enforcementV1Declaration) (string, error) {
+	key, err := r.IdempotencyKey.Digest(enforcementV1KeyLabel)
+	if err != nil {
+		return "", err
 	}
+	h := sha256.New()
+	write := func(parts ...string) {
+		for _, part := range parts {
+			_, _ = h.Write([]byte(strconv.Itoa(len(part))))
+			_, _ = h.Write([]byte{':'})
+			_, _ = h.Write([]byte(part))
+		}
+	}
+	write("sso.enforcement.update.v1.correlation", string(key[:]), string(r.OrganizationID), strconv.FormatUint(r.ExpectedVersion, 10), r.Mode.Name())
+	write(declared.domains...)
+	specs := make([]string, 0, len(declared.exclusions))
+	for _, e := range declared.exclusions {
+		spec, err := e.Spec()
+		if err != nil {
+			return "", err
+		}
+		specs = append(specs, fmt.Sprintf("%q|%q|%q|%d|%q|%d|%d", spec.TenantID, spec.OrganizationID, spec.UserID, spec.PolicyVersion, spec.FactorID, spec.EnrollmentVersion, spec.FactorAuthorityVersion))
+	}
+	slices.Sort(specs)
+	write(specs...)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// journaledEnforcementUpdate reads the caller's journaled command by
+// CommandID. A missing command, or one outside the caller's scope, is not
+// found; a pending or unknown one is reconciled through recovery.
+func (s *EnforcementUpdateKeyedService) journaledEnforcementUpdate(ctx context.Context, auth EnforcementAdminRequest, admission EnforcementAdminAdmission, command sso.CommandID, required bool) (identity.CommandResult, bool, error) {
+	actor := admission.Actor()
+	query := identity.RecoveryQuery{CommandID: command, TenantID: auth.TenantID, UserID: actor, ActorID: identity.ActorID(actor),
+		ActorKind: authorization.SubjectUser, OperationID: enforcementAdminUpdate.OperationID, RecordID: string(auth.OrganizationID)}
+	receipt, err := s.recoverEnforcementUpdate(ctx, auth, admission, query, required)
+	var forbidden identity.ForbiddenError
+	if errors.As(err, &forbidden) || errors.Is(err, sso.ErrForbidden) {
+		return identity.CommandResult{}, false, nil
+	}
+	if err != nil {
+		return receipt, true, err
+	}
+	return receipt, receipt.Binding.CommandID == command, nil
+}
+
+func (s *EnforcementUpdateKeyedService) recoverEnforcementUpdate(ctx context.Context, auth EnforcementAdminRequest, admission EnforcementAdminAdmission, query identity.RecoveryQuery, required bool) (identity.CommandResult, error) {
 	caller := authorization.DecisionContext{PolicyRevision: authorization.Revision(s.config.RequestKeys.Policy.PolicyVersion), Request: authorization.Request{
 		Tenant: authorization.TenantID(auth.TenantID), Subject: authorization.Subject{Kind: authorization.SubjectUser, ID: authorization.SubjectID(admission.Actor())},
 		Action: authorization.Action(enforcementAdminUpdate.OperationID), Resource: authorization.Resource{Type: "identity.user", ID: authorization.ResourceID(admission.Actor())},
 	}}
 	if required {
-		return s.activation.Recover(ctx, providerRecovery(receipt.Binding), caller)
+		return s.activation.Recover(ctx, query, caller)
 	}
-	return s.deactivation.Recover(ctx, providerRecovery(receipt.Binding), caller)
+	return s.deactivation.Recover(ctx, query, caller)
+}
+
+func (s *EnforcementUpdateKeyedService) replayEnforcementUpdate(ctx context.Context, auth EnforcementAdminRequest, admission EnforcementAdminAdmission, receipt identity.CommandResult, required bool) (identity.CommandResult, error) {
+	if receipt.Outcome == identity.CommitOutcomeCommitted {
+		return receipt, nil
+	}
+	return s.recoverEnforcementUpdate(ctx, auth, admission, providerRecovery(receipt.Binding), required)
 }
 
 func (s *EnforcementUpdateKeyedService) routeEnforcementDomain(ctx context.Context, auth EnforcementAdminRequest, domain string) (sso.ProviderID, error) {
