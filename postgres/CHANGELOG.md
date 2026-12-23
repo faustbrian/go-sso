@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Break-glass consume config, service, begin and consume requests, and the
+  consume result now log only a redacted label through `slog` instead of a
+  serialization error. `BreakGlassConsume` documents that a used grant is
+  refused like a never-issued one, with its original or a new command.
+  Configured origins for break-glass consume and provider login must now be
+  the canonical serialized origin: a lowercase host and no explicit `:443`.
+
 - Add `LoginMethod` ("sso") and `LastLoginMethod` on
   `ProviderLoginCompletionConfig` (OIDC, OAuth 2.0, JIT and role-sync
   completions), `ProviderSAMLLoginCompletionConfig` and

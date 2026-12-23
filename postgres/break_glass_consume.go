@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"sync/atomic"
 	"time"
@@ -232,6 +233,9 @@ func (s *BreakGlassConsumeService) BeginBreakGlassRecovery(ctx context.Context, 
 // BreakGlassConsume burns the original grant and scoped browser proof in one
 // primary transaction with the restricted recovery session and use audit.
 // A retry cannot mint a new credential from an existing or unknown outcome.
+// A used grant is refused with sso.ErrForbidden, the same answer as a grant
+// that was never issued, whether the retry reuses its command or starts a new
+// one; the original outcome stays readable through RecoverBreakGlassConsume.
 func (s *BreakGlassConsumeService) BreakGlassConsume(ctx context.Context, r BreakGlassConsumeRequest) (out BreakGlassConsumeResult, err error) {
 	defer func() {
 		if recover() != nil {
@@ -374,4 +378,20 @@ func (BreakGlassConsumeResult) MarshalJSON() ([]byte, error) {
 }
 func (BreakGlassConsumeResult) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
+}
+
+func (BreakGlassConsumeConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.BreakGlassConsumeConfig(redacted)")
+}
+func (BreakGlassConsumeService) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.BreakGlassConsumeService(redacted)")
+}
+func (BreakGlassBeginRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.BreakGlassBeginRequest(redacted)")
+}
+func (BreakGlassConsumeRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.BreakGlassConsumeRequest(redacted)")
+}
+func (BreakGlassConsumeResult) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.BreakGlassConsumeResult(redacted)")
 }

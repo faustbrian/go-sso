@@ -551,7 +551,8 @@ func validProviderLoginOrigin(raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	return err == nil && u.Path == "" && u.RawQuery == ""
+	// Browsers send the serialized origin: a lowercase host and no default port.
+	return err == nil && u.Path == "" && u.RawQuery == "" && u.Host == strings.ToLower(u.Host) && u.Port() != "443"
 }
 
 func validProviderLoginCallback(raw string) bool {
