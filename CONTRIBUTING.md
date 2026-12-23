@@ -22,7 +22,18 @@ tag, which `scripts/check.sh` does not set: the previous CI never ran them and
 some currently fail. They need `GOLIB_ORGANIZATION_TEST_POSTGRES_DSN` to name a
 disposable loopback (`127.0.0.1`) PostgreSQL cluster with a superuser: they
 create and drop their own databases and roles. Never point it at a shared or
-production cluster. Run them from the `postgres` directory:
+production cluster. Start the cluster with durability off: it is disposable,
+and WAL flush stalls on a busy machine can outlast the fixtures' 3-second
+command budget, which surfaces as `context deadline exceeded` or
+`unknown commit` during setup. For example:
+
+```bash
+docker run -d --name go-sso-integration -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=test \
+  postgres:18.4-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+```
+
+Run them from the `postgres` directory:
 
 ```bash
 GOLIB_ORGANIZATION_TEST_POSTGRES_DSN='postgres://test:test@127.0.0.1:5432/test?sslmode=disable' \
@@ -30,7 +41,8 @@ go test -tags=integration -count=1 -timeout=30m ./...
 ```
 
 In CI, start the workflow manually (workflow_dispatch) to run them in the
-`postgres-integration` job against a PostgreSQL service container. The
+`postgres-integration` job against a PostgreSQL service container, which the
+job switches to the same durability-off settings before the tests. The
 Required check does not wait for that job.
 
 The optional Valkey-backed tests skip unless `GOLIB_SSO_AUTHORIZATION_VALKEY_TEST_ADDR`

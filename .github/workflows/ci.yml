@@ -62,6 +62,27 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: .go-version
+      # The fixture is disposable, so durability buys nothing, and WAL flush
+      # stalls on a busy runner can outlast the fixtures' 3-second command
+      # budget. Service containers take no server arguments, but these three
+      # settings apply on reload.
+      - name: Turn off fixture durability
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U test -d test \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            settings="$(docker exec "$POSTGRES_CONTAINER" psql -U test -d test -Atc \
+              "SELECT string_agg(name || '=' || setting, ',' ORDER BY name) FROM pg_settings WHERE name IN ('fsync', 'full_page_writes', 'synchronous_commit')")"
+            [ "$settings" = "fsync=off,full_page_writes=off,synchronous_commit=off" ] && exit 0
+            sleep 1
+          done
+          echo "fixture durability is still on: $settings" >&2
+          exit 1
       - working-directory: postgres
         run: go test -tags=integration -count=1 -timeout=30m ./...
 
