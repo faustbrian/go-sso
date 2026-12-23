@@ -254,3 +254,68 @@ func TestEnforcementV1CorrelationIgnoresExclusionOrder(t *testing.T) {
 		t.Fatal("exclusion order changed the correlation", err)
 	}
 }
+
+func TestEnforcementV1OutcomeAndLookupMapping(t *testing.T) {
+	required, _ := sso.ParseEnforcementMode("required")
+	k, _ := identity.NewIdempotencyKey([]byte("k1"))
+	r := sso.EnforcementUpdateRequest{CommandID: deactivationTestCommandID(t), OrganizationID: "organization", ExpectedVersion: 7,
+		VerifiedDomains: []string{"a.example"}, Mode: required, IdempotencyKey: k}
+	const correlation = "correlation-a"
+	own := identity.CommandResult{Binding: identity.CommandBinding{CommandID: r.CommandID, UserID: "admin-a", ActorID: "admin-a", RecordID: "organization", CorrelationID: correlation},
+		Feature: &identity.FeatureReceipt{Operation: enforcementAdminUpdate, BeforeVersion: 7, AfterVersion: 8}}
+	for _, c := range []struct {
+		outcome identity.CommitOutcome
+		want    error
+	}{
+		{identity.CommitOutcomeNotCommitted, sso.ConflictError{}},
+		{identity.CommitOutcomeConflict, sso.ConflictError{}},
+		{identity.CommitOutcomeInvalid, sso.ErrUnavailable},
+		{identity.CommitOutcomeUnknown, sso.EnforcementUpdateUnknownCompletionError{}},
+		{identity.CommitOutcomeInProgress, sso.EnforcementUpdateUnknownCompletionError{}},
+	} {
+		receipt := own
+		receipt.Outcome = c.outcome
+		got, err := enforcementV1Disclose(receipt, "admin-a", r, correlation, r.VerifiedDomains)
+		if err != c.want || got.PolicyVersion != 0 {
+			t.Fatalf("outcome %v: got %v, want %v", c.outcome, err, c.want)
+		}
+	}
+	// Fresh-attempt or backstop unknown: the receipt only for the caller's own command.
+	owned, err := enforcementV1Unknown(own, "admin-a", r, correlation)
+	if err != (sso.EnforcementUpdateUnknownCompletionError{}) || owned.Completion.Binding.CommandID != r.CommandID {
+		t.Fatal("own unknown completion lost its receipt", err)
+	}
+	for name, actor := range map[string]identity.UserID{"foreign actor": "admin-b"} {
+		foreign, err := enforcementV1Unknown(own, actor, r, correlation)
+		if err != (sso.EnforcementUpdateUnknownCompletionError{}) || !reflect.DeepEqual(foreign, sso.EnforcementUpdateResult{}) {
+			t.Fatalf("%s: unknown completion disclosed another caller's receipt", name)
+		}
+	}
+	if zero, err := enforcementV1Unknown(identity.CommandResult{}, "admin-a", r, correlation); err != (sso.EnforcementUpdateUnknownCompletionError{}) || !reflect.DeepEqual(zero, sso.EnforcementUpdateResult{}) {
+		t.Fatal("bindingless unknown completion was not the bare unknown class", err)
+	}
+	// Journal lookup classification.
+	committed := own
+	committed.Outcome = identity.CommitOutcomeCommitted
+	for name, c := range map[string]struct {
+		receipt identity.CommandResult
+		err     error
+		found   bool
+		want    error
+	}{
+		"missing or denied":  {identity.CommandResult{}, identity.ForbiddenError{}, false, nil},
+		"sso forbidden":      {identity.CommandResult{}, sso.ErrForbidden, false, nil},
+		"unknown":            {committed, identity.UnknownCommitError{CommandID: r.CommandID}, false, sso.EnforcementUpdateUnknownCompletionError{}},
+		"unavailable":        {identity.CommandResult{}, sso.ErrUnavailable, true, sso.ErrUnavailable},
+		"own command":        {committed, nil, true, nil},
+		"another command id": {identity.CommandResult{Binding: identity.CommandBinding{CommandID: deactivationTestCommandID(t)}}, nil, false, nil},
+	} {
+		got, found, err := enforcementV1Lookup(c.receipt, c.err, r.CommandID)
+		if found != c.found || err != c.want {
+			t.Fatalf("%s: found=%t err=%v", name, found, err)
+		}
+		if name == "unknown" && got != (identity.CommandResult{}) {
+			t.Fatal("unknown lookup disclosed a receipt")
+		}
+	}
+}

@@ -165,12 +165,27 @@ func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, a
 	}
 	if err != nil {
 		var unknown identity.UnknownCommitError
-		if errors.As(err, &unknown) && receipt.Binding.CommandID == r.CommandID {
-			return sso.EnforcementUpdateResult{Completion: receipt}, sso.EnforcementUpdateUnknownCompletionError{}
+		if errors.As(err, &unknown) {
+			return enforcementV1Unknown(receipt, actor, r, correlation)
 		}
 		return sso.EnforcementUpdateResult{}, enforcementV1Error(err)
 	}
 	return enforcementV1Disclose(receipt, actor, r, correlation, declared.domains)
+}
+
+// enforcementV1Unknown reports an unknown completion. It carries the receipt
+// only when it passes the same ownership guard as a replay; otherwise it
+// discloses nothing beyond the unknown class.
+func enforcementV1Unknown(receipt identity.CommandResult, actor identity.UserID, r sso.EnforcementUpdateRequest, correlation string) (sso.EnforcementUpdateResult, error) {
+	if !enforcementV1Owned(receipt.Binding, actor, r, correlation) {
+		return sso.EnforcementUpdateResult{}, sso.EnforcementUpdateUnknownCompletionError{}
+	}
+	return sso.EnforcementUpdateResult{Completion: receipt}, sso.EnforcementUpdateUnknownCompletionError{}
+}
+
+func enforcementV1Owned(b identity.CommandBinding, actor identity.UserID, r sso.EnforcementUpdateRequest, correlation string) bool {
+	return b.CommandID == r.CommandID && b.UserID == actor && identity.UserID(b.ActorID) == actor &&
+		b.RecordID == string(r.OrganizationID) && b.CorrelationID == correlation
 }
 
 // enforcementV1Disclose returns a journaled or fresh receipt only when it is
@@ -180,8 +195,7 @@ func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, a
 // completion. A terminal NotCommitted command is a conflict too: retry with a
 // new CommandID. A pending or unknown command is the v1 unknown completion.
 func enforcementV1Disclose(receipt identity.CommandResult, actor identity.UserID, r sso.EnforcementUpdateRequest, correlation string, domains []string) (sso.EnforcementUpdateResult, error) {
-	b := receipt.Binding
-	if b.CommandID != r.CommandID || b.UserID != actor || identity.UserID(b.ActorID) != actor || b.RecordID != string(r.OrganizationID) || b.CorrelationID != correlation {
+	if !enforcementV1Owned(receipt.Binding, actor, r, correlation) {
 		return sso.EnforcementUpdateResult{}, sso.ConflictError{}
 	}
 	switch receipt.Outcome {
@@ -238,6 +252,13 @@ func (s *EnforcementUpdateKeyedService) journaledEnforcementUpdate(ctx context.C
 	query := identity.RecoveryQuery{CommandID: command, TenantID: auth.TenantID, UserID: actor, ActorID: identity.ActorID(actor),
 		ActorKind: authorization.SubjectUser, OperationID: enforcementAdminUpdate.OperationID, RecordID: string(auth.OrganizationID)}
 	receipt, err := s.recoverEnforcementUpdate(ctx, auth, admission, query, required)
+	return enforcementV1Lookup(receipt, err, command)
+}
+
+// enforcementV1Lookup classifies a journal lookup: missing, foreign-scope or
+// denied is not found; an unknown command is the v1 unknown completion with no
+// receipt; anything else is found when it names this exact command.
+func enforcementV1Lookup(receipt identity.CommandResult, err error, command sso.CommandID) (identity.CommandResult, bool, error) {
 	var forbidden identity.ForbiddenError
 	if errors.As(err, &forbidden) || errors.Is(err, sso.ErrForbidden) {
 		return identity.CommandResult{}, false, nil
