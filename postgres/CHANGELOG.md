@@ -59,17 +59,28 @@
   replacement that changes the certificates, clears the pin. An exact retry
   after the document's validUntil is refused as invalid input.
 
-- Admit a just-issued owner session when the database clock trails the
-  application clock that stamped it. Browser provider registration, credential
-  rotation, enablement, disablement, directory sync and the other
-  administrative writes that require a fresh session judged it on database
-  time, before its issue stamp, and refused with `ErrForbidden`; an 80ms
-  clock step was enough. Through go-identity's `DeadlineInstant`, a session
-  stamped up to `MaximumStampLead` (five seconds) ahead of database time now
-  counts as issued then, and its expiry and freshness are judged at database
-  time, or at its latest stamp when that is later. A session stamped further
-  ahead is still refused. Requires a go-identity that exports
-  `DeadlineInstant`.
+- Administrative writes that require a fresh session, such as credential
+  rotation, enablement, disablement, browser registration and directory sync,
+  and the enable service's credential checkpoint read, no longer refuse a
+  just-issued password session when the database clock trails the
+  application clock that stamped it. Their admission and their check inside
+  Work judged the session on database time, before its issue stamp; an 80ms
+  clock step was enough. They now judge it with go-identity's
+  `Session.LifetimeAcross`: a session stamped up to `MaximumStampLead` (five
+  seconds) ahead of database time counts as issued then, and its expiry and
+  freshness are judged no earlier than database time. A session stamped
+  further ahead is still refused. Requires a go-identity with
+  `LifetimeAcross` and the matching `RequireSession`.
+
+- Enforcement administrator admission accepts a password and TOTP session,
+  and its factor's verification time, stamped on database time up to
+  `MaximumStampLead` ahead of the application clock it judges them on,
+  through `Session.LifetimeAcross` and `DeadlineInstant`. It refused them
+  while the application clock was behind those stamps.
+
+- `WithProviderEnableAuthorization` observes the organization on the
+  service's `Clock`, on which admission validates that observation. It used
+  the system clock, so enablement refused whenever `Clock` trailed it.
 
 - Break-glass consume config, service, begin and consume requests, and the
   consume result now log only a redacted label through `slog` instead of a
