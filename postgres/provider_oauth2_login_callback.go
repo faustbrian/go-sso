@@ -97,6 +97,11 @@ func newProviderOAuth2LoginCompletionService(start *ProviderLoginService, config
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
+	if config.LastLoginMethod != nil {
+		if effect, err = effect.WithLastLoginMethod(*config.LastLoginMethod, LoginMethod); err != nil {
+			return nil, sso.ErrInvalidInput
+		}
+	}
 	config.Issuer.Clock = start.router.config.Clock
 	if _, err := session.NewSSOOAuth2SessionIssuerWithCSRF(&providerLoginCallbackPhase{}, config.Issuer, config.CSRFKey); err != nil {
 		return nil, sso.ErrInvalidInput

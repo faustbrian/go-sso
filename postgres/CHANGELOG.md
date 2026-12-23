@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add `LoginMethod` ("sso") and `LastLoginMethod` on
+  `ProviderLoginCompletionConfig` (OIDC, OAuth 2.0, JIT and role-sync
+  completions), `ProviderSAMLLoginCompletionConfig` and
+  `ProviderSAMLIDPConfirmationConfig`: every successful enterprise signin
+  records "sso" as the durable last-login method inside its own commit when
+  the policy allows it. The ID names no organization or connection.
+
 - Break-glass issuance honours a shortened expiry: `BreakGlassIssueRequest`
   and `BreakGlassIssueKeyedRequest` gain `ExpiresAt`, which signs the grant
   through `PrepareSSOBreakGlassUntil` and binds the expiry into the kernel
