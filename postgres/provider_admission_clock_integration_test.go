@@ -224,6 +224,25 @@ type appStampedRun struct {
 	// stampAhead stamps the session this far ahead of app, as another
 	// application host whose clock leads this one would.
 	stampAhead time.Duration
+	// beforeStep, when set, checks a precondition just before each step acts.
+	beforeStep func(admin appStampedAdmin, step string)
+}
+
+// before runs run.beforeStep for step, if any.
+func (run appStampedRun) before(admin appStampedAdmin, step string) {
+	if run.beforeStep != nil {
+		run.beforeStep(admin, step)
+	}
+}
+
+// databaseClock reads clock_timestamp().
+func databaseClock(t *testing.T, f *orgFixture) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
 }
 
 // newAppStampedAdmin issues the owner a session stamped at app's now and
@@ -295,6 +314,7 @@ func runAppStampedAdmin(t *testing.T, x providerEnableFixture, run appStampedRun
 	f := x.f
 	out := map[string]error{}
 	admin := newAppStampedAdmin(t, x, run, name+"-register")
+	run.before(admin, "register")
 	_, out["register"] = admin.base.ProviderRegisterOidc(f.ctx, providerRequest(t, "https://app-stamped-"+name+".example.com", "app-stamped-register-"+name))
 	requireStillAhead(t, x, run, admin, "register")
 
@@ -302,6 +322,7 @@ func runAppStampedAdmin(t *testing.T, x providerEnableFixture, run appStampedRun
 	// The caller seals the reference on its own clock.
 	rotate := nativeCredentialRequestIssuedAt(t, f, "org-test-basic", admin.config, x.request.ProviderID, 2, 2, run.app.Now())
 	version := x.request.ExpectedVersion
+	run.before(admin, "rotate")
 	rotated, err := nativeCredentialService(t, admin.bound).ProviderCredentialsRotate(f.ctx, rotate)
 	if out["rotate"] = err; err == nil {
 		version = rotated.Version
@@ -311,6 +332,7 @@ func runAppStampedAdmin(t *testing.T, x providerEnableFixture, run appStampedRun
 	admin = newAppStampedAdmin(t, x, run, name+"-observe")
 	request := x.request
 	request.ExpectedVersion = version
+	run.before(admin, "observe")
 	checkpoint, err := admin.enable.ObserveProviderCredentialCheckpoint(f.ctx, x.request.ProviderID, version)
 	if out["observe"] = err; err == nil {
 		request.CredentialCheckpoint = checkpoint
@@ -321,6 +343,7 @@ func runAppStampedAdmin(t *testing.T, x providerEnableFixture, run appStampedRun
 		t.Fatal(err)
 	}
 	admin = newAppStampedAdmin(t, x, run, name+"-enable")
+	run.before(admin, "enable")
 	enabled, err := admin.enable.ProviderEnable(f.ctx, request)
 	if err == nil && !enabled.Provider.Enabled {
 		t.Fatal("enablement returned a disabled provider")
@@ -402,8 +425,19 @@ func TestNativeProviderAdminRefusesAppStampedSessionOutsideItsBounds(t *testing.
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			requireDatabaseClockSide(t, x.f, c.app, c.databaseTrails)
-			got := runAppStampedAdmin(t, x, appStampedRun{app: c.app, organizations: c.app, proofAge: c.proofAge}, c.name)
+			run := appStampedRun{app: c.app, organizations: c.app, proofAge: c.proofAge}
+			if !c.databaseTrails {
+				// The proof must already be past its freshness on database time.
+				run.beforeStep = func(admin appStampedAdmin, step string) {
+					if age := databaseClock(t, x.f).Sub(admin.stamp.Add(-c.proofAge)); age < 15*time.Minute {
+						t.Fatalf("the proof was only %v old on database time before %s", age, step)
+					}
+				}
+			}
+			got := runAppStampedAdmin(t, x, run, c.name)
 			for _, step := range c.steps {
+				// Keep errors.Is(ErrForbidden): judging :78 on a.started returns
+				// ErrInvalidInput instead, and only this assertion catches it.
 				if !errors.Is(got[step], sso.ErrForbidden) {
 					t.Errorf("%s admitted a session outside its bounds: %v", step, got[step])
 				}
@@ -467,11 +501,13 @@ func TestNativeEnforcementAdmissionObservesOrganizationOnItsSessionClock(t *test
 }
 
 // TestNativeProviderAdminRefusesSessionStampedBeyondTheLead runs the provider
-// services on an application clock 3s ahead of the database, inside
+// services on an application clock 2s ahead of the database, inside
 // identity.MaximumStampLead, so every organization observation and its
-// validity window are in bounds. The owner's session is stamped 3s further
-// ahead still, as another host whose clock leads would stamp it: 6s ahead of
-// database time, beyond the lead, but only 3s ahead of the services' clock.
+// validity window are in bounds. The owner's session is stamped 6s further
+// ahead still, as another host whose clock leads would stamp it: 8s ahead of
+// database time, beyond the lead, but 6s ahead of the services' clock. Each
+// refused step first checks the stamp still leads database time by more than
+// the lead.
 // Only the session lead bound can then refuse:
 //   - observe, by enable admission judging the session on database time
 //     (provider_enable_service.go:78);
@@ -480,11 +516,11 @@ func TestNativeEnforcementAdmissionObservesOrganizationOnItsSessionClock(t *test
 //     replay is decided before Work;
 //   - register, by go-identity RequireSession inside Work.
 //
-// Sessions stamped 3s ahead of the database pass the same steps.
+// Sessions stamped 2s ahead of the database pass the same steps.
 func TestNativeProviderAdminRefusesSessionStampedBeyondTheLead(t *testing.T) {
 	x := newProviderEnableFixture(t)
 	f := x.f
-	app := appClockAhead{lag: 3 * time.Second}
+	app := appClockAhead{lag: 2 * time.Second}
 	requireDatabaseClockSide(t, f, app, true)
 	// Commit a rotation as the original owner, so its replay is decided in
 	// credential admission alone.
@@ -496,14 +532,23 @@ func TestNativeProviderAdminRefusesSessionStampedBeyondTheLead(t *testing.T) {
 	steps := func(run appStampedRun, name string) map[string]error {
 		out := map[string]error{}
 		admin := newAppStampedAdmin(t, x, run, name+"-register")
+		run.before(admin, "register")
 		_, out["register"] = admin.base.ProviderRegisterOidc(f.ctx, providerRequest(t, "https://beyond-lead-"+name+".example.com", "beyond-lead-register-"+name))
 		admin = newAppStampedAdmin(t, x, run, name+"-replay")
+		run.before(admin, "replay")
 		_, out["replay"] = nativeCredentialService(t, admin.bound).ProviderCredentialsRotate(f.ctx, rotation)
 		admin = newAppStampedAdmin(t, x, run, name+"-observe")
+		run.before(admin, "observe")
 		_, out["observe"] = admin.enable.ObserveProviderCredentialCheckpoint(f.ctx, x.request.ProviderID, rotated.Version)
 		return out
 	}
-	beyond := steps(appStampedRun{app: app, organizations: app, proofAge: time.Second, stampAhead: 3 * time.Second}, "beyond")
+	// Each refused step must still see the stamp beyond the lead.
+	beyondLead := func(admin appStampedAdmin, step string) {
+		if lead := admin.stamp.Sub(databaseClock(t, f)); lead <= identity.MaximumStampLead {
+			t.Fatalf("the session stamp led database time by only %v before %s", lead, step)
+		}
+	}
+	beyond := steps(appStampedRun{app: app, organizations: app, proofAge: time.Second, stampAhead: 6 * time.Second, beforeStep: beyondLead}, "beyond")
 	for step, err := range beyond {
 		if !errors.Is(err, sso.ErrForbidden) {
 			t.Errorf("%s admitted a session stamped beyond the lead: %v", step, err)
