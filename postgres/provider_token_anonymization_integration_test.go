@@ -268,8 +268,15 @@ func TestNativeSSOAnonymizationNotApplicableFailsClosedWithoutSchemaUsage(t *tes
 	}
 	role := "sso_na_probe_" + strings.ToLower(strings.ReplaceAll(string(suffix), "-", "_"))
 	quoted := pgx.Identifier{role}.Sanitize()
+	// Hosted fixtures authenticate by password, so the probe role gets a
+	// random one of its own rather than relying on trust authentication.
+	secret, err := identity.NewSubjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	password := string(secret)
 	for _, statement := range []string{
-		`CREATE ROLE ` + quoted + ` LOGIN`,
+		`CREATE ROLE ` + quoted + ` LOGIN PASSWORD '` + password + `'`,
 		// Every schema but sso_providers, so only the SSO custody check fails.
 		`DO $$DECLARE n text; BEGIN FOR n IN SELECT nspname FROM pg_catalog.pg_namespace
  WHERE nspname NOT LIKE 'pg\_%' AND nspname NOT IN ('information_schema','sso_providers') LOOP
@@ -289,7 +296,7 @@ func TestNativeSSOAnonymizationNotApplicableFailsClosedWithoutSchemaUsage(t *tes
 		_, _ = f.pool.Raw().Exec(cleanup, `DROP ROLE `+quoted)
 	})
 	limited, err := database.New(f.ctx, database.Config{DSN: f.dsn, MaxConns: 2, Configure: func(config *database.PoolConfig) error {
-		config.ConnConfig.Database, config.ConnConfig.User = f.database, role
+		config.ConnConfig.Database, config.ConnConfig.User, config.ConnConfig.Password = f.database, role, password
 		return nil
 	}})
 	if err != nil {
