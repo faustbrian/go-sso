@@ -38,12 +38,18 @@ jobs:
           (cd domain-verification && go test -run='^$' -fuzz='^FuzzHTTPSBody$' -fuzztime=3s -timeout=60s .)
 
   # The postgres module's live integration tests, on disposable PostgreSQL
-  # and Valkey fixtures. They pass locally but 15 fail on the hosted runner,
-  # so they run on demand and Required does not wait for them yet.
+  # and Valkey fixtures, split into shards by test name because one run
+  # exceeds 30 minutes on a hosted runner. They run on demand and Required
+  # does not wait for them until every shard is green.
   postgres-integration:
     if: github.event_name == 'workflow_dispatch'
+    name: postgres-integration (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     services:
       postgres:
         image: postgres:18.4-alpine
@@ -96,8 +102,10 @@ jobs:
           done
           echo "fixture durability is still on: $settings" >&2
           exit 1
-      - working-directory: postgres
-        run: go test -tags=integration -count=1 -timeout=30m ./...
+      - env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: scripts/postgres-integration-shard.sh "$SHARD" "$SHARDS"
 
   secrets:
     runs-on: ubuntu-24.04
