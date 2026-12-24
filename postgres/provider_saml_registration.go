@@ -89,6 +89,12 @@ func (s *ProviderService) samlRegistrationIdP(ctx context.Context, r sso.Provide
 // the ordinary org:sso-write and keyed coordinator, including audit/outbox and
 // original-intent recovery. No metadata fetch, egress, proof or login occurs.
 func (s *ProviderService) ProviderRegisterSaml(ctx context.Context, r sso.ProviderRegisterSamlRequest) (sso.ProviderRegisterSamlResult, error) {
+	out, err := s.providerRegisterSamlNative(ctx, r)
+	return out, sso.ProviderRegisterSamlV1Error(err)
+}
+
+// providerRegisterSamlNative is ProviderRegisterSaml before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerRegisterSamlNative(ctx context.Context, r sso.ProviderRegisterSamlRequest) (sso.ProviderRegisterSamlResult, error) {
 	if s == nil || ctx == nil || r.Validate() != nil {
 		return sso.ProviderRegisterSamlResult{}, sso.ErrInvalidInput
 	}

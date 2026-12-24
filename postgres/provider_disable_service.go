@@ -72,6 +72,12 @@ func (s *ProviderService) disableRequestKeys() kernel.RequestKeyConfig {
 // delete the provider, or claim transaction cleanup. Matching retries recover
 // the original receipt; conflicting intent is not another disable command.
 func (s *ProviderService) ProviderDisable(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
+	out, err := s.providerDisableNative(ctx, r)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// providerDisableNative is ProviderDisable before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerDisableNative(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
 	return s.providerDisable(ctx, r, "", providerProtocolOIDC)
 }
 
@@ -80,6 +86,12 @@ func (s *ProviderService) ProviderDisable(ctx context.Context, r sso.ProviderDis
 // installed credentials and domain proof. Retry the same request to recover an
 // unknown outcome; no callback or external provider action is performed.
 func (s *ProviderService) ProviderDisableOAuth2(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
+	out, err := s.providerDisableOAuth2Native(ctx, r)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// providerDisableOAuth2Native is ProviderDisableOAuth2 before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerDisableOAuth2Native(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
 	return s.providerDisable(ctx, r, "", providerProtocolOAuth2)
 }
 
@@ -87,6 +99,12 @@ func (s *ProviderService) ProviderDisableOAuth2(ctx context.Context, r sso.Provi
 // the original drain/revoke choice. Current org:sso-write authorization is
 // mandatory, but disabling does not require a usable signer or IdP.
 func (s *ProviderService) ProviderDisableSAML(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
+	out, err := s.providerDisableSAMLNative(ctx, r)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// providerDisableSAMLNative is ProviderDisableSAML before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerDisableSAMLNative(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
 	return s.providerDisable(ctx, r, "", providerProtocolSAML)
 }
 
@@ -96,6 +114,12 @@ func (s *ProviderService) ProviderDisableSAML(ctx context.Context, r sso.Provide
 // The coordinator must independently confirm the prior failure and original
 // request. Unknown outcomes must be reconciled with the original call first.
 func (s *ProviderService) RetryProviderDisable(ctx context.Context, r sso.ProviderDisableRequest, failed identity.CommandID) (sso.ProviderDisableResult, error) {
+	out, err := s.retryProviderDisableNative(ctx, r, failed)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// retryProviderDisableNative is RetryProviderDisable before its error is mapped onto the v1 variant.
+func (s *ProviderService) retryProviderDisableNative(ctx context.Context, r sso.ProviderDisableRequest, failed identity.CommandID) (sso.ProviderDisableResult, error) {
 	if _, err := identity.ParseCommandID(string(failed)); err != nil {
 		return sso.ProviderDisableResult{}, sso.ErrInvalidInput
 	}
@@ -106,6 +130,12 @@ func (s *ProviderService) RetryProviderDisable(ctx context.Context, r sso.Provid
 // the coordinator confirms its original same-protocol attempt did not
 // commit. Reconcile unknown outcomes through ProviderDisableOAuth2 first.
 func (s *ProviderService) RetryProviderDisableOAuth2(ctx context.Context, r sso.ProviderDisableRequest, failed identity.CommandID) (sso.ProviderDisableResult, error) {
+	out, err := s.retryProviderDisableOAuth2Native(ctx, r, failed)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// retryProviderDisableOAuth2Native is RetryProviderDisableOAuth2 before its error is mapped onto the v1 variant.
+func (s *ProviderService) retryProviderDisableOAuth2Native(ctx context.Context, r sso.ProviderDisableRequest, failed identity.CommandID) (sso.ProviderDisableResult, error) {
 	if _, err := identity.ParseCommandID(string(failed)); err != nil {
 		return sso.ProviderDisableResult{}, sso.ErrInvalidInput
 	}
@@ -116,6 +146,12 @@ func (s *ProviderService) RetryProviderDisableOAuth2(ctx context.Context, r sso.
 // after an authoritative NotCommitted result. Reconcile unknown outcomes
 // through ProviderDisableSAML before requesting any new attempt.
 func (s *ProviderService) RetryProviderDisableSAML(ctx context.Context, r sso.ProviderDisableRequest, failed identity.CommandID) (sso.ProviderDisableResult, error) {
+	out, err := s.retryProviderDisableSAMLNative(ctx, r, failed)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// retryProviderDisableSAMLNative is RetryProviderDisableSAML before its error is mapped onto the v1 variant.
+func (s *ProviderService) retryProviderDisableSAMLNative(ctx context.Context, r sso.ProviderDisableRequest, failed identity.CommandID) (sso.ProviderDisableResult, error) {
 	if _, err := identity.ParseCommandID(string(failed)); err != nil {
 		return sso.ProviderDisableResult{}, sso.ErrInvalidInput
 	}

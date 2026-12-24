@@ -76,10 +76,10 @@ func TestNativeProviderEnforcementMetadataRequiresPersistedOrganizationPolicy(t 
 	if got, err := legacy.ProviderGet(f.ctx, get); err != nil || got.Provider.ID != created.Provider.ID || got.Provider.EnforcementVersion != 0 {
 		t.Fatal("legacy provider reader acquired unselected policy metadata", err)
 	}
-	if got, err := selected.ProviderGet(f.ctx, get); err != sso.ErrUnavailable || !reflect.DeepEqual(got, sso.ProviderGetResult{}) {
+	if got, err := selected.ProviderGet(f.ctx, get); !errors.Is(err, sso.ErrUnavailable) || !reflect.DeepEqual(got, sso.ProviderGetResult{}) {
 		t.Fatal("missing organization enforcement policy fabricated selected provider readiness", err)
 	}
-	if got, err := selected.ProviderList(f.ctx, list); err != sso.ErrUnavailable || !reflect.DeepEqual(got, sso.ProviderListResult{}) {
+	if got, err := selected.ProviderList(f.ctx, list); !errors.Is(err, sso.ErrUnavailable) || !reflect.DeepEqual(got, sso.ProviderListResult{}) {
 		t.Fatal("missing organization enforcement policy disclosed selected provider listing", err)
 	}
 
@@ -211,10 +211,10 @@ func TestNativeProviderEnforcementPolicyJoinUsesExactTenantAndOrganization(t *te
 		t.Fatal("register genuine second organization policy", err)
 	}
 	get := sso.ProviderGetRequest{OrganizationID: request.OrganizationID, ProviderID: sso.ProviderID(created.Provider.ID)}
-	if got, err := selected.ProviderGet(f.ctx, get); err != sso.ErrUnavailable || !reflect.DeepEqual(got, sso.ProviderGetResult{}) {
+	if got, err := selected.ProviderGet(f.ctx, get); !errors.Is(err, sso.ErrUnavailable) || !reflect.DeepEqual(got, sso.ProviderGetResult{}) {
 		t.Fatal("foreign tenant or organization policy satisfied missing exact scope", err)
 	}
-	if got, err := selected.ProviderList(f.ctx, sso.ProviderListRequest{OrganizationID: request.OrganizationID, Limit: 10}); err != sso.ErrUnavailable || !reflect.DeepEqual(got, sso.ProviderListResult{}) {
+	if got, err := selected.ProviderList(f.ctx, sso.ProviderListRequest{OrganizationID: request.OrganizationID, Limit: 10}); !errors.Is(err, sso.ErrUnavailable) || !reflect.DeepEqual(got, sso.ProviderListResult{}) {
 		t.Fatal("foreign tenant or organization policy satisfied exact scoped list", err)
 	}
 	if out, err := selected.ProviderRegisterOidc(f.ctx, providerRequest(t, "https://enforcement-local-policy.example.com", "enforcement-local-policy")); err != nil || out.Provider.ID == "" {

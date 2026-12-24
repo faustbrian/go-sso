@@ -96,6 +96,12 @@ func (r ProviderOAuthRegistrationBrowserRequest) configurationRequest() sso.Prov
 // This performs no endpoint fetching and grants no credentials, domain proof,
 // route, activation or local session. Errors disclose no configuration values.
 func (s *ProviderOAuthRegistrationBrowserService) ProviderRegisterOauth(ctx context.Context, r ProviderOAuthRegistrationBrowserRequest) (sso.ProviderRegisterOauthResult, error) {
+	out, err := s.providerRegisterOauthNative(ctx, r)
+	return out, sso.ProviderRegisterOauthV1Error(err)
+}
+
+// providerRegisterOauthNative is ProviderRegisterOauth before its error is mapped onto the v1 variant.
+func (s *ProviderOAuthRegistrationBrowserService) providerRegisterOauthNative(ctx context.Context, r ProviderOAuthRegistrationBrowserRequest) (sso.ProviderRegisterOauthResult, error) {
 	if s == nil || s.browser == nil || s.browser.provider == nil || ctx == nil ||
 		r.Key == (identity.IdempotencyKey{}) || r.configurationRequest().ValidateConfiguration() != nil {
 		return sso.ProviderRegisterOauthResult{}, sso.ErrInvalidInput

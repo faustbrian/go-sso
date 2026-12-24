@@ -156,7 +156,13 @@ func (s *ProviderCredentialsService) admit(ctx context.Context) (a providerAdmis
 // trusted certificate set in provider metadata, not the SP signing key.
 // Original retries disclose historical results, not current credential access.
 // The ingress protocol must match the authenticated provider metadata.
-func (s *ProviderCredentialsService) ProviderCredentialsRotate(ctx context.Context, r sso.ProviderCredentialsRotateRequest) (out sso.ProviderCredentialsRotateResult, err error) {
+func (s *ProviderCredentialsService) ProviderCredentialsRotate(ctx context.Context, r sso.ProviderCredentialsRotateRequest) (sso.ProviderCredentialsRotateResult, error) {
+	out, err := s.providerCredentialsRotateNative(ctx, r)
+	return out, sso.ProviderCredentialsRotateV1Error(err)
+}
+
+// providerCredentialsRotateNative is ProviderCredentialsRotate before its error is mapped onto the v1 variant.
+func (s *ProviderCredentialsService) providerCredentialsRotateNative(ctx context.Context, r sso.ProviderCredentialsRotateRequest) (out sso.ProviderCredentialsRotateResult, err error) {
 	return s.rotate(ctx, r, identity.IdempotencyKey{})
 }
 

@@ -93,6 +93,12 @@ func NewProviderLoginServiceWithSAML(router *ProviderRouter, config ProviderLogi
 // pre-authenticated browser. It returns no redirect before acknowledged native
 // Work and fresh disclosure admission, and never signs again for a replay.
 func (s *ProviderLoginService) SigninStartSAML(ctx context.Context, request SAMLSigninStartRequest, browser ProviderLoginBrowser) (sso.SigninStartResult, error) {
+	out, err := s.signinStartSAMLNative(ctx, request, browser)
+	return out, sso.SigninStartV1Error(err)
+}
+
+// signinStartSAMLNative is SigninStartSAML before its error is mapped onto the v1 variant.
+func (s *ProviderLoginService) signinStartSAMLNative(ctx context.Context, request SAMLSigninStartRequest, browser ProviderLoginBrowser) (sso.SigninStartResult, error) {
 	if s == nil || s.saml == nil {
 		return sso.SigninStartResult{}, sso.ErrInvalidInput
 	}

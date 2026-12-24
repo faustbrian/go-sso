@@ -149,6 +149,12 @@ type DomainChallengeBrowserResult = sso.NativeDomainChallengeResult
 // returned only after the actual native receipt and retained original output
 // authenticate as committed. Unknown/denied outcomes contain no publication.
 func (s *DomainChallengeBrowserService) ChallengeDomain(ctx context.Context, r DomainChallengeBrowserRequest) (DomainChallengeBrowserResult, error) {
+	out, err := s.challengeDomainNative(ctx, r)
+	return out, sso.DomainChallengeV1Error(err)
+}
+
+// challengeDomainNative is ChallengeDomain before its error is mapped onto the v1 variant.
+func (s *DomainChallengeBrowserService) challengeDomainNative(ctx context.Context, r DomainChallengeBrowserRequest) (DomainChallengeBrowserResult, error) {
 	var out DomainChallengeBrowserResult
 	method, ok := s.domainBrowserMethod(r.Method)
 	if s == nil || s.provider == nil || s.store == nil || ctx == nil || !ok || !validDomainBrowserClaim(r.ClaimID, r.Domain, r.OwnershipVersion, r.ClaimVersion, r.Method) || r.ProviderID != s.config.ProviderID || r.ProviderVersion == 0 || r.ProviderVersion == math.MaxUint64 {
@@ -216,6 +222,12 @@ type DomainVerificationBrowserRequest = sso.NativeDomainVerificationRequest
 // retries only recover, including after challenge expiry.
 // A committed proof is returned only after its original Work consumes the grant.
 func (s *DomainChallengeBrowserService) VerifyDomain(ctx context.Context, r DomainVerificationBrowserRequest) (organization.DomainEvidenceResult, error) {
+	out, err := s.verifyDomainNative(ctx, r)
+	return out, sso.DomainVerifyV1Error(err)
+}
+
+// verifyDomainNative is VerifyDomain before its error is mapped onto the v1 variant.
+func (s *DomainChallengeBrowserService) verifyDomainNative(ctx context.Context, r DomainVerificationBrowserRequest) (organization.DomainEvidenceResult, error) {
 	var out organization.DomainEvidenceResult
 	_, ok := s.domainBrowserMethod(r.Method)
 	if s == nil || s.provider == nil || s.store == nil || ctx == nil || !ok || !validDomainBrowserClaim(r.ClaimID, r.Domain, r.OwnershipVersion, r.ClaimVersion, r.Method) || r.ProviderID != s.config.ProviderID || r.ProviderVersion == 0 || r.ProviderVersion == math.MaxUint64 || r.Generation != 1 || r.Key == (identity.IdempotencyKey{}) {

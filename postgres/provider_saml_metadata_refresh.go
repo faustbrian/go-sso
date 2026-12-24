@@ -212,6 +212,12 @@ func (s *ProviderCredentialsService) WithSAMLMetadataRefresh(approval SAMLMetada
 // Active means committed installation, not renewed domain or sign-in authority.
 // Unknown outcomes require the original request and independent approval.
 func (s *ProviderCredentialsService) ProviderSAMLMetadataRefresh(ctx context.Context, r ProviderSAMLMetadataRefreshRequest) (sso.ProviderCredentialsRotateResult, error) {
+	out, err := s.providerSAMLMetadataRefreshNative(ctx, r)
+	return out, sso.ProviderCredentialsRotateV1Error(err)
+}
+
+// providerSAMLMetadataRefreshNative is ProviderSAMLMetadataRefresh before its error is mapped onto the v1 variant.
+func (s *ProviderCredentialsService) providerSAMLMetadataRefreshNative(ctx context.Context, r ProviderSAMLMetadataRefreshRequest) (sso.ProviderCredentialsRotateResult, error) {
 	if s == nil || s.metadataApproval == nil || ctx == nil {
 		return sso.ProviderCredentialsRotateResult{}, sso.ErrInvalidInput
 	}

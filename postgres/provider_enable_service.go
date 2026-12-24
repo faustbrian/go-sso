@@ -180,6 +180,12 @@ func (s *ProviderService) observeProviderCredentialCheckpoint(ctx context.Contex
 // This is the authenticated native bearer path; no cookie or HTTP route is
 // installed. Cookie callers require a separate transport with origin and CSRF.
 func (s *ProviderService) ProviderEnable(ctx context.Context, r sso.ProviderEnableRequest) (sso.ProviderEnableResult, error) {
+	out, err := s.providerEnableNative(ctx, r)
+	return out, sso.ProviderEnableV1Error(err)
+}
+
+// providerEnableNative is ProviderEnable before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerEnableNative(ctx context.Context, r sso.ProviderEnableRequest) (sso.ProviderEnableResult, error) {
 	var out sso.ProviderEnableResult
 	if s == nil || s.pool == nil || ctx == nil || !providerID(s.updateOrganization) || r.Validate() != nil {
 		return out, sso.ErrInvalidInput

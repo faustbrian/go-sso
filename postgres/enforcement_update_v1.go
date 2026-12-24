@@ -102,6 +102,12 @@ func (d enforcementV1Declaration) bind(fields []identity.FeatureField) ([]identi
 // identity.sso.enforcement.update receipts; a policy that denies them makes
 // every retry recompute, so drift then fails closed with a conflict.
 func (s *EnforcementUpdateKeyedService) EnforcementUpdate(ctx context.Context, auth EnforcementAdminRequest, r sso.EnforcementUpdateRequest) (sso.EnforcementUpdateResult, error) {
+	out, err := s.enforcementUpdateNative(ctx, auth, r)
+	return out, sso.EnforcementUpdateV1Error(err)
+}
+
+// enforcementUpdateNative is EnforcementUpdate before its error is mapped onto the v1 variant.
+func (s *EnforcementUpdateKeyedService) enforcementUpdateNative(ctx context.Context, auth EnforcementAdminRequest, r sso.EnforcementUpdateRequest) (sso.EnforcementUpdateResult, error) {
 	var out sso.EnforcementUpdateResult
 	if ctx == nil || s == nil || s.activation == nil || s.deactivation == nil || r.Validate() != nil ||
 		auth.OrganizationID != r.OrganizationID || !providerID(string(auth.TenantID)) {

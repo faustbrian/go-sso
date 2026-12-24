@@ -60,6 +60,12 @@ type providerOAuthConfiguration struct {
 // or a route. The exact key and request recover the original admission; the
 // command and policy namespace differ from OIDC.
 func (s *ProviderService) ProviderRegisterOauth(ctx context.Context, r sso.ProviderRegisterOauthRequest) (sso.ProviderRegisterOauthResult, error) {
+	out, err := s.providerRegisterOauthNative(ctx, r)
+	return out, sso.ProviderRegisterOauthV1Error(err)
+}
+
+// providerRegisterOauthNative is ProviderRegisterOauth before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerRegisterOauthNative(ctx context.Context, r sso.ProviderRegisterOauthRequest) (sso.ProviderRegisterOauthResult, error) {
 	if s == nil || ctx == nil || r.Validate() != nil {
 		return sso.ProviderRegisterOauthResult{}, sso.ErrInvalidInput
 	}

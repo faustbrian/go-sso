@@ -112,6 +112,12 @@ func (p *ProviderContributor) lifecycle() kernel.LifecyclePlan {
 // The separately bound organization is mandatory. Matching keys recover only
 // their original command and response; stale/new inputs never become retries.
 func (s *ProviderService) ProviderUpdate(ctx context.Context, r sso.ProviderUpdateRequest) (sso.ProviderUpdateResult, error) {
+	out, err := s.providerUpdateNative(ctx, r)
+	return out, sso.ProviderUpdateV1Error(err)
+}
+
+// providerUpdateNative is ProviderUpdate before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerUpdateNative(ctx context.Context, r sso.ProviderUpdateRequest) (sso.ProviderUpdateResult, error) {
 	return s.providerUpdate(ctx, r, false)
 }
 

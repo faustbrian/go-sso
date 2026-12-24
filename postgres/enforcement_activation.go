@@ -109,6 +109,12 @@ func NewEnforcementActivationService(pool *database.Pool, config EnforcementActi
 // one successor revision and associated audit and lifecycle outcome. On an
 // ambiguous commit recover the original CommandID, never mint a substitute.
 func (s *EnforcementActivationService) Activate(ctx context.Context, request EnforcementActivationRequest) (EnforcementActivationResult, error) {
+	out, err := s.activateNative(ctx, request)
+	return out, sso.EnforcementUpdateV1Error(err)
+}
+
+// activateNative is Activate before its error is mapped onto the v1 variant.
+func (s *EnforcementActivationService) activateNative(ctx context.Context, request EnforcementActivationRequest) (EnforcementActivationResult, error) {
 	return s.activate(ctx, request, string(request.CommandID), enforcementV1Declaration{})
 }
 

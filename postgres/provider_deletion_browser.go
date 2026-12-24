@@ -99,6 +99,12 @@ func NewProviderDeletionBrowserService(pool *database.Pool, c ProviderServiceCon
 // command. Unknown outcomes require this same method and request, not Retry.
 // Earlier caller deadlines win and denied disclosure returns no cascade.
 func (s *ProviderDeletionBrowserService) ProviderDelete(ctx context.Context, r sso.ProviderDeleteRequest) (sso.ProviderDeleteResult, error) {
+	out, err := s.providerDeleteNative(ctx, r)
+	return out, sso.ProviderDeleteV1Error(err)
+}
+
+// providerDeleteNative is ProviderDelete before its error is mapped onto the v1 variant.
+func (s *ProviderDeletionBrowserService) providerDeleteNative(ctx context.Context, r sso.ProviderDeleteRequest) (sso.ProviderDeleteResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderDeleteResult{}, sso.ErrInvalidInput
 	}
@@ -110,6 +116,12 @@ func (s *ProviderDeletionBrowserService) ProviderDelete(ctx context.Context, r s
 // recovery error's command, not authority or an idempotency key. A committed,
 // unknown or in-progress attempt cannot anchor another deletion attempt.
 func (s *ProviderDeletionBrowserService) RetryProviderDelete(ctx context.Context, r sso.ProviderDeleteRequest, failed identity.CommandID) (sso.ProviderDeleteResult, error) {
+	out, err := s.retryProviderDeleteNative(ctx, r, failed)
+	return out, sso.ProviderDeleteV1Error(err)
+}
+
+// retryProviderDeleteNative is RetryProviderDelete before its error is mapped onto the v1 variant.
+func (s *ProviderDeletionBrowserService) retryProviderDeleteNative(ctx context.Context, r sso.ProviderDeleteRequest, failed identity.CommandID) (sso.ProviderDeleteResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderDeleteResult{}, sso.ErrInvalidInput
 	}

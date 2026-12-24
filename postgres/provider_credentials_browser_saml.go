@@ -88,6 +88,12 @@ func NewProviderCredentialsSAMLBrowserService(pool *database.Pool, config Provid
 // This performs no provider I/O, changes no IdP pins, activates no provider and
 // returns no plaintext signing material or secret handle.
 func (s *ProviderCredentialsSAMLBrowserService) ProviderCredentialsRotate(ctx context.Context, r ProviderCredentialsBrowserRequest) (sso.ProviderCredentialsRotateResult, error) {
+	out, err := s.providerCredentialsRotateNative(ctx, r)
+	return out, sso.ProviderCredentialsRotateV1Error(err)
+}
+
+// providerCredentialsRotateNative is ProviderCredentialsRotate before its error is mapped onto the v1 variant.
+func (s *ProviderCredentialsSAMLBrowserService) providerCredentialsRotateNative(ctx context.Context, r ProviderCredentialsBrowserRequest) (sso.ProviderCredentialsRotateResult, error) {
 	if s == nil || s.credentials == nil {
 		return sso.ProviderCredentialsRotateResult{}, sso.ErrInvalidInput
 	}

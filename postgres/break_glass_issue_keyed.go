@@ -167,7 +167,13 @@ func (r BreakGlassIssueKeyedResult) Operation() sso.BreakGlassIssueResult {
 // preparation deadline; afterward only the kernel's permanent command-ID fence
 // can establish NotCommitted. A new key is a distinct issuance, not recovery.
 // Earlier deadlines win and panics disclose neither receipt nor credential.
-func (s *BreakGlassIssueKeyedService) Issue(ctx context.Context, r BreakGlassIssueKeyedRequest) (out BreakGlassIssueKeyedResult, err error) {
+func (s *BreakGlassIssueKeyedService) Issue(ctx context.Context, r BreakGlassIssueKeyedRequest) (BreakGlassIssueKeyedResult, error) {
+	out, err := s.issueNative(ctx, r)
+	return out, sso.BreakGlassIssueV1Error(err)
+}
+
+// issueNative is Issue before its error is mapped onto the v1 variant.
+func (s *BreakGlassIssueKeyedService) issueNative(ctx context.Context, r BreakGlassIssueKeyedRequest) (out BreakGlassIssueKeyedResult, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = BreakGlassIssueKeyedResult{}, sso.ErrUnavailable

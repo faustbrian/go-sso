@@ -86,6 +86,12 @@ func NewProviderBrowserReadService(pool *database.Pool, c ProviderServiceConfig,
 // in the configured organization. Missing and foreign providers share the native
 // redacted denial. Earlier caller deadlines win; cancellation yields no result.
 func (s *ProviderBrowserReadService) ProviderGet(ctx context.Context, id sso.ProviderID) (sso.ProviderGetResult, error) {
+	out, err := s.providerGetNative(ctx, id)
+	return out, sso.ProviderGetV1Error(err)
+}
+
+// providerGetNative is ProviderGet before its error is mapped onto the v1 variant.
+func (s *ProviderBrowserReadService) providerGetNative(ctx context.Context, id sso.ProviderID) (sso.ProviderGetResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderGetResult{}, sso.ErrInvalidInput
 	}
@@ -96,6 +102,12 @@ func (s *ProviderBrowserReadService) ProviderGet(ctx context.Context, id sso.Pro
 // provider-ID order. Each continuation rechecks original cookie and organization
 // authority; no prior result grants authority. Earlier caller deadlines win.
 func (s *ProviderBrowserReadService) ProviderList(ctx context.Context, r ProviderBrowserReadListRequest) (sso.ProviderListResult, error) {
+	out, err := s.providerListNative(ctx, r)
+	return out, sso.ProviderListV1Error(err)
+}
+
+// providerListNative is ProviderList before its error is mapped onto the v1 variant.
+func (s *ProviderBrowserReadService) providerListNative(ctx context.Context, r ProviderBrowserReadListRequest) (sso.ProviderListResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderListResult{}, sso.ErrInvalidInput
 	}

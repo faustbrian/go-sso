@@ -145,6 +145,12 @@ func (s *ProviderService) composeProvider(p *ProviderContributor) error {
 // Matching retries recover only that original command; an absent journal stays
 // Unknown. No proof, login, routing, discovery request or credential is created.
 func (s *ProviderService) ProviderRegisterOidc(ctx context.Context, r sso.ProviderRegisterOidcRequest) (sso.ProviderRegisterOidcResult, error) {
+	out, err := s.providerRegisterOidcNative(ctx, r)
+	return out, sso.ProviderRegisterOidcV1Error(err)
+}
+
+// providerRegisterOidcNative is ProviderRegisterOidc before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerRegisterOidcNative(ctx context.Context, r sso.ProviderRegisterOidcRequest) (sso.ProviderRegisterOidcResult, error) {
 	if s == nil || ctx == nil || validateProviderRequest(r) != nil {
 		return sso.ProviderRegisterOidcResult{}, sso.ErrInvalidInput
 	}

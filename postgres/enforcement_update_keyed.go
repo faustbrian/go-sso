@@ -155,6 +155,12 @@ func validateEnforcementUpdateKeyedRequest(r EnforcementUpdateKeyedRequest) erro
 // disclosure. Required-mode calls also recheck independent recovery readiness.
 // Earlier caller deadlines win. No current policy is used to infer past success.
 func (s *EnforcementUpdateKeyedService) Update(ctx context.Context, r EnforcementUpdateKeyedRequest) (EnforcementUpdateKeyedResult, error) {
+	out, err := s.updateNative(ctx, r)
+	return out, sso.EnforcementUpdateV1Error(err)
+}
+
+// updateNative is Update before its error is mapped onto the v1 variant.
+func (s *EnforcementUpdateKeyedService) updateNative(ctx context.Context, r EnforcementUpdateKeyedRequest) (EnforcementUpdateKeyedResult, error) {
 	var out EnforcementUpdateKeyedResult
 	if ctx == nil || s == nil || s.activation == nil || s.deactivation == nil || validateEnforcementUpdateKeyedRequest(r) != nil {
 		return out, sso.ErrInvalidInput

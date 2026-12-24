@@ -111,6 +111,12 @@ func NewEnforcementDeactivationService(pool *database.Pool, config EnforcementDe
 // Stale revisions do not change policy. After an unknown outcome, recover the
 // original CommandID; do not repeat the mutation under a new identity.
 func (s *EnforcementDeactivationService) Deactivate(ctx context.Context, request EnforcementDeactivationRequest) (EnforcementDeactivationResult, error) {
+	out, err := s.deactivateNative(ctx, request)
+	return out, sso.EnforcementUpdateV1Error(err)
+}
+
+// deactivateNative is Deactivate before its error is mapped onto the v1 variant.
+func (s *EnforcementDeactivationService) deactivateNative(ctx context.Context, request EnforcementDeactivationRequest) (EnforcementDeactivationResult, error) {
 	return s.deactivate(ctx, request, string(request.CommandID), enforcementV1Declaration{})
 }
 

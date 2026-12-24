@@ -380,6 +380,12 @@ func (s *ProviderService) read(ctx context.Context, organizationID string, curso
 // foreign providers have the same redacted denial. Enabled describes persisted
 // configuration, not current domain or login authority. No envelope is opened.
 func (s *ProviderService) ProviderGet(ctx context.Context, r sso.ProviderGetRequest) (sso.ProviderGetResult, error) {
+	out, err := s.providerGetNative(ctx, r)
+	return out, sso.ProviderGetV1Error(err)
+}
+
+// providerGetNative is ProviderGet before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerGetNative(ctx context.Context, r sso.ProviderGetRequest) (sso.ProviderGetResult, error) {
 	if s == nil || ctx == nil || !providerID(r.OrganizationID) || !providerID(string(r.ProviderID)) {
 		return sso.ProviderGetResult{}, sso.ErrInvalidInput
 	}
@@ -402,6 +408,12 @@ func (s *ProviderService) ProviderGet(ctx context.Context, r sso.ProviderGetRequ
 // ProviderList returns at most 100 providers in stable opaque-ID order. Cursors
 // are scoped anew on each call and never confer authority to another owner.
 func (s *ProviderService) ProviderList(ctx context.Context, r sso.ProviderListRequest) (sso.ProviderListResult, error) {
+	out, err := s.providerListNative(ctx, r)
+	return out, sso.ProviderListV1Error(err)
+}
+
+// providerListNative is ProviderList before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerListNative(ctx context.Context, r sso.ProviderListRequest) (sso.ProviderListResult, error) {
 	if s == nil || ctx == nil || !providerID(r.OrganizationID) || r.Limit == 0 || r.Limit > 100 || r.Cursor != "" && !providerID(string(r.Cursor)) {
 		return sso.ProviderListResult{}, sso.ErrInvalidInput
 	}

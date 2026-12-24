@@ -73,7 +73,13 @@ func NewBreakGlassConsumeCanonicalService(native *BreakGlassConsumeService, conf
 // may terminal-deny authentication without disclosing its receipt. No caller
 // command or retry key is accepted. Proof and cookie are borrowed only during
 // this call and never enter retained custody or diagnostics.
-func (s *BreakGlassConsumeCanonicalService) Consume(ctx context.Context, r BreakGlassConsumeObservationRequest) (out BreakGlassConsumeCanonicalResult, err error) {
+func (s *BreakGlassConsumeCanonicalService) Consume(ctx context.Context, r BreakGlassConsumeObservationRequest) (BreakGlassConsumeCanonicalResult, error) {
+	out, err := s.consumeNative(ctx, r)
+	return out, sso.BreakGlassConsumeV1Error(err)
+}
+
+// consumeNative is Consume before its error is mapped onto the v1 variant.
+func (s *BreakGlassConsumeCanonicalService) consumeNative(ctx context.Context, r BreakGlassConsumeObservationRequest) (out BreakGlassConsumeCanonicalResult, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = BreakGlassConsumeCanonicalResult{}, sso.ErrUnavailable

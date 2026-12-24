@@ -118,6 +118,12 @@ func NewProviderCredentialsBrowserService(pool *database.Pool, c ProviderService
 // fences and original session apply. Unknown outcomes require this same key;
 // recovery reports the original result without repeating its actual effect.
 func (s *ProviderCredentialsBrowserService) ProviderCredentialsRotate(ctx context.Context, r ProviderCredentialsBrowserRequest) (sso.ProviderCredentialsRotateResult, error) {
+	out, err := s.providerCredentialsRotateNative(ctx, r)
+	return out, sso.ProviderCredentialsRotateV1Error(err)
+}
+
+// providerCredentialsRotateNative is ProviderCredentialsRotate before its error is mapped onto the v1 variant.
+func (s *ProviderCredentialsBrowserService) providerCredentialsRotateNative(ctx context.Context, r ProviderCredentialsBrowserRequest) (sso.ProviderCredentialsRotateResult, error) {
 	if s == nil || s.credentials == nil || r.CredentialReference.Context().Protocol != providerProtocolOIDC {
 		return sso.ProviderCredentialsRotateResult{}, sso.ErrInvalidInput
 	}

@@ -156,6 +156,12 @@ func (s *ProviderRegistrationBrowserService) requireCurrentDisclosure(ctx contex
 // verification requirements, never current login authority. Unknown or pending
 // outcomes must be reconciled with this same key, not another registration.
 func (s *ProviderRegistrationBrowserService) ProviderRegisterOidc(ctx context.Context, r ProviderRegistrationBrowserRequest) (sso.ProviderRegisterOidcResult, error) {
+	out, err := s.providerRegisterOidcNative(ctx, r)
+	return out, sso.ProviderRegisterOidcV1Error(err)
+}
+
+// providerRegisterOidcNative is ProviderRegisterOidc before its error is mapped onto the v1 variant.
+func (s *ProviderRegistrationBrowserService) providerRegisterOidcNative(ctx context.Context, r ProviderRegistrationBrowserRequest) (sso.ProviderRegisterOidcResult, error) {
 	if s == nil || s.provider == nil || s.authorization == nil || ctx == nil || r.Key == (identity.IdempotencyKey{}) || validateProviderRegistrationShape(s.provider.updateOrganization, r.Issuer, r.StaticMetadata, r.Domains, r.Mapping) != nil {
 		return sso.ProviderRegisterOidcResult{}, sso.ErrInvalidInput
 	}

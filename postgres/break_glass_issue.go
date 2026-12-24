@@ -209,7 +209,13 @@ func NewBreakGlassIssueService(pool *database.Pool, config BreakGlassIssueConfig
 // fresh password/TOTP and exact CSRF plus a separate policy Allow. It commits
 // the one-use grant, at most fifteen minutes long and shortened by ExpiresAt,
 // and the issue audit together, with no policy or session effect. Replay and uncertain commits return no credential.
-func (s *BreakGlassIssueService) BreakGlassIssue(ctx context.Context, r BreakGlassIssueRequest) (out BreakGlassIssueResult, err error) {
+func (s *BreakGlassIssueService) BreakGlassIssue(ctx context.Context, r BreakGlassIssueRequest) (BreakGlassIssueResult, error) {
+	out, err := s.breakGlassIssueNative(ctx, r)
+	return out, sso.BreakGlassIssueV1Error(err)
+}
+
+// breakGlassIssueNative is BreakGlassIssue before its error is mapped onto the v1 variant.
+func (s *BreakGlassIssueService) breakGlassIssueNative(ctx context.Context, r BreakGlassIssueRequest) (out BreakGlassIssueResult, err error) {
 	return s.breakGlassIssue(ctx, r, string(r.CommandID), EnforcementAdminAdmission{}, nil)
 }
 

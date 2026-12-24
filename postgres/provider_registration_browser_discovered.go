@@ -105,6 +105,12 @@ func NewProviderRegistrationDiscoveredBrowserService(pool *database.Pool, config
 // command; do not retry under a new key. Resolver failures are sanitized and retain
 // no new native effects. Static registration intents and stored frames are unchanged.
 func (s *ProviderRegistrationDiscoveredBrowserService) ProviderRegisterOidc(ctx context.Context, request ProviderRegistrationDiscoveredBrowserRequest) (sso.ProviderRegisterOidcResult, error) {
+	out, err := s.providerRegisterOidcNative(ctx, request)
+	return out, sso.ProviderRegisterOidcV1Error(err)
+}
+
+// providerRegisterOidcNative is ProviderRegisterOidc before its error is mapped onto the v1 variant.
+func (s *ProviderRegistrationDiscoveredBrowserService) providerRegisterOidcNative(ctx context.Context, request ProviderRegistrationDiscoveredBrowserRequest) (sso.ProviderRegisterOidcResult, error) {
 	if s == nil || s.browser == nil || s.browser.provider == nil || s.resolver == nil || ctx == nil ||
 		request.Key == (identity.IdempotencyKey{}) || validateProviderRegistrationDiscoveredShape(s.browser.provider.updateOrganization, request) != nil {
 		return sso.ProviderRegisterOidcResult{}, sso.ErrInvalidInput

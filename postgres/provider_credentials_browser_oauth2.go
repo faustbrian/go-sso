@@ -53,6 +53,12 @@ func NewProviderCredentialsOAuth2BrowserService(pool *database.Pool, config Prov
 // Unknown outcomes require the same request and key. This performs no provider I/O,
 // activates no provider and returns no plaintext credential or secret handle.
 func (s *ProviderCredentialsOAuth2BrowserService) ProviderCredentialsRotate(ctx context.Context, r ProviderCredentialsBrowserRequest) (sso.ProviderCredentialsRotateResult, error) {
+	out, err := s.providerCredentialsRotateNative(ctx, r)
+	return out, sso.ProviderCredentialsRotateV1Error(err)
+}
+
+// providerCredentialsRotateNative is ProviderCredentialsRotate before its error is mapped onto the v1 variant.
+func (s *ProviderCredentialsOAuth2BrowserService) providerCredentialsRotateNative(ctx context.Context, r ProviderCredentialsBrowserRequest) (sso.ProviderCredentialsRotateResult, error) {
 	if s == nil || s.credentials == nil || r.CredentialReference.Context().Protocol != providerProtocolOAuth2 {
 		return sso.ProviderCredentialsRotateResult{}, sso.ErrInvalidInput
 	}

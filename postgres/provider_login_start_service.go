@@ -316,7 +316,13 @@ func (s *ProviderLoginService) snapshotOAuth2StartProfiles(configured []StaticOA
 
 // SigninStart authorizes the original browser and returns a redirect only
 // after a matching committed native login transaction has been acknowledged.
-func (s *ProviderLoginService) SigninStart(ctx context.Context, request sso.SigninStartRequest, browser ProviderLoginBrowser) (out sso.SigninStartResult, err error) {
+func (s *ProviderLoginService) SigninStart(ctx context.Context, request sso.SigninStartRequest, browser ProviderLoginBrowser) (sso.SigninStartResult, error) {
+	out, err := s.signinStartNative(ctx, request, browser)
+	return out, sso.SigninStartV1Error(err)
+}
+
+// signinStartNative is SigninStart before its error is mapped onto the v1 variant.
+func (s *ProviderLoginService) signinStartNative(ctx context.Context, request sso.SigninStartRequest, browser ProviderLoginBrowser) (out sso.SigninStartResult, err error) {
 	return s.startProviderTransaction(ctx, request, browser, nil)
 }
 
@@ -328,6 +334,12 @@ func (s *ProviderLoginService) startProviderTransaction(ctx context.Context, req
 // encrypted state/PKCE custody before returning a query-code/S256 redirect.
 // It requires both provider and domain; it never falls back to OIDC.
 func (s *ProviderLoginService) SigninStartOAuth2(ctx context.Context, request sso.SigninStartRequest, browser ProviderLoginBrowser) (sso.SigninStartResult, error) {
+	out, err := s.signinStartOAuth2Native(ctx, request, browser)
+	return out, sso.SigninStartV1Error(err)
+}
+
+// signinStartOAuth2Native is SigninStartOAuth2 before its error is mapped onto the v1 variant.
+func (s *ProviderLoginService) signinStartOAuth2Native(ctx context.Context, request sso.SigninStartRequest, browser ProviderLoginBrowser) (sso.SigninStartResult, error) {
 	if s == nil || len(s.oauthProfiles) == 0 || request.ProviderID == "" || request.Domain == "" {
 		return sso.SigninStartResult{}, sso.ErrForbidden
 	}

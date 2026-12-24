@@ -173,6 +173,12 @@ func NewProviderEnableOAuth2BrowserService(pool *database.Pool, c ProviderServic
 // An unknown or uncommitted attempt is handled only by the existing coordinator;
 // this method never replaces its checkpoints or starts a second command.
 func (s *ProviderEnableBrowserService) ProviderEnable(ctx context.Context, r ProviderEnableBrowserRequest) (sso.ProviderEnableResult, error) {
+	out, err := s.providerEnableNative(ctx, r)
+	return out, sso.ProviderEnableV1Error(err)
+}
+
+// providerEnableNative is ProviderEnable before its error is mapped onto the v1 variant.
+func (s *ProviderEnableBrowserService) providerEnableNative(ctx context.Context, r ProviderEnableBrowserRequest) (sso.ProviderEnableResult, error) {
 	if s == nil || s.provider == nil || ctx == nil || r.validate() != nil {
 		return sso.ProviderEnableResult{}, sso.ErrInvalidInput
 	}

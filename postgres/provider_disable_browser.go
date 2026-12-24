@@ -98,6 +98,12 @@ func NewProviderDisableBrowserService(pool *database.Pool, c ProviderServiceConf
 // caller-selected command. Recovery returns its original durable count, never
 // current login authority, and never starts a fresh attempt after failure.
 func (s *ProviderDisableBrowserService) ProviderDisable(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
+	out, err := s.providerDisableNative(ctx, r)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// providerDisableNative is ProviderDisable before its error is mapped onto the v1 variant.
+func (s *ProviderDisableBrowserService) providerDisableNative(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderDisableResult{}, sso.ErrInvalidInput
 	}
@@ -109,6 +115,12 @@ func (s *ProviderDisableBrowserService) ProviderDisable(ctx context.Context, r s
 // complete active callbacks. Domain proof and installed credentials remain
 // intact; native lockout safety and earlier caller deadlines still apply.
 func (s *ProviderDisableBrowserService) ProviderDisableOAuth2(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
+	out, err := s.providerDisableOAuth2Native(ctx, r)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// providerDisableOAuth2Native is ProviderDisableOAuth2 before its error is mapped onto the v1 variant.
+func (s *ProviderDisableBrowserService) providerDisableOAuth2Native(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderDisableResult{}, sso.ErrInvalidInput
 	}

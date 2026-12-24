@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Every native v1 entry point (provider enable, disable, delete, get, list,
+  update and register, credentials rotation and SAML metadata refresh,
+  break-glass issue and consume, enforcement update, activation and
+  deactivation, domain challenge and verify, sign-in start) returns its error
+  mapped onto its operation's v1 variant through `sso.<Operation>V1Error`.
+  The native cause stays reachable; compare with `errors.Is`, not `==`.
+
 - Breaking: the native browser domain challenge and verification require an
   explicit proof `Method`. `DomainChallengeBrowserConfig.HTTPSEngine` admits
   the HTTPS well-known method: the challenge is bound to its method, verify

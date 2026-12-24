@@ -98,6 +98,12 @@ func (s *ProviderService) deleteRequestKeys() kernel.RequestKeyConfig {
 // ordinary authorization and existing counter policy still apply. No provider
 // call, terminal event or cleanup acknowledgement is made by this operation.
 func (s *ProviderService) ProviderDelete(ctx context.Context, r sso.ProviderDeleteRequest) (sso.ProviderDeleteResult, error) {
+	out, err := s.providerDeleteNative(ctx, r)
+	return out, sso.ProviderDeleteV1Error(err)
+}
+
+// providerDeleteNative is ProviderDelete before its error is mapped onto the v1 variant.
+func (s *ProviderService) providerDeleteNative(ctx context.Context, r sso.ProviderDeleteRequest) (sso.ProviderDeleteResult, error) {
 	return s.providerDelete(ctx, r, "")
 }
 
@@ -107,6 +113,12 @@ func (s *ProviderService) ProviderDelete(ctx context.Context, r sso.ProviderDele
 // An unknown or in-progress attempt must be reconciled with its original
 // method and arguments. A committed command cannot anchor a new attempt.
 func (s *ProviderService) RetryProviderDelete(ctx context.Context, r sso.ProviderDeleteRequest, failed identity.CommandID) (sso.ProviderDeleteResult, error) {
+	out, err := s.retryProviderDeleteNative(ctx, r, failed)
+	return out, sso.ProviderDeleteV1Error(err)
+}
+
+// retryProviderDeleteNative is RetryProviderDelete before its error is mapped onto the v1 variant.
+func (s *ProviderService) retryProviderDeleteNative(ctx context.Context, r sso.ProviderDeleteRequest, failed identity.CommandID) (sso.ProviderDeleteResult, error) {
 	if _, err := identity.ParseCommandID(string(failed)); err != nil {
 		return sso.ProviderDeleteResult{}, sso.ErrInvalidInput
 	}

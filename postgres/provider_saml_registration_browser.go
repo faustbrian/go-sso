@@ -92,6 +92,12 @@ func (r ProviderSAMLRegistrationBrowserRequest) configurationRequest() sso.Provi
 // credentials or login authority. Unknown/pending outcomes retain original native
 // correlation without a provider projection; reconcile with the same key.
 func (s *ProviderSAMLRegistrationBrowserService) ProviderRegisterSaml(ctx context.Context, r ProviderSAMLRegistrationBrowserRequest) (sso.ProviderRegisterSamlResult, error) {
+	out, err := s.providerRegisterSamlNative(ctx, r)
+	return out, sso.ProviderRegisterSamlV1Error(err)
+}
+
+// providerRegisterSamlNative is ProviderRegisterSaml before its error is mapped onto the v1 variant.
+func (s *ProviderSAMLRegistrationBrowserService) providerRegisterSamlNative(ctx context.Context, r ProviderSAMLRegistrationBrowserRequest) (sso.ProviderRegisterSamlResult, error) {
 	if s == nil || s.browser == nil || s.browser.provider == nil || ctx == nil ||
 		r.Key == (identity.IdempotencyKey{}) || r.configurationRequest().ValidateConfiguration() != nil {
 		return sso.ProviderRegisterSamlResult{}, sso.ErrInvalidInput

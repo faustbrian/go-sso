@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -111,7 +112,7 @@ func TestNativeProviderEnforcementQueryScale(t *testing.T) {
 				if operation.name == "missing-get" {
 					wantError = sso.ErrForbidden
 				}
-				if failures[0] != wantError || failures[1] != wantError || !reflect.DeepEqual(outputs[0], outputs[1]) {
+				if !errors.Is(failures[0], wantError) || !errors.Is(failures[1], wantError) || !reflect.DeepEqual(outputs[0], outputs[1]) {
 					t.Fatal("baseline and selected native operations are not equivalent apart from enforcement metadata", failures[0], failures[1])
 				}
 			}

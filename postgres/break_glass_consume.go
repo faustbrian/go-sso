@@ -236,7 +236,13 @@ func (s *BreakGlassConsumeService) BeginBreakGlassRecovery(ctx context.Context, 
 // A used grant is refused with sso.ErrForbidden, the same answer as a grant
 // that was never issued, whether the retry reuses its command or starts a new
 // one; the original outcome stays readable through RecoverBreakGlassConsume.
-func (s *BreakGlassConsumeService) BreakGlassConsume(ctx context.Context, r BreakGlassConsumeRequest) (out BreakGlassConsumeResult, err error) {
+func (s *BreakGlassConsumeService) BreakGlassConsume(ctx context.Context, r BreakGlassConsumeRequest) (BreakGlassConsumeResult, error) {
+	out, err := s.breakGlassConsumeNative(ctx, r)
+	return out, sso.BreakGlassConsumeV1Error(err)
+}
+
+// breakGlassConsumeNative is BreakGlassConsume before its error is mapped onto the v1 variant.
+func (s *BreakGlassConsumeService) breakGlassConsumeNative(ctx context.Context, r BreakGlassConsumeRequest) (out BreakGlassConsumeResult, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = BreakGlassConsumeResult{}, sso.ErrUnavailable

@@ -16,6 +16,12 @@ import (
 // that starts a fresh attempt after failure. The original constructor and
 // existing SAML protocol/login-transaction migrations are required.
 func (s *ProviderDisableBrowserService) ProviderDisableSAML(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
+	out, err := s.providerDisableSAMLNative(ctx, r)
+	return out, sso.ProviderDisableV1Error(err)
+}
+
+// providerDisableSAMLNative is ProviderDisableSAML before its error is mapped onto the v1 variant.
+func (s *ProviderDisableBrowserService) providerDisableSAMLNative(ctx context.Context, r sso.ProviderDisableRequest) (sso.ProviderDisableResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderDisableResult{}, sso.ErrInvalidInput
 	}

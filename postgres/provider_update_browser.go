@@ -110,6 +110,12 @@ func NewProviderUpdateBrowserService(pool *database.Pool, c ProviderServiceConfi
 // service, request or key fails closed. Earlier deadlines win; the original
 // session, actor, organization and authorization versions fence every write.
 func (s *ProviderUpdateBrowserService) ProviderUpdate(ctx context.Context, r ProviderUpdateBrowserRequest) (sso.ProviderUpdateResult, error) {
+	out, err := s.providerUpdateNative(ctx, r)
+	return out, sso.ProviderUpdateV1Error(err)
+}
+
+// providerUpdateNative is ProviderUpdate before its error is mapped onto the v1 variant.
+func (s *ProviderUpdateBrowserService) providerUpdateNative(ctx context.Context, r ProviderUpdateBrowserRequest) (sso.ProviderUpdateResult, error) {
 	if s == nil || s.provider == nil {
 		return sso.ProviderUpdateResult{}, sso.ErrInvalidInput
 	}
