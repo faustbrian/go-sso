@@ -53,7 +53,7 @@ func TestNativeProviderDeletionSSOAcknowledgementForSAMLProvider(t *testing.T) {
 	}
 	pending := func(want ...string) {
 		t.Helper()
-		got, err := ackAdmin.ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, cascade, 1, erasure.Completion.Binding.CommandID, "")
+		got, err := withFixtureSSOCustody(t, ackAdmin, f.pool).ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, cascade, 1, erasure.Completion.Binding.CommandID, "")
 		if err != nil || !slices.Equal(got.Pending, want) || got.Acknowledgement.Valid() {
 			t.Fatal("the sso consumer pending list differs", want, got.Pending, err)
 		}
@@ -78,7 +78,7 @@ func TestNativeProviderDeletionSSOAcknowledgementForSAMLProvider(t *testing.T) {
 		t.Fatal("retire the logged-out SAML subject", err)
 	}
 
-	applied, err := ackAdmin.ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, cascade, 1, erasure.Completion.Binding.CommandID, "")
+	applied, err := withFixtureSSOCustody(t, ackAdmin, f.pool).ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, cascade, 1, erasure.Completion.Binding.CommandID, "")
 	if err != nil || len(applied.Pending) != 0 || applied.Completion.Outcome != identity.CommitOutcomeCommitted ||
 		!applied.Acknowledgement.Valid() || applied.Acknowledgement.Record().Status != identity.LifecycleAcknowledgementApplied {
 		t.Fatal("the drained SAML provider's sso consumer was not applied", applied.Pending, err)

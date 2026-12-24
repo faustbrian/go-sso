@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"strconv"
+	"time"
 
 	"github.com/faustbrian/go-audit"
 	auditpg "github.com/faustbrian/go-audit/postgres"
@@ -87,7 +88,7 @@ func (p *providerCustodyRetirementPhase) Descriptor() kernel.ContributorDescript
 	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
 		return kernel.SSOSAMLLogoutSubjectRetirementDescriptor()
 	}
-	if p.prepared.basis == providerRetirementSAMLLogoutRequest {
+	if p.prepared.basis.logoutRequest() {
 		return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.saml-logout-request-retirement", Version: 1}
 	}
 	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-login-retirement", Version: 1}
@@ -114,6 +115,8 @@ func (p *providerCustodyRetirementPhase) operation() identity.FeatureOperation {
 		return kernel.SSOSAMLLogoutSubjectRetirementOperation()
 	case providerRetirementSAMLLogoutRequest:
 		action, schema = "identity.sso.saml-logout-request.retire", "sso-saml-logout-request-retirement-v1"
+	case providerRetirementSAMLLogoutRequestExpired:
+		action, schema = "identity.sso.saml-logout-request.retire-expired", "sso-saml-logout-request-expired-retirement-v1"
 	default:
 		return identity.FeatureOperation{}
 	}
@@ -125,7 +128,7 @@ func (p *providerCustodyRetirementPhase) lifecycle() kernel.LifecyclePlan {
 	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
 		return kernel.SSOSAMLLogoutSubjectRetirementLifecycle()
 	}
-	if p.prepared.basis == providerRetirementSAMLLogoutRequest {
+	if p.prepared.basis.logoutRequest() {
 		return kernel.LifecyclePlan{EventType: "sso.saml_logout_request.retired.v1", AfterVersion: 1}
 	}
 	return kernel.LifecyclePlan{EventType: "sso.provider_login.retired.v1", AfterVersion: 1}
@@ -135,7 +138,7 @@ func (p *providerCustodyRetirementPhase) subjectType() string {
 	if p.prepared.basis == providerRetirementSAMLLogoutSubject {
 		return "sso_saml_logout_subject"
 	}
-	if p.prepared.basis == providerRetirementSAMLLogoutRequest {
+	if p.prepared.basis.logoutRequest() {
 		return "sso_saml_logout_request"
 	}
 	return providerLoginRetirementSubject
@@ -169,10 +172,24 @@ func (p *providerCustodyRetirementPhase) execute(ctx context.Context, cascade or
 			return identity.ForbiddenError{}
 		}
 		digest.Name = "provider.logout-request-envelope-sha256"
+		if proof.relay {
+			fields = append(fields, identity.FeatureField{Name: "provider.logout-relay", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "true"}})
+		}
 		fields = append(fields,
 			identity.FeatureField{Name: "provider.logout-response-id-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: proof.responseID[:]}},
 			identity.FeatureField{Name: "provider.logout-response-sha256", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: proof.response[:]}},
 		)
+	case providerRetirementSAMLLogoutRequestExpired:
+		proof := p.prepared.logoutRequest
+		if proof == nil {
+			return identity.ForbiddenError{}
+		}
+		digest.Name = "provider.logout-request-envelope-sha256"
+		if proof.relay {
+			fields = append(fields, identity.FeatureField{Name: "provider.logout-relay", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "true"}})
+		}
+		fields = append(fields, identity.FeatureField{Name: "provider.logout-request-expires-at",
+			Value: identity.FeatureValue{Kind: identity.FeatureText, Text: proof.expiresAt.UTC().Format(time.RFC3339Nano)}})
 	default:
 		fields = append(fields, identity.FeatureField{Name: "provider.callback-command",
 			Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.prepared.callback)}})
@@ -313,6 +330,9 @@ func (p *providerCustodyRetirementPhase) ApplyFeature(ctx context.Context, w ker
 	}
 	if prepared.basis == providerRetirementSAMLLogoutRequest {
 		return p.applySAMLLogoutRequestRetirement(ctx, w)
+	}
+	if prepared.basis == providerRetirementSAMLLogoutRequestExpired {
+		return p.applyExpiredSAMLLogoutRequestRetirement(ctx, w)
 	}
 	switch prepared.protocol {
 	case providerProtocolOIDC, providerProtocolOAuth2, providerProtocolSAML:

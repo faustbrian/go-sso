@@ -239,6 +239,102 @@ func TestNativeProviderDeletionSAMLLogoutRequestRetirementQueryScale(t *testing.
 		t.Fatal("rollback-only measurements changed original request/receipt population", retained, receipts, err)
 	}
 	t.Log("New statements have no predecessor; these incremental statement measurements exclude signature/decryption, local logout/settlement/deletion admission, full-operation query count, pool acquisition, coordinator, commit, contention and production latency")
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The deletion inventory page walks only this provider's index prefix.
+	if _, err := conn.Exec(ctx, samlLogoutRequestDeletionInventorySQL); err != nil {
+		t.Fatal("build the logout request deletion inventory index", err)
+	}
+	if _, err := conn.Exec(ctx, `ANALYZE sso_providers.saml_logout_requests`); err != nil {
+		t.Fatal(err)
+	}
+	ordered := func(tenant, organization string) [][]byte {
+		rows, err := conn.Query(ctx, `SELECT start_command_id FROM sso_providers.saml_logout_requests
+ WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3 ORDER BY start_command_id`, tenant, organization, provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+	for _, scope := range scopes {
+		keys := ordered(scope.tenant, scope.organization)
+		for _, page := range []struct {
+			name  string
+			after []byte
+			from  int
+		}{{"first", []byte{}, 0}, {"middle", keys[len(keys)/2], len(keys)/2 + 1}} {
+			want := keys[page.from:min(page.from+65, len(keys))]
+			measureSAMLLogoutRequestInventoryPage(t, ctx, conn, scope.name+"/"+page.name,
+				[]any{scope.tenant, scope.organization, provider, page.after, int32(65)}, want)
+		}
+	}
+}
+
+func measureSAMLLogoutRequestInventoryPage(t *testing.T, ctx context.Context, conn *pgx.Conn, name string, args []any, want [][]byte) {
+	t.Helper()
+	explain, err := conn.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+fmt.Sprintf(providerDeletionSAMLLogoutRequestPageSQL, samlLogoutReceiptColumn(true)), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := pgx.CollectExactlyOneRow(explain, pgx.RowTo[[]byte])
+	if err != nil {
+		t.Fatal("explain logout request inventory page", name, err)
+	}
+	var plans []struct {
+		Plan enforcementMutationQueryPlan `json:"Plan"`
+	}
+	if err := json.Unmarshal(wire, &plans); err != nil || len(plans) != 1 {
+		t.Fatal("decode logout request inventory plan", name, err)
+	}
+	found := false
+	var inspect func(enforcementMutationQueryPlan)
+	inspect = func(p enforcementMutationQueryPlan) {
+		if p.Node == "Sort" || p.TempRead+p.TempWritten != 0 || p.Filtered*p.Loops > 0 || p.SharedHit+p.SharedRead > 1024 {
+			t.Fatal("inventory page did growing work", name, p)
+		}
+		if p.Relation == "saml_logout_requests" {
+			if p.Index != "saml_logout_requests_deletion_inventory_idx" || p.Rows*p.Loops > 65 ||
+				!strings.Contains(p.IndexCond, "provider_id") || !strings.Contains(p.IndexCond, "start_command_id") {
+				t.Fatal("inventory page lost its bounded provider keyset index", name, p)
+			}
+			found = true
+		}
+		for _, child := range p.Plans {
+			inspect(child)
+		}
+	}
+	inspect(plans[0].Plan)
+	if !found {
+		t.Fatal("inventory page never read its index", name)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, wire); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("query=%s plan=%s", name, compact.Bytes())
+	rows, err := conn.Query(ctx, fmt.Sprintf(providerDeletionSAMLLogoutRequestPageSQL, samlLogoutReceiptColumn(true)), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := 0
+	for rows.Next() {
+		var start []byte
+		var retired, settled bool
+		if err := rows.Scan(&start, &retired, &settled); err != nil || got >= len(want) || !bytes.Equal(start, want[got]) || retired {
+			rows.Close()
+			t.Fatal("inventory page changed native keyset order", name, got, err)
+		}
+		got++
+	}
+	rows.Close()
+	if rows.Err() != nil || got != len(want) {
+		t.Fatal("inventory page cardinality", name, got, len(want), rows.Err())
+	}
 }
 
 func measureSettledSAMLLogoutRequestRetirement(t *testing.T, ctx context.Context, tx pgx.Tx, name, sql string, args []any, want int64) {

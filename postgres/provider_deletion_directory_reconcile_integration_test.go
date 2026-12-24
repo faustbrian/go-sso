@@ -52,6 +52,11 @@ func TestNativeProviderDeletionReconcilesHeldDirectoryChild(t *testing.T) {
 	if status, err := fixture.sync.Status(ctx, generation.ID); err != nil || status != held {
 		t.Fatal("settlement before cancellation changed the held generation", err)
 	}
+	drain := func(want bool) {
+		t.Helper()
+		assertSSODrain(t, f.pool, string(fixture.scope.TenantID), string(fixture.scope.OrganizationID), fixture.scope.ProviderID, string(deleted.Cascade.CascadeID), "directory-sync", want)
+	}
+	drain(true)
 	canceling, err := fixture.sync.CancelExact(ctx, generation.ID, held.Version)
 	if err != nil || canceling.Generation.State != ssopg.DirectorySyncCanceling || canceling.Generation.Checkpoint != generation.Checkpoint {
 		t.Fatal("cancellation must retain the original outstanding batch", err)
@@ -83,6 +88,9 @@ func TestNativeProviderDeletionReconcilesHeldDirectoryChild(t *testing.T) {
 		t.Fatal("settlement must not restore the provider's ability to grant", err)
 	}
 	assertDirectoryCancelGrantAndChildEffects(t, fixture)
+	// Liveness: the held generation of a deleted provider settles to canceled,
+	// so the sso deletion consumer's directory-sync code clears.
+	drain(false)
 	var pending, terminal int
 	if err := f.pool.Raw().QueryRow(ctx, `SELECT
  (SELECT count(*) FROM sso_providers.provider_deletion_consumers WHERE state='pending'),

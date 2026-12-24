@@ -32,6 +32,7 @@ const (
 	providerLoginRetirementUnclaimedSAMLIDP
 	providerRetirementSAMLLogoutSubject
 	providerRetirementSAMLLogoutRequest
+	providerRetirementSAMLLogoutRequestExpired
 	providerLoginRetirementObserveNonIssuance // evidence only, never execute retirement Work
 )
 

@@ -77,9 +77,18 @@ func TestNativeSAMLLogoutRelayStateSettlesPartialWithoutContinuation(t *testing.
 
 type nativeSAMLLogoutRelayResponseCheck func(context.Context, *ssopg.ProviderSAMLLogoutRedirectService, ssopg.StaticSAMLLoginProfile, *rsa.PrivateKey, ssopg.ProviderSAMLLogoutRedirectResult, string)
 
-type nativeSAMLLogoutRelayAfterDenial func(*nativeSAMLCallbackFixture, *ssopg.ProviderSAMLLogoutRedirectService, identity.CommandID)
+// nativeSAMLLogoutRelayAfterDenial receives the composition without and with
+// RelayState and the original local logout command.
+type nativeSAMLLogoutRelayAfterDenial func(*nativeSAMLCallbackFixture, *ssopg.ProviderSAMLLogoutRedirectService, *ssopg.ProviderSAMLLogoutRedirectService, identity.CommandID)
 
 func assertNativeSAMLLogoutRelayState(t *testing.T, failReservation bool, checkResponse nativeSAMLLogoutRelayResponseCheck, afterDenial ...nativeSAMLLogoutRelayAfterDenial) {
+	t.Helper()
+	assertNativeSAMLLogoutRelayStateWithLife(t, 0, failReservation, checkResponse, afterDenial...)
+}
+
+// assertNativeSAMLLogoutRelayStateWithLife issues the outbound request with
+// a shortened window when life is nonzero.
+func assertNativeSAMLLogoutRelayStateWithLife(t *testing.T, life time.Duration, failReservation bool, checkResponse nativeSAMLLogoutRelayResponseCheck, afterDenial ...nativeSAMLLogoutRelayAfterDenial) {
 	t.Helper()
 	key, bundle := nativeSAMLLogoutSigningBundle(t)
 	defer clear(bundle)
@@ -214,6 +223,9 @@ func assertNativeSAMLLogoutRelayState(t *testing.T, failReservation bool, checkR
 	if err != nil {
 		t.Fatal("explicitly select one-use native RelayState custody", err)
 	}
+	if life > 0 {
+		service = ssopg.ShortenSAMLLogoutRequestLifeForTest(service, life)
+	}
 	requestKey, err := identity.NewIdempotencyKey([]byte("native-saml-remote-outbound-logout"))
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +303,7 @@ func assertNativeSAMLLogoutRelayState(t *testing.T, failReservation bool, checkR
 		t.Fatal("changed current route disclosed original wire or erased local acknowledgement", err)
 	}
 	for _, after := range afterDenial {
-		after(x, withoutRelay, got.Completion.Binding.CommandID)
+		after(x, withoutRelay, service, got.Completion.Binding.CommandID)
 	}
 }
 

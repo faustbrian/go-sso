@@ -28,7 +28,7 @@ type settledSAMLLogoutRequestRetirer interface {
 	RetireSettledSAMLLogoutRequest(context.Context, *ssopg.ProviderSAMLLogoutRedirectService, sso.ProviderID, organization.CascadeID, identity.CommandID) error
 }
 
-func TestNativeProviderDeletionDoesNotRetireSettledSAMLLogoutRelayState(t *testing.T) {
+func TestNativeProviderDeletionRetiresSettledSAMLLogoutRelayStateOnlyWithRelayComposition(t *testing.T) {
 	assertNativeSAMLLogoutRelayState(t, false, func(ctx context.Context, relay *ssopg.ProviderSAMLLogoutRedirectService,
 		profile ssopg.StaticSAMLLoginProfile, key *rsa.PrivateKey, start ssopg.ProviderSAMLLogoutRedirectResult, handle string,
 	) {
@@ -38,7 +38,7 @@ func TestNativeProviderDeletionDoesNotRetireSettledSAMLLogoutRelayState(t *testi
 		if err != nil || settled.Outcome != ssopg.SAMLLogoutResponseSettled || settled.LocalRevocation != start.LocalRevocation {
 			t.Fatal("settle the original RelayState request and native local logout", err)
 		}
-	}, func(x *nativeSAMLCallbackFixture, withoutRelay *ssopg.ProviderSAMLLogoutRedirectService, start identity.CommandID) {
+	}, func(x *nativeSAMLCallbackFixture, withoutRelay, relay *ssopg.ProviderSAMLLogoutRedirectService, start identity.CommandID) {
 		f, profile := x.start.start.enable.f, x.start.profiles[0]
 		ctx := f.ctx
 		installNativeProviderDeletionHistory(t, f, false)
@@ -62,6 +62,19 @@ func TestNativeProviderDeletionDoesNotRetireSettledSAMLLogoutRelayState(t *testi
 		}
 		if err := f.pool.Raw().QueryRow(ctx, custody, tenant, raw).Scan(&after); err != nil || !bytes.Equal(before, after) {
 			t.Fatal("settled RelayState custody or receipt changed after refusal", err)
+		}
+		// The RelayState-selected composition retires it; its capability
+		// was consumed by the settlement.
+		for attempt := range 2 {
+			if err := admin.RetireSettledSAMLLogoutRequest(ctx, relay, profile.ProviderID, deleted.Cascade.CascadeID, start); err != nil {
+				t.Fatal("retire and repeat the settled RelayState request", attempt, err)
+			}
+		}
+		var erased bool
+		if err := f.pool.Raw().QueryRow(ctx, `SELECT r.request_envelope IS NULL AND r.retired_at IS NOT NULL
+ AND EXISTS(SELECT 1 FROM sso_providers.saml_logout_responses t WHERE t.tenant_id=r.tenant_id AND t.request_id=r.request_id)
+ FROM sso_providers.saml_logout_requests r WHERE r.tenant_id=$1 AND r.start_command_id=$2`, tenant, raw).Scan(&erased); err != nil || !erased {
+			t.Fatal("the settled RelayState request was not erased with its receipt kept", err)
 		}
 	})
 }
@@ -111,6 +124,8 @@ func TestNativeProviderDeletionRetiresOnlySettledSAMLLogoutRequest(t *testing.T)
 			}
 			defer clear(original)
 			installNativeProviderDeletionHistory(t, f, false)
+			// Composed subject custody includes its retirement migration.
+			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 832, ValidationVersion: 833})
 			setHold := func(held bool) {
 				t.Helper()
 				if tag, err := f.pool.Raw().Exec(ctx, `UPDATE sso_providers.providers
@@ -199,6 +214,27 @@ func TestNativeProviderDeletionRetiresOnlySettledSAMLLogoutRequest(t *testing.T)
 			var firstTerminal []byte
 			defer func() { clear(firstTerminal) }()
 			assertSSODrain(t, f.pool, string(x.record.TenantID), string(profile.OrganizationID), string(profile.ProviderID), string(deleted.Cascade.CascadeID), "saml-logout-request", true)
+			listRequests := func() ssopg.ProviderDeletionSAMLLogoutRequestPage {
+				t.Helper()
+				page, err := withFixtureSSOCustody(t, admin, f.pool).ListProviderDeletionSAMLLogoutRequests(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, "", 64)
+				if err != nil {
+					t.Fatal("list the deleted provider's logout requests", err)
+				}
+				return page
+			}
+			if _, err := withFixtureSSOCustody(t, admin, f.pool).ListProviderDeletionSAMLLogoutRequests(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, "", 64); !errors.Is(err, sso.ErrUnavailable) {
+				t.Fatal("the request inventory read without its index", err)
+			}
+			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutRequestDeletionInventoryMigrationSource{Version: 840})
+			if _, err := withFixtureSSOCustody(t, admin, f.pool).ListProviderDeletionSAMLLogoutRequests(ctx, profile.ProviderID, organization.CascadeID(x.started.Completion.Binding.CommandID), 1, "", 64); !errors.Is(err, sso.ErrForbidden) {
+				t.Fatal("the request inventory read under a foreign cascade", err)
+			}
+			if _, err := withFixtureSSOCustody(t, nativeProviderDeletionService(t, x.callback.start.start.enable.base, true), f.pool).ListProviderDeletionSAMLLogoutRequests(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, "", 64); !errors.Is(err, sso.ErrForbidden) {
+				t.Fatal("the request inventory read without deletion authority", err)
+			}
+			if page := listRequests(); len(page.Requests) != 1 || page.NextAfter != "" || page.Requests[0] != (ssopg.ProviderDeletionSAMLLogoutRequest{StartCommandID: start, Settled: true}) {
+				t.Fatal("the request inventory did not list the settled request", page)
+			}
 			for attempt := range 2 {
 				started := time.Now()
 				if err := retirer.RetireSettledSAMLLogoutRequest(ctx, x.service, profile.ProviderID, deleted.Cascade.CascadeID, start); err != nil {
@@ -228,6 +264,9 @@ func TestNativeProviderDeletionRetiresOnlySettledSAMLLogoutRequest(t *testing.T)
 				assertPreserved()
 			}
 			assertSSODrain(t, f.pool, string(x.record.TenantID), string(profile.OrganizationID), string(profile.ProviderID), string(deleted.Cascade.CascadeID), "saml-logout-request", false)
+			if page := listRequests(); len(page.Requests) != 1 || page.Requests[0] != (ssopg.ProviderDeletionSAMLLogoutRequest{StartCommandID: start, Settled: true, Retired: true}) {
+				t.Fatal("the request inventory did not report the retirement", page)
+			}
 		})
 	}
 }
@@ -247,6 +286,13 @@ type nativeSAMLRequestRetirementFixture struct {
 // Keep this setup bounded to that same callback/start path and reuse its wire
 // fixtures; extracting that shared fixture belongs in a separate coherent edit.
 func newNativeSAMLRequestRetirementFixture(t *testing.T, logoutClockOffset time.Duration) nativeSAMLRequestRetirementFixture {
+	t.Helper()
+	return newNativeSAMLRequestRetirementFixtureWithLife(t, logoutClockOffset, 0)
+}
+
+// newNativeSAMLRequestRetirementFixtureWithLife issues the outbound request
+// with a shortened window when life is nonzero.
+func newNativeSAMLRequestRetirementFixtureWithLife(t *testing.T, logoutClockOffset, life time.Duration) nativeSAMLRequestRetirementFixture {
 	t.Helper()
 	spKey, bundle := nativeSAMLLogoutSigningBundle(t)
 	defer clear(bundle)
@@ -361,6 +407,9 @@ func newNativeSAMLRequestRetirementFixture(t *testing.T, logoutClockOffset time.
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if life > 0 {
+		service = ssopg.ShortenSAMLLogoutRequestLifeForTest(service, life)
 	}
 	key, err := identity.NewIdempotencyKey([]byte("native-deletion-settled-saml-request"))
 	if err != nil {

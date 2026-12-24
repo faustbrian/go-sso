@@ -83,3 +83,33 @@ const providerDeletionSessionSPInventorySQL = `CREATE INDEX CONCURRENTLY login_t
 
 const providerDeletionSessionSAMLIDPInventorySQL = `CREATE INDEX CONCURRENTLY saml_idp_confirmations_deletion_inventory_idx
  ON sso_providers.saml_idp_confirmations (provider_id, tenant_id, organization_id, confirmation_id);`
+
+// SAMLLogoutRequestDeletionInventoryMigrationSource adds the provider-scoped
+// keyset index that ListProviderDeletionSAMLLogoutRequests pages. Apply it
+// after SAMLLogoutRequestMigrationSource. It is one nontransactional
+// concurrent build with the same lock_timeout, invalid-index recovery and
+// rollback rules as ProviderDeletionSessionInventoryMigrationSource; the
+// caller owns Version.
+type SAMLLogoutRequestDeletionInventoryMigrationSource struct {
+	Version migrations.Version
+}
+
+var _ migrations.Source = SAMLLogoutRequestDeletionInventoryMigrationSource{}
+
+// Load returns the single forward-only history entry, without I/O.
+func (s SAMLLogoutRequestDeletionInventoryMigrationSource) Load(ctx context.Context) ([]migrations.Migration, error) {
+	if ctx == nil || s.Version == 0 || s.Version > migrations.Version(math.MaxInt64) {
+		return nil, sso.ErrInvalidInput
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	step, err := migrations.NewMigration(s.Version, "sso_saml_logout_requests_deletion_inventory", migrations.TransactionModeNone, samlLogoutRequestDeletionInventorySQL, "")
+	if err != nil {
+		return nil, sso.ErrUnavailable
+	}
+	return []migrations.Migration{step}, nil
+}
+
+const samlLogoutRequestDeletionInventorySQL = `CREATE INDEX CONCURRENTLY saml_logout_requests_deletion_inventory_idx
+ ON sso_providers.saml_logout_requests (provider_id, tenant_id, organization_id, start_command_id);`

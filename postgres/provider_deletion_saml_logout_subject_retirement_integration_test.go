@@ -261,12 +261,14 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
 			// The sso deletion consumer stays pending on the unretired subject.
 			ackAdmin := selectSSOOIDCAcknowledgement(t, admin)
 			if mode == "retire" {
+				// Composed subject custody includes its retirement migration.
+				installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 826, ValidationVersion: 827})
 				installSSOOIDCAcknowledgementSchema(t, oidcCredentialRetirementFixture{f: f})
 				placeholder, err := identity.NewCommandID()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if pending, err := ackAdmin.ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, placeholder, ""); err != nil ||
+				if pending, err := withFixtureSSOCustody(t, ackAdmin, f.pool).ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, placeholder, ""); err != nil ||
 					!slices.Contains(pending.Pending, "saml-logout-subject") {
 					t.Fatal("the unretired SAML logout subject did not keep the sso consumer pending", pending.Pending, err)
 				}
@@ -299,8 +301,8 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
 			if !ok {
 				t.Fatal("native deletion cannot retire original SAML subject custody after its canonical committed local logout")
 			}
-			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 826, ValidationVersion: 827})
 			if mode != "retire" {
+				installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 826, ValidationVersion: 827})
 				if err := retirer.RetireSAMLLogoutSubject(ctx, profile.ProviderID, deleted.Cascade.CascadeID, issuance, closed.Completion.Binding.CommandID); !errors.Is(err, sso.ErrForbidden) {
 					t.Fatal("a current or frozen legal hold permitted subject retirement", err)
 				}
@@ -383,7 +385,7 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
 				nativeSAMLRetirementIDBytes(t, string(deleted.Cascade.CascadeID))); err != nil {
 				t.Fatal(err)
 			}
-			applied, err := ackAdmin.ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, erasure.Completion.Binding.CommandID, "")
+			applied, err := withFixtureSSOCustody(t, ackAdmin, f.pool).ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, erasure.Completion.Binding.CommandID, "")
 			if err != nil || len(applied.Pending) != 0 || !applied.Acknowledgement.Valid() || applied.Acknowledgement.Record().Status != identity.LifecycleAcknowledgementApplied {
 				t.Fatal("the drained SAML provider's sso consumer was not applied after its subject retirement", applied.Pending, err)
 			}

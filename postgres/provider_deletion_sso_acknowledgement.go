@@ -50,17 +50,6 @@ type ProviderDeletionSSOAcknowledgement struct {
 	Acknowledgement identity.LifecycleAcknowledgementV1
 }
 
-// ssoDrainTables are the optional custody tables a host may not install; an
-// absent table holds nothing to drain.
-var ssoDrainTables = []string{
-	"sso_providers.saml_idp_confirmations", "sso_providers.saml_logout_requests", "sso_providers.saml_logout_subjects",
-	"sso_providers.provider_login_token_sets", "sso_providers.provider_grant_fences",
-	"sso_providers.provider_grant_refresh_receipts", "sso_providers.provider_grant_revocation_receipts",
-	"sso_providers.directory_sync_generations",
-}
-
-// ssoDrainQueryer reads exactly one row, from the pool or from borrowed
-// Work, which has no QueryRow.
 type ssoDrainQueryer interface {
 	scanRow(ctx context.Context, sql string, args []any, dest ...any) error
 }
@@ -104,40 +93,23 @@ func (r workRows) scanRow(ctx context.Context, sql string, args []any, dest ...a
 // binding, so they are bounded by their 10-minute expiry from the cascade's
 // requested_at: a logout start needs the provider enabled, and deletion
 // disabled it then. Both sides use the database clock.
-func ssoDrainLimitations(ctx context.Context, q ssoDrainQueryer, args []any) ([]string, error) {
+func ssoDrainLimitations(ctx context.Context, q ssoDrainQueryer, custody ProviderDeletionSSOCustody, args []any) ([]string, error) {
 	installed := map[string]bool{}
-	for _, table := range ssoDrainTables {
-		var present bool
-		if err := q.scanRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, []any{table}, &present); err != nil {
-			return nil, err
-		}
-		installed[table] = present
+	for _, t := range custody.tables() {
+		installed[t.table] = t.composed
 	}
-	// A retired row no longer holds custody. The retirement columns arrive
-	// with their own optional migrations; without one, nothing was retired.
-	retirable := map[string]bool{}
-	for _, table := range []string{"saml_idp_confirmations", "saml_logout_requests", "saml_logout_subjects"} {
-		if !installed["sso_providers."+table] {
-			continue
-		}
-		var present bool
-		if err := q.scanRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=to_regclass($1) AND attname='retired_at' AND NOT attisdropped)`, []any{"sso_providers." + table}, &present); err != nil {
-			return nil, err
-		}
-		retirable[table] = present
-	}
-	unretired := func(table string) string {
-		if retirable[table] {
-			return ` AND retired_at IS NULL`
-		}
-		return ``
-	}
+	// A retired row no longer holds custody; composed SAML custody includes
+	// its retirement migration, which readiness verifies.
+	unretired := func(string) string { return ` AND retired_at IS NULL` }
 	type item struct{ code, sql string }
 	scope := `tenant_id=$1 AND organization_id=$2 AND provider_id=$3`
-	items := []item{
-		{ssoDrainLoginTransaction, `EXISTS(SELECT 1 FROM sso_providers.login_transactions WHERE ` + scope + ` AND completed_at IS NULL)`},
-		{ssoDrainLogoutInFlight, `pg_catalog.clock_timestamp() < (SELECT requested_at FROM sso_providers.provider_deletion_cascades WHERE cascade_id=$4 AND generation=$5::numeric) + interval '10 minutes'`},
+	items := []item{}
+	if installed["sso_providers.login_transactions"] {
+		items = append(items, item{ssoDrainLoginTransaction, `EXISTS(SELECT 1 FROM sso_providers.login_transactions WHERE ` + scope + ` AND completed_at IS NULL)`})
 	}
+	items = append(items, []item{
+		{ssoDrainLogoutInFlight, `pg_catalog.clock_timestamp() < (SELECT requested_at FROM sso_providers.provider_deletion_cascades WHERE cascade_id=$4 AND generation=$5::numeric) + interval '10 minutes'`},
+	}...)
 	if installed["sso_providers.saml_idp_confirmations"] {
 		items = append(items, item{ssoDrainIDPConfirmation, `EXISTS(SELECT 1 FROM sso_providers.saml_idp_confirmations WHERE ` + scope + ` AND completed_at IS NULL` + unretired("saml_idp_confirmations") + `)`})
 	}
@@ -165,7 +137,9 @@ func ssoDrainLimitations(ctx context.Context, q ssoDrainQueryer, args []any) ([]
  WHERE v.tenant_id=$1 AND v.organization_id=$2 AND v.provider_id=$3 AND v.token_ciphertext IS NOT NULL AND ` + unsettled + `)`})
 		}
 	}
-	items = append(items, item{ssoDrainCredential, `EXISTS(SELECT 1 FROM sso_providers.credentials WHERE ` + scope + `)`})
+	if installed["sso_providers.credentials"] {
+		items = append(items, item{ssoDrainCredential, `EXISTS(SELECT 1 FROM sso_providers.credentials WHERE ` + scope + `)`})
+	}
 	if installed["sso_providers.directory_sync_generations"] {
 		items = append(items, item{ssoDrainDirectorySync, `EXISTS(SELECT 1 FROM sso_providers.directory_sync_generations WHERE ` + scope + ` AND state IN ('running','reconciling','canceling'))`})
 	}
@@ -193,7 +167,8 @@ func ssoDrainLimitations(ctx context.Context, q ssoDrainQueryer, args []any) ([]
 // ApplyProviderDeletionSSOAcknowledgement closes the sso consumer of an
 // enabled provider's deletion. It requires current provider-delete
 // authority, the SSO acknowledgement keys
-// (WithProviderDeletionSSOOIDCAcknowledgement) and the committed credential
+// (WithProviderDeletionSSOOIDCAcknowledgement), the composed custody
+// declaration (WithProviderDeletionSSOCustody) and the committed credential
 // erasure command of this provider. While any sso custody remains it
 // returns Pending with the remaining item codes and records nothing. When
 // none remains, one native audited command re-runs the same proof under the
@@ -203,7 +178,7 @@ func ssoDrainLimitations(ctx context.Context, q ssoDrainQueryer, args []any) ([]
 // retries it. The never-enabled OIDC profile keeps its own acknowledgement.
 func (s *ProviderService) ApplyProviderDeletionSSOAcknowledgement(ctx context.Context, provider sso.ProviderID, cascade organization.CascadeID, generation uint64, credentialErasure, failed identity.CommandID) (ProviderDeletionSSOAcknowledgement, error) {
 	var zero ProviderDeletionSSOAcknowledgement
-	if s == nil || s.deletionSSOOIDCAck == nil {
+	if s == nil || s.deletionSSOOIDCAck == nil || s.deletionSSOCustody == nil {
 		return zero, sso.ErrForbidden
 	}
 	if _, err := identity.ParseCommandID(string(credentialErasure)); err != nil || credentialErasure == failed {
@@ -246,7 +221,10 @@ func (s *ProviderService) ApplyProviderDeletionSSOAcknowledgement(ctx context.Co
 	if held {
 		return ProviderDeletionSSOAcknowledgement{Held: true}, nil
 	}
-	remaining, err := ssoDrainLimitations(ctx, poolRows{s.pool.Raw()}, p.args())
+	if err := verifySSOCustody(ctx, poolRows{s.pool.Raw()}, *s.deletionSSOCustody); err != nil {
+		return zero, storeError(ctx, err)
+	}
+	remaining, err := ssoDrainLimitations(ctx, poolRows{s.pool.Raw()}, *s.deletionSSOCustody, p.args())
 	if err != nil {
 		return zero, storeError(ctx, err)
 	}
@@ -358,7 +336,10 @@ func (p *providerTokenErasurePhase) applySSOAcknowledgement(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	remaining, err := ssoDrainLimitations(ctx, workRows{w}, p.args())
+	if err := verifySSOCustody(ctx, workRows{w}, *p.service.deletionSSOCustody); err != nil {
+		return err
+	}
+	remaining, err := ssoDrainLimitations(ctx, workRows{w}, *p.service.deletionSSOCustody, p.args())
 	if err != nil {
 		return err
 	}

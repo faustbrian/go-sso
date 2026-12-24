@@ -9,6 +9,7 @@ import (
 
 	identity "github.com/faustbrian/go-identity"
 	migrations "github.com/faustbrian/go-migrations/v3"
+	database "github.com/faustbrian/go-postgres"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
 )
@@ -50,7 +51,7 @@ func TestNativeProviderDeletionSSOAcknowledgementForEnabledProvider(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, err := service.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, placeholder, "")
+	pending, err := withFixtureSSOCustody(t, service, f.pool).ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, placeholder, "")
 	if err != nil || pending.Completion != (identity.CommandResult{}) ||
 		!reflect.DeepEqual(pending.Pending, []string{"logout-in-flight", "token-custody", "credential"}) {
 		t.Fatal("the undrained provider was not reported pending with its remaining custody", pending.Pending, err)
@@ -62,7 +63,7 @@ func TestNativeProviderDeletionSSOAcknowledgementForEnabledProvider(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if still, err := service.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, ""); err != nil ||
+	if still, err := withFixtureSSOCustody(t, service, f.pool).ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, ""); err != nil ||
 		!reflect.DeepEqual(still.Pending, []string{"logout-in-flight"}) {
 		t.Fatal("the logout expiry bound did not keep the consumer pending", still.Pending, err)
 	}
@@ -71,7 +72,7 @@ func TestNativeProviderDeletionSSOAcknowledgementForEnabledProvider(t *testing.T
 	if _, err := f.pool.Raw().Exec(f.ctx, `UPDATE sso_providers.provider_deletion_cascades SET requested_at=requested_at-interval '11 minutes',deadline=deadline-interval '11 minutes' WHERE cascade_id=decode(translate($1,'-_','+/')||'==','base64')`, string(cascade)); err != nil {
 		t.Fatal("age the fixture's cascade", err)
 	}
-	if _, err := service.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, placeholder, ""); err == nil {
+	if _, err := withFixtureSSOCustody(t, service, f.pool).ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, placeholder, ""); err == nil {
 		t.Fatal("an unrelated command was accepted as the credential erasure")
 	}
 	// A logout window that reopens after the pre-check, before the locked
@@ -86,7 +87,7 @@ END $$;
 CREATE TRIGGER reopen_logout_window AFTER INSERT ON identity.request_key_mappings FOR EACH ROW EXECUTE FUNCTION public.reopen_logout_window();`); err != nil {
 		t.Fatal(err)
 	}
-	raced, err := service.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, "")
+	raced, err := withFixtureSSOCustody(t, service, f.pool).ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, "")
 	var notCommitted identity.NotCommittedError
 	if !errors.As(err, &notCommitted) || raced.Acknowledgement.Valid() {
 		t.Fatal("a drain item reappearing before the locked proof did not refuse the acknowledgement", err)
@@ -101,7 +102,25 @@ CREATE TRIGGER reopen_logout_window AFTER INSERT ON identity.request_key_mapping
 	if _, err := f.pool.Raw().Exec(f.ctx, `UPDATE sso_providers.provider_deletion_cascades SET requested_at=requested_at-interval '11 minutes',deadline=deadline-interval '11 minutes' WHERE cascade_id=decode(translate($1,'-_','+/')||'==','base64')`, string(cascade)); err != nil {
 		t.Fatal(err)
 	}
-	got, err := service.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, raced.Completion.Binding.CommandID)
+	// A declaration that leaves out an installed table fails closed even
+	// when readiness was never called, and records nothing.
+	installed, err := ssopg.ProviderDeletionSSOCustodyFromCatalogForTest(f.ctx, f.pool)
+	if err != nil || !installed.TokenVault {
+		t.Fatal("the fixture must install the token vault", err)
+	}
+	undeclared := installed
+	undeclared.TokenVault, undeclared.GrantFences, undeclared.GrantRefreshReceipts, undeclared.GrantRevocationReceipts = false, false, false, false
+	mismatched, err := service.WithProviderDeletionSSOCustody(undeclared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mismatched.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, raced.Completion.Binding.CommandID); !errors.Is(err, sso.ErrUnavailable) {
+		t.Fatal("an undeclared installed table did not fail closed", err)
+	}
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT state FROM sso_providers.provider_deletion_consumers WHERE cascade_id=decode(translate($1,'-_','+/')||'==','base64') AND consumer_id='sso'`, string(cascade)).Scan(&stillPending); err != nil || stillPending != "pending" {
+		t.Fatal("a mismatched declaration changed the consumer row", stillPending, err)
+	}
+	got, err := withFixtureSSOCustody(t, service, f.pool).ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, raced.Completion.Binding.CommandID)
 	if err != nil || len(got.Pending) != 0 || got.Completion.Outcome != identity.CommitOutcomeCommitted || !got.Acknowledgement.Valid() {
 		t.Fatal("the drained provider's sso consumer was not acknowledged", got.Pending, err)
 	}
@@ -122,7 +141,7 @@ CREATE TRIGGER reopen_logout_window AFTER INSERT ON identity.request_key_mapping
 		mustDecodeCommandID(t, got.Completion.Binding.CommandID), string(got.Completion.Binding.ActorID)).Scan(&audits); err != nil || audits != 1 {
 		t.Fatal("the acknowledgement command did not record its administrator once", err)
 	}
-	repeat, err := service.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, raced.Completion.Binding.CommandID)
+	repeat, err := withFixtureSSOCustody(t, service, f.pool).ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, raced.Completion.Binding.CommandID)
 	if err != nil || repeat.Completion != (identity.CommandResult{}) || repeat.Acknowledgement.Record() != r {
 		t.Fatal("a repeat did not return the recorded acknowledgement without a new command", err)
 	}
@@ -130,7 +149,25 @@ CREATE TRIGGER reopen_logout_window AFTER INSERT ON identity.request_key_mapping
 	if _, err := f.pool.Raw().Exec(f.ctx, `UPDATE sso_providers.providers SET deletion_legal_hold=true,deletion_legal_hold_version=deletion_legal_hold_version+1 WHERE provider_id=$1`, providerID); err != nil {
 		t.Fatal(err)
 	}
-	if held, err := service.ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, ""); err != nil || held.Held || held.Acknowledgement.Record() != r {
+	if held, err := withFixtureSSOCustody(t, service, f.pool).ApplyProviderDeletionSSOAcknowledgement(f.ctx, sso.ProviderID(providerID), cascade, 1, erasure.Completion.Binding.CommandID, ""); err != nil || held.Held || held.Acknowledgement.Record() != r {
 		t.Fatal("a later hold replaced the recorded acknowledgement", err)
 	}
+}
+
+// withFixtureSSOCustody composes exactly the custody this fixture installed
+// and proves the readiness check accepts it.
+func withFixtureSSOCustody(t *testing.T, s *ssopg.ProviderService, pool *database.Pool) *ssopg.ProviderService {
+	t.Helper()
+	custody, err := ssopg.ProviderDeletionSSOCustodyFromCatalogForTest(t.Context(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := s.WithProviderDeletionSSOCustody(custody)
+	if err != nil {
+		t.Fatal("compose the fixture's sso custody", err)
+	}
+	if err := selected.CheckProviderDeletionSSOCustodyReadiness(t.Context()); err != nil {
+		t.Fatal("the fixture's sso custody is not ready", custody, err)
+	}
+	return selected
 }

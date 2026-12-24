@@ -30,6 +30,16 @@ type ProviderSAMLLogoutRedirectService struct {
 	custody   *SAMLLogoutSubjectCustody
 	profiles  map[sso.ProviderID]samlLogoutSelectedProfile
 	relayKeys *kernel.RequestKeyConfig
+	// requestLife shortens the outbound window below samlLogoutRequestLife
+	// in tests only; zero selects the production window.
+	requestLife time.Duration
+}
+
+func (s *ProviderSAMLLogoutRedirectService) outboundLife() time.Duration {
+	if s.requestLife > 0 && s.requestLife < samlLogoutRequestLife {
+		return s.requestLife
+	}
+	return samlLogoutRequestLife
 }
 
 // ProviderSAMLLogoutRedirectResult always retains the local result, including
@@ -146,7 +156,7 @@ func (s *ProviderSAMLLogoutRedirectService) reserveProviderRedirect(ctx context.
 	}
 	// A retry that first reaches the provider reservation after an outage
 	// must not extend the original local command's outbound window.
-	deadline := minSAMLLogoutTime(anchor.ExpiresAt, p.input.StartedAt.Add(samlLogoutRequestLife))
+	deadline := minSAMLLogoutTime(anchor.ExpiresAt, p.input.StartedAt.Add(s.outboundLife()))
 	if !router.config.Clock.Now().Before(deadline) {
 		return "", identity.ForbiddenError{}
 	}

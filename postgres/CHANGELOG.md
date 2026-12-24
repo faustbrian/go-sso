@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- Add `ProviderService.RetireExpiredSAMLLogoutRequest`. An unsettled
+  outbound SAML logout request of a deleted provider could never be
+  retired (the response writer needs an enabled provider), so the `sso`
+  deletion consumer stayed pending forever. Once the request has expired
+  on the database clock it is now retired by its own audited command
+  (`identity.sso.saml-logout-request.retire-expired`) under the same
+  authority, hold and migration rules as the settled retirement.
+  Both request retirements now also accept a request carrying RelayState
+  when called with a RelayState-selected outbound composition; its one-use
+  settlement capability is consumed by settlement or expires with the
+  request.
+- Add `ProviderDeletionSSOCustody`, `ProviderService.WithProviderDeletionSSOCustody`
+  and `CheckProviderDeletionSSOCustodyReadiness`. A deployment now declares
+  which optional sso custody features it composes (login transactions,
+  SAML IdP confirmations, logout requests, responses and subjects, token
+  vault, grant fences and receipts, directory sync); the credential table is
+  always required. `CheckProviderDeletionSSOCustodyReadiness` verifies the
+  declaration against the catalog and refuses at startup when they
+  disagree, including a composed SAML custody table without its retirement
+  migration. The `sso` drain reads only the declared custody tables.
+  `ApplyProviderDeletionSSOAcknowledgement`, `RetireExpiredSAMLLogoutRequest`
+  and `ListProviderDeletionSAMLLogoutRequests` require it and decide which
+  items and receipts apply from it, instead of probing the catalog at run
+  time. Breaking for callers of `ApplyProviderDeletionSSOAcknowledgement`,
+  which must now compose the custody declaration.
+- Add `ProviderService.ListProviderDeletionSAMLLogoutRequests`, a keyset
+  page (1..64) of a deleted SAML provider's outbound logout requests with
+  their settled and retired state, and
+  `SAMLLogoutRequestDeletionInventoryMigrationSource`, the concurrent
+  provider-scoped index it requires. It needs current deletion authority
+  and the pending cascade generation, fails closed without the index or
+  the request retirement migration, and changes nothing.
 - Add `ProviderService.ApplyProviderDeletionSSOAcknowledgement`, the `sso`
   deletion consumer for enabled providers. While any sso custody of the
   deleted provider remains (pending login transaction, logout still within

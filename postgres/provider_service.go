@@ -88,6 +88,7 @@ type ProviderService struct {
 	deletionSCIMAck             *ProviderDeletionSCIMAcknowledgementConfig
 	deletionSCIMOrganizationAck *ProviderDeletionSCIMAcknowledgementConfig
 	deletionSSOOIDCAck          *ProviderDeletionSSOAcknowledgementConfig
+	deletionSSOCustody          *ProviderDeletionSSOCustody
 	oauthRegistration           bool
 	browserReadMetadata         bool
 	registryReadMetadata        bool
