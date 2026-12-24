@@ -24,7 +24,27 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const providerTokenDeletionErasureProfile = "sso/provider-deletion-token-erasure/v1"
+// providerDeletionErasureTarget names what one deletion erasure command
+// removes: the provider's token sets, or its installed credential.
+type providerDeletionErasureTarget struct {
+	profile, contract, operation, schema, subject, event string
+}
+
+var (
+	providerDeletionTokenTarget = providerDeletionErasureTarget{
+		profile: "sso/provider-deletion-token-erasure/v1", contract: "sso.provider-deletion-token-erasure",
+		operation: "identity.sso.provider-deletion.erase-tokens", schema: "sso-provider-deletion-token-erasure-v1",
+		subject: "sso_provider_token_custody", event: "sso.provider_token_custody.erased.v1"}
+	providerDeletionCredentialTarget = providerDeletionErasureTarget{
+		profile: "sso/provider-deletion-credential-erasure/v1", contract: "sso.provider-deletion-credential-erasure",
+		operation: "identity.sso.provider-deletion.erase-credential", schema: "sso-provider-deletion-credential-erasure-v1",
+		subject: "sso_provider_credential_custody", event: "sso.provider_credential_custody.erased.v1"}
+)
+
+// eraseDeletedProviderCredentialSQL removes the installed credential envelope
+// of the locked provider; its rotation history in credential_effects stays.
+const eraseDeletedProviderCredentialSQL = `DELETE FROM sso_providers.credentials
+ WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`
 
 // ProviderDeletionTokenErasure reports one deleted provider's token erasure.
 // Held means the cascade or provider is under a legal hold, so no command
@@ -37,7 +57,11 @@ type ProviderDeletionTokenErasure struct {
 
 // Lock the provider tombstone and its exact pending cascade, so a concurrent
 // hold change waits; then read both holds.
-const lockDeletedProviderTokenScopeSQL = `SELECT c.legal_hold OR p.deletion_legal_hold
+// The second column marks the never-enabled OIDC retirement profile, whose
+// credential only RetireProviderOIDCCredential may erase: erasing it here
+// would permanently block that provider's never-enabled acknowledgement.
+const lockDeletedProviderTokenScopeSQL = `SELECT c.legal_hold OR p.deletion_legal_hold,
+ COALESCE(` + providerNeverEnabledOIDCRetirementProfileSQL + `,false)
  FROM sso_providers.providers p
  JOIN sso_providers.provider_deletion_cascades c ON c.cascade_id=p.deletion_cascade_id
  WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND p.deletion_cascade_id=$4
@@ -57,6 +81,24 @@ const lockDeletedProviderTokenScopeSQL = `SELECT c.legal_hold OR p.deletion_lega
 // deletion consumer or call the provider. Install
 // ProviderTokenErasureMigrationSource first.
 func (s *ProviderService) EraseDeletedProviderTokens(ctx context.Context, provider sso.ProviderID, cascade organization.CascadeID, generation uint64, failed identity.CommandID) (ProviderDeletionTokenErasure, error) {
+	return s.eraseDeletedProvider(ctx, providerDeletionTokenTarget, provider, cascade, generation, failed)
+}
+
+// EraseDeletedProviderCredential erases the installed credential (OIDC or
+// OAuth 2.0 client secret, or SAML SP signing key) of a provider whose
+// deletion is admitted, of any protocol, version or credential generation,
+// in one native audited command naming the administrator. The rotation
+// history stays. A never-enabled OIDC provider is refused: its initial
+// credential belongs to RetireProviderOIDCCredential and the never-enabled
+// acknowledgement. Authority, cascade, legal hold, Failed successor and
+// per-administrator repeat-recovery rules are those of
+// EraseDeletedProviderTokens. Without an installed credential it commits
+// and changes nothing.
+func (s *ProviderService) EraseDeletedProviderCredential(ctx context.Context, provider sso.ProviderID, cascade organization.CascadeID, generation uint64, failed identity.CommandID) (ProviderDeletionTokenErasure, error) {
+	return s.eraseDeletedProvider(ctx, providerDeletionCredentialTarget, provider, cascade, generation, failed)
+}
+
+func (s *ProviderService) eraseDeletedProvider(ctx context.Context, target providerDeletionErasureTarget, provider sso.ProviderID, cascade organization.CascadeID, generation uint64, failed identity.CommandID) (ProviderDeletionTokenErasure, error) {
 	var zero ProviderDeletionTokenErasure
 	parsed, err := s.parseProviderDeletionOrganizationInput(ctx, provider, cascade, generation, 0, failed)
 	if err != nil {
@@ -72,15 +114,18 @@ func (s *ProviderService) EraseDeletedProviderTokens(ctx context.Context, provid
 	if err != nil {
 		return zero, err
 	}
-	p := &providerTokenErasurePhase{service: s, admission: admission, raw: raw, failed: failed,
+	p := &providerTokenErasurePhase{service: s, target: target, admission: admission, raw: raw, failed: failed,
 		scope: sessionpg.SSOProviderDeletionAcknowledgementScope{OrganizationID: s.updateOrganization, ProviderID: string(provider), CascadeID: parsed, Generation: generation}}
-	var held bool
-	err = s.pool.Raw().QueryRow(ctx, lockDeletedProviderTokenScopeSQL, p.args()...).Scan(&held)
+	var held, neverEnabledOIDC bool
+	err = s.pool.Raw().QueryRow(ctx, lockDeletedProviderTokenScopeSQL, p.args()...).Scan(&held, &neverEnabledOIDC)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return zero, sso.ErrForbidden
 	}
 	if err != nil {
 		return zero, storeError(ctx, err)
+	}
+	if neverEnabledOIDC && target == providerDeletionCredentialTarget {
+		return zero, sso.ErrForbidden
 	}
 	if held {
 		return ProviderDeletionTokenErasure{Held: true}, nil
@@ -97,6 +142,7 @@ func (s *ProviderService) EraseDeletedProviderTokens(ctx context.Context, provid
 
 type providerTokenErasurePhase struct {
 	service   *ProviderService
+	target    providerDeletionErasureTarget
 	admission providerAdmission
 	raw       []byte
 	failed    identity.CommandID
@@ -109,12 +155,12 @@ func (p *providerTokenErasurePhase) args() []any {
 	return []any{string(p.service.authentication.TenantID), p.scope.OrganizationID, p.scope.ProviderID, p.raw, strconv.FormatUint(p.scope.Generation, 10)}
 }
 
-func (*providerTokenErasurePhase) Descriptor() kernel.ContributorDescriptor {
-	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-token-erasure", Version: 1}
+func (p *providerTokenErasurePhase) Descriptor() kernel.ContributorDescriptor {
+	return kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: p.target.contract, Version: 1}
 }
-func (*providerTokenErasurePhase) operation() identity.FeatureOperation {
-	return identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.erase-tokens",
-		SchemaID: "sso-provider-deletion-token-erasure-v1", SchemaVersion: 1,
+func (p *providerTokenErasurePhase) operation() identity.FeatureOperation {
+	return identity.FeatureOperation{Owner: "sso", OperationID: p.target.operation,
+		SchemaID: p.target.schema, SchemaVersion: 1,
 		RecordRequirement: identity.FeatureRecordRequired, SubjectRequirement: identity.FeatureSubjectUser,
 		VersionPolicy: identity.FeatureVersionSequential}
 }
@@ -124,10 +170,10 @@ func (p *providerTokenErasurePhase) FeatureOperations() []identity.FeatureOperat
 func (p *providerTokenErasurePhase) registration() kernel.FeatureRegistration {
 	return kernel.FeatureRegistration{Contributor: p.Descriptor(), Operation: p.operation()}
 }
-func (*providerTokenErasurePhase) transition() kernel.LifecyclePlan {
-	return kernel.LifecyclePlan{EventType: "sso.provider_token_custody.erased.v1", AfterVersion: 1}
+func (p *providerTokenErasurePhase) transition() kernel.LifecyclePlan {
+	return kernel.LifecyclePlan{EventType: p.target.event, AfterVersion: 1}
 }
-func (*providerTokenErasurePhase) subjectType() string { return "sso_provider_token_custody" }
+func (p *providerTokenErasurePhase) subjectType() string { return p.target.subject }
 
 func (p *providerTokenErasurePhase) baseFields() []identity.FeatureField {
 	return p.scope.Fields()
@@ -173,7 +219,7 @@ func (p *providerTokenErasurePhase) requestContext(b kernel.RequestKeyPreparatio
 		return envelope.Context{}, sso.ErrUnavailable
 	}
 	digest := sha256.Sum256(frame)
-	return envelope.NewContext(map[string]string{"owner": providerTokenDeletionErasureProfile, "binding": hex.EncodeToString(digest[:])})
+	return envelope.NewContext(map[string]string{"owner": p.target.profile, "binding": hex.EncodeToString(digest[:])})
 }
 
 // PrepareRequestKey seals the canonical scope for the original command.
@@ -188,7 +234,7 @@ func (p *providerTokenErasurePhase) PrepareRequestKey(ctx context.Context, b ker
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := p.service.config.Envelope.Encrypt(ctx, envelope.EncryptRequest{Plaintext: []byte(providerTokenDeletionErasureProfile + "\x00" + string(p.failed)), KeyReference: p.service.config.KeyReference, Context: aad})
+	sealed, err := p.service.config.Envelope.Encrypt(ctx, envelope.EncryptRequest{Plaintext: []byte(p.target.profile + "\x00" + string(p.failed)), KeyReference: p.service.config.KeyReference, Context: aad})
 	if err != nil {
 		return nil, sso.ErrUnavailable
 	}
@@ -197,7 +243,7 @@ func (p *providerTokenErasurePhase) PrepareRequestKey(ctx context.Context, b ker
 
 func (p *providerTokenErasurePhase) openRequest(ctx context.Context, b kernel.RequestKeyPreparationBinding, wire []byte) (identity.CommandID, error) {
 	aad, err := p.requestContext(b)
-	header := providerTokenDeletionErasureProfile + "\x00"
+	header := p.target.profile + "\x00"
 	if err != nil || len(wire) == 0 || len(wire) > len(header)+22+providerEnvelopeOverheadMaximumBytes {
 		return "", sso.ErrForbidden
 	}
@@ -286,7 +332,7 @@ func (p *providerTokenErasurePhase) execute(ctx context.Context) (identity.Comma
 	if err != nil {
 		return zero, providerError(ctx, err)
 	}
-	selector := sha256.Sum256([]byte(providerTokenDeletionErasureProfile + "\x00" + p.scope.OrganizationID + "\x00" + p.scope.ProviderID + "\x00" +
+	selector := sha256.Sum256([]byte(p.target.profile + "\x00" + p.scope.OrganizationID + "\x00" + p.scope.ProviderID + "\x00" +
 		string(p.scope.CascadeID) + "\x00" + strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed)))
 	key, err := identity.NewIdempotencyKey([]byte(base64.RawURLEncoding.EncodeToString(selector[:])))
 	if err != nil {
@@ -415,17 +461,17 @@ func (p *providerTokenErasurePhase) CheckFeatureCommit(ctx context.Context, w ke
 		}
 		return identity.ForbiddenError{}
 	}
-	var held bool
-	if err := rows.Scan(&held); err != nil || rows.Next() || rows.Err() != nil {
+	var held, neverEnabledOIDC bool
+	if err := rows.Scan(&held, &neverEnabledOIDC); err != nil || rows.Next() || rows.Err() != nil {
 		return identity.UnavailableError{}
 	}
-	if held {
+	if held || neverEnabledOIDC && p.target == providerDeletionCredentialTarget {
 		return identity.ForbiddenError{}
 	}
 	return nil
 }
 
-// ApplyFeature erases the provider's retained token sets in the command's Work.
+// ApplyFeature erases the target custody in the command's Work.
 func (p *providerTokenErasurePhase) ApplyFeature(ctx context.Context, w kernel.Work, c identity.Command) (identity.FeatureReceipt, error) {
 	var zero identity.FeatureReceipt
 	if err := w.RequireFeatureCommand(ctx, p, c); err != nil {
@@ -434,7 +480,11 @@ func (p *providerTokenErasurePhase) ApplyFeature(ctx context.Context, w kernel.W
 	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
 		return zero, err
 	}
-	if _, err := eraseProviderTokenSets(ctx, w.Exec, providerTokenErasureProviderDelete, p.raw,
+	if p.target == providerDeletionCredentialTarget {
+		if _, err := w.Exec(ctx, eraseDeletedProviderCredentialSQL, string(p.binding.TenantID), p.scope.OrganizationID, p.scope.ProviderID); err != nil {
+			return zero, err
+		}
+	} else if _, err := eraseProviderTokenSets(ctx, w.Exec, providerTokenErasureProviderDelete, p.raw,
 		providerTokenErasureScope{tenant: p.binding.TenantID, organization: p.scope.OrganizationID, provider: p.scope.ProviderID}); err != nil {
 		return zero, err
 	}

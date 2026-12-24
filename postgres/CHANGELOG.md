@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add `ProviderService.EraseDeletedProviderCredential`. For a provider whose
+  deletion is admitted, of any protocol, version or credential generation, it
+  removes the installed credential envelope (OIDC or OAuth 2.0 client secret,
+  or SAML SP signing key) in one native command
+  (`identity.sso.provider-deletion.erase-credential`) whose required audit
+  names the administrator, keeping the rotation history. It shares the
+  authority, cascade, legal-hold, Failed-successor and repeat rules of
+  `EraseDeletedProviderTokens`.
+
 - `SSOAnonymization.Complete` now returns a recorded acknowledgement before
   checking the legal hold, so a hold placed after the erasure committed no
   longer reports the scope as held.

@@ -196,3 +196,95 @@ CREATE TRIGGER hold_on_erasure_key AFTER INSERT ON identity.request_key_mappings
 		t.Fatal("repeating the successor did not recover it", err)
 	}
 }
+
+// Deleting an enabled provider leaves its installed credential until the
+// credential erasure runs: refused before deletion, nothing under a hold,
+// then one audited command removes the envelope and keeps the rotation
+// history, independent of the token erasure; a repeat recovers it.
+func TestNativeDeletedProviderCredentialErasure(t *testing.T) {
+	x := newNativeCallbackJourneyFixture(t, "linked-member")
+	f := x.start.enable.f
+	installNativeProviderDeletionHistory(t, f, true)
+	var providerID string
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT provider_id FROM sso_providers.credentials WHERE tenant_id=$1`, string(x.start.config.TenantID)).Scan(&providerID); err != nil {
+		t.Fatal("read the enabled provider's installed credential", err)
+	}
+	counts := func() (credentials, effects int) {
+		t.Helper()
+		if err := f.pool.Raw().QueryRow(f.ctx, `SELECT (SELECT count(*) FROM sso_providers.credentials WHERE provider_id=$1),
+ (SELECT count(*) FROM sso_providers.credential_effects WHERE provider_id=$1)`, providerID).Scan(&credentials, &effects); err != nil {
+			t.Fatal(err)
+		}
+		return credentials, effects
+	}
+	service := nativeProviderDeletionService(t, x.start.enable.base, false)
+	unrelated, err := identity.NewCascadeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.EraseDeletedProviderCredential(f.ctx, sso.ProviderID(providerID), organization.CascadeID(unrelated), 1, ""); !errors.Is(err, sso.ErrForbidden) {
+		t.Fatal("credential erasure ran without an admitted deletion", err)
+	}
+	deleted, err := service.ProviderDelete(f.ctx, sso.ProviderDeleteRequest{ProviderID: providerID, ExpectedVersion: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cascade := deleted.Cascade.CascadeID
+	before, effects := counts()
+	if before != 1 || effects == 0 {
+		t.Fatal("the deleted provider did not retain its installed credential and history", before, effects)
+	}
+	if _, err := f.pool.Raw().Exec(f.ctx, `UPDATE sso_providers.providers SET deletion_legal_hold=true,deletion_legal_hold_version=deletion_legal_hold_version+1 WHERE provider_id=$1`, providerID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := service.EraseDeletedProviderCredential(f.ctx, sso.ProviderID(providerID), cascade, 1, ""); err != nil || !got.Held {
+		t.Fatal("a legal hold did not stop the credential erasure", err)
+	}
+	if after, _ := counts(); after != 1 {
+		t.Fatal("a held provider's credential was erased")
+	}
+	if _, err := f.pool.Raw().Exec(f.ctx, `UPDATE sso_providers.providers SET deletion_legal_hold=false,deletion_legal_hold_version=deletion_legal_hold_version+1 WHERE provider_id=$1`, providerID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.EraseDeletedProviderCredential(f.ctx, sso.ProviderID(providerID), cascade, 1, "")
+	if err != nil || got.Completion.Outcome != identity.CommitOutcomeCommitted || got.Completion.Binding.OperationID != "identity.sso.provider-deletion.erase-credential" {
+		t.Fatal("the deleted provider's credential was not erased by one native command", got.Completion.Outcome, err)
+	}
+	if after, history := counts(); after != 0 || history != effects {
+		t.Fatal("credential erasure did not remove only the installed envelope", after, history)
+	}
+	var audits int
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*) FROM audit.identity_command_bindings b JOIN audit.records r ON r.record_id=b.event_id
+ WHERE b.command_id=$1 AND r.outcome=1 AND r.actor_id=$2 AND r.action='identity.sso.provider-deletion.erase-credential'`,
+		mustDecodeCommandID(t, got.Completion.Binding.CommandID), string(got.Completion.Binding.ActorID)).Scan(&audits); err != nil || audits != 1 {
+		t.Fatal("credential erasure did not record its administrator once", err)
+	}
+	if repeat, err := service.EraseDeletedProviderCredential(f.ctx, sso.ProviderID(providerID), cascade, 1, ""); err != nil || repeat.Completion.Binding != got.Completion.Binding {
+		t.Fatal("a repeated credential erasure did not recover the original command", err)
+	}
+}
+
+// A deleted, never-enabled OIDC provider keeps its initial credential for
+// RetireProviderOIDCCredential and its never-enabled acknowledgement: the
+// general credential erasure refuses it and changes nothing.
+func TestNativeDeletedProviderCredentialErasureRefusesNeverEnabledOIDC(t *testing.T) {
+	x := newOIDCCredentialRetirementFixture(t)
+	f := x.f
+	service := nativeProviderDeletionService(t, x.base, false)
+	deleted, err := service.ProviderDelete(f.ctx, sso.ProviderDeleteRequest{ProviderID: string(x.provider), ExpectedVersion: 2})
+	if err != nil {
+		t.Fatal("admit the never-enabled provider's deletion", err)
+	}
+	var before int
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*) FROM sso_providers.credentials WHERE provider_id=$1`, string(x.provider)).Scan(&before); err != nil || before != 1 {
+		t.Fatal("the never-enabled provider lost its initial credential", err)
+	}
+	if _, err := service.EraseDeletedProviderCredential(f.ctx, x.provider, deleted.Cascade.CascadeID, 1, ""); !errors.Is(err, sso.ErrForbidden) {
+		t.Fatal("the general erasure accepted a never-enabled OIDC credential", err)
+	}
+	var after, commands int
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT (SELECT count(*) FROM sso_providers.credentials WHERE provider_id=$1),
+ (SELECT count(*) FROM identity.commands WHERE purpose='identity.sso.provider-deletion.erase-credential')`, string(x.provider)).Scan(&after, &commands); err != nil || after != 1 || commands != 0 {
+		t.Fatal("a refused erasure changed custody or recorded a command", after, commands, err)
+	}
+}
