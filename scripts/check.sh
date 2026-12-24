@@ -28,9 +28,10 @@ RACE_MODULES=(all)
 GOSEC_MODULES=()
 # No module promises a stable API yet (all are pre-v1 and experimental).
 API_MODULES=()
-# The postgres module's live PostgreSQL tests carry the integration tag. The
-# previous CI never ran them and some fail, so ordinary runs leave them out;
-# the workflow's manual postgres-integration job runs them.
+# The postgres module's live PostgreSQL tests carry the integration tag and
+# need an explicit disposable fixture (GOLIB_ORGANIZATION_TEST_POSTGRES_DSN),
+# so ordinary runs leave them out; the workflow's postgres-integration job,
+# which Required waits for, runs them.
 TEST_TAGS="${TEST_TAGS:-}"
 # false runs build, vet and test per module against its own go.mod, for repos
 # whose modules pin versions that cannot share one workspace.

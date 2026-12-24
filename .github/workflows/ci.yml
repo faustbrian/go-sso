@@ -37,10 +37,9 @@ jobs:
           (cd domain-verification && go test -run='^$' -fuzz='^FuzzDNSResponse$' -fuzztime=3s -timeout=60s .)
           (cd domain-verification && go test -run='^$' -fuzz='^FuzzHTTPSBody$' -fuzztime=3s -timeout=60s .)
 
-  # The postgres module's live integration tests, which the previous CI never
-  # ran and some of which fail. Run on demand; Required does not wait for it.
+  # The postgres module's live integration tests, on disposable PostgreSQL
+  # and Valkey fixtures. Required waits for them.
   postgres-integration:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -54,10 +53,19 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U test -d test"
           --health-interval 2s --health-timeout 5s --health-retries 30
+      valkey:
+        image: valkey/valkey:9.1.0-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       # The tests create and drop their own databases and roles on this
       # loopback fixture.
       GOLIB_ORGANIZATION_TEST_POSTGRES_DSN: postgres://test:test@127.0.0.1:5432/test?sslmode=disable
+      # The provider deletion authorization cache test runs against this
+      # loopback Valkey. The TLS Valkey settlement test still skips here.
+      GOLIB_SSO_AUTHORIZATION_VALKEY_TEST_ADDR: 127.0.0.1:6379
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,7 +188,7 @@ jobs:
   required:
     name: Required
     if: always()
-    needs: [check, secrets, api, dependency-review, codeql]
+    needs: [check, postgres-integration, secrets, api, dependency-review, codeql]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
