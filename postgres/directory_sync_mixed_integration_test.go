@@ -638,3 +638,19 @@ func directoryMixedSecondUserLossPool(t *testing.T, f *orgFixture) (*database.Po
 	})
 	return pool, fault, writes
 }
+
+// TestNativeDirectorySyncMixedAdmitsUserChildOnLeadingClock applies the mixed
+// batch with the sync clock 2s ahead of the system clock. The user child's
+// organization observation goes to go-organization's
+// NewDirectoryMembershipUpdate, which validates it against time.Now, so the
+// group sync repository must observe on the system clock.
+func TestNativeDirectorySyncMixedAdmitsUserChildOnLeadingClock(t *testing.T) {
+	journey := newDirectoryMixedJourney(t)
+	journey.scope.Clock = appClockAhead{lag: 2 * time.Second}
+	f := journey.fixture.provider.f
+	result, err := journey.worker(t, f.pool).ApplyGeneration(f.ctx, journey.request)
+	if err != nil {
+		t.Fatal("a sync clock 2s ahead refused the user child", err)
+	}
+	journey.assertSettled(t, result)
+}

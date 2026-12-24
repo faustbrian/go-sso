@@ -83,8 +83,8 @@
   while the application clock was behind those stamps.
 
 - Provider enablement, disablement and deletion, the browser registration,
-  credential, update and read services, directory sync generation and group
-  services, role-source adoption and the domain challenge browser service
+  credential, update and read services, the directory sync generation
+  service, role-source adoption and the domain challenge browser service
   observe the organization on the service's `Clock`, on which admission
   validates that observation. They used the system clock, so a fresh session
   was refused whenever `Clock` trailed it. Enforcement administrator

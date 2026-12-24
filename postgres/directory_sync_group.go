@@ -156,7 +156,10 @@ func NewDirectoryGroupSyncService(pool *database.Pool, scope DirectoryGroupSyncC
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
-	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: scope.MaximumDuration, Clock: scope.Clock})
+	// The system clock, not scope.Clock: go-organization's
+	// NewDirectoryMembershipUpdate validates this repository's observations
+	// against time.Now, and refuses one verified on a clock ahead of it.
+	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: scope.MaximumDuration})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
