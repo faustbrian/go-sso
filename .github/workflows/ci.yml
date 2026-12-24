@@ -39,10 +39,8 @@ jobs:
 
   # The postgres module's live integration tests, on disposable PostgreSQL
   # and Valkey fixtures, split into shards by test name because one run
-  # exceeds 30 minutes on a hosted runner. They run on demand and Required
-  # does not wait for them until every shard is green.
+  # exceeds 30 minutes on a hosted runner. Required waits for every shard.
   postgres-integration:
-    if: github.event_name == 'workflow_dispatch'
     name: postgres-integration (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -198,7 +196,7 @@ jobs:
   required:
     name: Required
     if: always()
-    needs: [check, secrets, api, dependency-review, codeql]
+    needs: [check, postgres-integration, secrets, api, dependency-review, codeql]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
