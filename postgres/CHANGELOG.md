@@ -70,7 +70,8 @@
   seconds) ahead of database time counts as issued then, and its expiry and
   freshness are judged no earlier than database time. A session stamped
   further ahead is still refused. Requires a go-identity with
-  `LifetimeAcross` and the matching `RequireSession`.
+  `LifetimeAcross` and the matching `RequireSession`, and a go-organization
+  whose credential authority check inside Work judges across clocks too.
 
 - Enforcement administrator admission accepts a password and TOTP session,
   and its factor's verification time, stamped on database time up to
