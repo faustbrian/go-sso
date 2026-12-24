@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Add `ProviderTokenErasureMigrationSource`, which lets any retained
+  enterprise token set, OIDC or OAuth 2.0 and any token version or credential
+  generation, become a terminal crypto-erased tombstone: the ciphertext is
+  removed, the row and its user, account, provider and origin linkage stay,
+  and the erasure records its reason (unlinked, user-anonymized or
+  provider-deleted), a 16-byte source identity, its time and the erased
+  ciphertext's SHA-256. Install it after
+  `ProviderOIDCLocalDispositionMigrationSource` (the expansion refuses to run
+  otherwise) and commit the validation step before selecting an erasure
+  writer. It replaces the local-disposition CHECK and trigger function with
+  the original retained and erased-local rules unchanged. No writer is
+  selected yet.
+
 - Add `ProviderHooks` (`NewProviderHooks`), provider lifecycle policy over
   the kernel `identity.HookRunner`, selected by the optional
   `ProviderServiceConfig.Hooks`. Register (OIDC, OAuth 2.0, SAML), enable,
