@@ -27,26 +27,39 @@ type enforcementUpdateKeyedOwner struct {
 }
 
 type enforcementUpdateKeyedStored struct {
-	Binding         providerStoredBinding
-	ExpectedVersion uint64
-	Mode            string
-	Provider        sso.ProviderID
-	Domain          string
+	Binding providerStoredBinding
+	// Request is the v1 correlation digest of the whole original request and
+	// key, which excludes the command ID.
+	Request string
 }
 
 var _ kernel.RequestKeyRecoveryContributor = (*enforcementUpdateKeyedOwner)(nil)
 
-func enforcementUpdateKeyedIntent(r EnforcementUpdateKeyedRequest, policyID, keyReference string) (identity.RequestIntent, error) {
+// enforcementUpdateKeyedIntent binds the whole v1 request: its correlation
+// digest covers the key, organization, expected version, mode and both
+// declared sets in canonical order.
+func enforcementUpdateKeyedIntent(r EnforcementUpdateKeyedRequest, declared enforcementV1Declaration, policyID, keyReference string) (identity.RequestIntent, error) {
+	request, err := enforcementUpdateKeyedRequestDigest(r, declared)
+	if err != nil {
+		return identity.RequestIntent{}, err
+	}
 	return identity.NewRequestIntent([]identity.FeatureField{
 		{Name: "tenant", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.Authentication.TenantID)}},
 		{Name: "organization", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.Authentication.OrganizationID)}},
 		{Name: "expected-version", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: r.ExpectedVersion}},
 		{Name: "mode", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.Mode.Name()}},
-		{Name: "provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(r.Provider)}},
-		{Name: "domain", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: r.Domain}},
+		{Name: "request", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: request}},
 		{Name: "policy-id", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: policyID}},
 		{Name: "key-reference", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: keyReference}},
 	})
+}
+
+func enforcementUpdateKeyedRequestDigest(r EnforcementUpdateKeyedRequest, declared enforcementV1Declaration) (string, error) {
+	digest, err := enforcementV1Correlation(r.v1Request(""), declared)
+	if err != nil {
+		return "", sso.ErrInvalidInput
+	}
+	return digest, nil
 }
 
 func (p *enforcementUpdateKeyedOwner) preparationDigest(b kernel.RequestKeyPreparationBinding) ([32]byte, error) {
@@ -121,7 +134,11 @@ func (p *enforcementUpdateKeyedOwner) PrepareRequestKey(ctx context.Context, b k
 	if err != nil {
 		return nil, err
 	}
-	stored := enforcementUpdateKeyedStored{providerStoredBinding(binding), p.request.ExpectedVersion, p.request.Mode.Name(), p.request.Provider, p.request.Domain}
+	request, err := enforcementUpdateKeyedRequestDigest(p.request, p.request.declaration())
+	if err != nil {
+		return nil, err
+	}
+	stored := enforcementUpdateKeyedStored{providerStoredBinding(binding), request}
 	plain, err := json.Marshal(stored)
 	defer clear(plain)
 	if err != nil {
@@ -161,8 +178,8 @@ func (p *enforcementUpdateKeyedOwner) RestoreRequestKey(ctx context.Context, b k
 	}
 	binding := identity.CommandBinding(stored.Binding)
 	expected, err := p.commandBinding(b)
-	if err != nil || binding != expected ||
-		stored.ExpectedVersion != p.request.ExpectedVersion || stored.Mode != p.request.Mode.Name() || stored.Provider != p.request.Provider || stored.Domain != p.request.Domain {
+	request, requestErr := enforcementUpdateKeyedRequestDigest(p.request, p.request.declaration())
+	if err != nil || requestErr != nil || binding != expected || stored.Request != request {
 		return identity.CommandBinding{}, sso.ErrUnavailable
 	}
 	return binding, nil

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Breaking: `EnforcementUpdateKeyedService.Update` is now the v1
+  `identity.sso.enforcement.update` operation for a browser.
+  `EnforcementUpdateKeyedRequest` carries `VerifiedDomains` (1..128) and
+  `RecoveryExclusions` (0..32) instead of one `Provider` and `Domain`, and
+  `Update` returns `sso.EnforcementUpdateResult` with v1 error variants;
+  `EnforcementUpdateKeyedResult` is removed. The browser holds no command ID:
+  the one idempotency key maps to a server-owned command ID, so the same key
+  and request replay the original completion and the same key with another
+  request conflicts. Commands prepared under the previous keyed intent are not
+  recovered under the new one.
+
 - `EnforcementUpdateKeyedService.EnforcementUpdate` in required mode accepts
   1..128 verified domains, as v1 requires, instead of refusing more than one.
   Each domain is routed once through the deterministic domain routing, under

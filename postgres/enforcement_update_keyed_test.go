@@ -31,11 +31,8 @@ func keyedEnforcementRequest(t *testing.T, mode string) EnforcementUpdateKeyedRe
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := EnforcementUpdateKeyedRequest{Authentication: EnforcementAdminRequest{TenantID: "tenant", OrganizationID: "organization"}, ExpectedVersion: 7, Mode: selected, Domain: "example.com", Key: key}
-	if mode == "required" {
-		r.Provider = "provider"
-	}
-	return r
+	return EnforcementUpdateKeyedRequest{Authentication: EnforcementAdminRequest{TenantID: "tenant", OrganizationID: "organization"}, ExpectedVersion: 7, Mode: selected,
+		VerifiedDomains: []string{"example.com"}, Key: key}
 }
 
 func TestEnforcementUpdateKeyedRequiresConfiguredOwnerAndExactIntent(t *testing.T) {
@@ -58,15 +55,10 @@ func TestEnforcementUpdateKeyedRequiresConfiguredOwnerAndExactIntent(t *testing.
 			func(r *EnforcementUpdateKeyedRequest) { r.ExpectedVersion = ^uint64(0) },
 			func(r *EnforcementUpdateKeyedRequest) { r.Mode = sso.EnforcementMode{} },
 			func(r *EnforcementUpdateKeyedRequest) { r.Authentication.OrganizationID = "" },
-			func(r *EnforcementUpdateKeyedRequest) {
-				if mode == "required" {
-					r.Provider = ""
-				} else {
-					r.Provider = "unused-provider"
-				}
-			},
-			func(r *EnforcementUpdateKeyedRequest) { r.Domain = "Example.COM" },
-			func(r *EnforcementUpdateKeyedRequest) { r.Domain = "" },
+			func(r *EnforcementUpdateKeyedRequest) { r.VerifiedDomains = nil },
+			func(r *EnforcementUpdateKeyedRequest) { r.VerifiedDomains = []string{"Example.COM"} },
+			func(r *EnforcementUpdateKeyedRequest) { r.VerifiedDomains = []string{""} },
+			func(r *EnforcementUpdateKeyedRequest) { r.VerifiedDomains = []string{"example.com", "example.com"} },
 		} {
 			changed := r
 			change(&changed)
@@ -84,7 +76,7 @@ func TestEnforcementUpdateKeyedRequiresConfiguredOwnerAndExactIntent(t *testing.
 
 func TestEnforcementUpdateKeyedIntentOmitsBrowserSecretsAndRetainsExactTransition(t *testing.T) {
 	r := keyedEnforcementRequest(t, "required")
-	original, err := enforcementUpdateKeyedIntent(r, "policy", "key")
+	original, err := enforcementUpdateKeyedIntent(r, r.declaration(), "policy", "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +89,7 @@ func TestEnforcementUpdateKeyedIntentOmitsBrowserSecretsAndRetainsExactTransitio
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := enforcementUpdateKeyedIntent(r, "policy", "key")
+	current, err := enforcementUpdateKeyedIntent(r, r.declaration(), "policy", "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,14 +99,19 @@ func TestEnforcementUpdateKeyedIntentOmitsBrowserSecretsAndRetainsExactTransitio
 	}
 	for _, change := range []func(*EnforcementUpdateKeyedRequest){
 		func(r *EnforcementUpdateKeyedRequest) { r.ExpectedVersion++ },
-		func(r *EnforcementUpdateKeyedRequest) { r.Provider = "another-provider" },
-		func(r *EnforcementUpdateKeyedRequest) { r.Domain = "other.example.com" },
+		func(r *EnforcementUpdateKeyedRequest) { r.VerifiedDomains = []string{"other.example.com"} },
+		func(r *EnforcementUpdateKeyedRequest) {
+			r.VerifiedDomains = []string{"example.com", "other.example.com"}
+		},
+		func(r *EnforcementUpdateKeyedRequest) {
+			r.Key, _ = identity.NewIdempotencyKey([]byte("another-enforcement-key"))
+		},
 		func(r *EnforcementUpdateKeyedRequest) { r.Authentication.OrganizationID = "another-organization" },
 		func(r *EnforcementUpdateKeyedRequest) { r.Mode, _ = sso.ParseEnforcementMode("disabled") },
 	} {
 		changed := r
 		change(&changed)
-		intent, err := enforcementUpdateKeyedIntent(changed, "policy", "key")
+		intent, err := enforcementUpdateKeyedIntent(changed, changed.declaration(), "policy", "key")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +133,7 @@ func TestEnforcementUpdateKeyedCodecRetainsOriginalCommandWithoutAuthority(t *te
 	}
 	r := keyedEnforcementRequest(t, "required")
 	s := &EnforcementUpdateKeyedService{activation: &EnforcementActivationService{policyID: "policy"}, config: EnforcementUpdateKeyedConfig{Envelope: crypto, KeyReference: "key", RequestKeys: kernel.RequestKeyConfig{Namespace: "enforcement", Policy: kernel.CommandQueryPolicy{PolicyVersion: 1}}}}
-	intent, err := enforcementUpdateKeyedIntent(r, "policy", "key")
+	intent, err := enforcementUpdateKeyedIntent(r, r.declaration(), "policy", "key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +190,7 @@ func TestEnforcementUpdateKeyedCodecRetainsOriginalCommandWithoutAuthority(t *te
 	direct.CorrelationID = string(direct.CommandID)
 	receipt := identity.CommandResult{Binding: direct, Outcome: identity.CommitOutcomeCommitted, AuditEventID: string(deactivationTestCommandID(t)),
 		Feature: &identity.FeatureReceipt{Operation: enforcementAdminUpdate, BeforeVersion: r.ExpectedVersion, AfterVersion: r.ExpectedVersion + 1}}
-	if _, err := enforcementUpdateKeyedResult(r, got, receipt, nil); !errors.Is(err, sso.ErrUnavailable) {
+	if _, err := enforcementUpdateKeyedProjection(r, got, receipt, nil); !errors.Is(err, sso.ErrUnavailable) {
 		t.Fatal("independent direct-native transition substituted for original keyed receipt", err)
 	}
 	for _, change := range []func(*kernel.RequestKeyPreparationBinding){
@@ -207,7 +204,11 @@ func TestEnforcementUpdateKeyedCodecRetainsOriginalCommandWithoutAuthority(t *te
 			t.Fatal("another immutable preparation reused original keyed provenance", err)
 		}
 	}
-	storedDirect, err := json.Marshal(enforcementUpdateKeyedStored{providerStoredBinding(direct), r.ExpectedVersion, r.Mode.Name(), r.Provider, r.Domain})
+	request, err := enforcementUpdateKeyedRequestDigest(r, r.declaration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedDirect, err := json.Marshal(enforcementUpdateKeyedStored{providerStoredBinding(direct), request})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +234,7 @@ func TestEnforcementUpdateKeyedCodecRetainsOriginalCommandWithoutAuthority(t *te
 func TestEnforcementUpdateKeyedProjectsOnlyExactHistoricalReceipt(t *testing.T) {
 	for _, mode := range []string{"required", "disabled"} {
 		r := keyedEnforcementRequest(t, mode)
+		r.VerifiedDomains = []string{"b.example.com", "a.example.com"}
 		binding := deactivationTestBinding(t)
 		binding.TenantID, binding.RecordID = r.Authentication.TenantID, string(r.Authentication.OrganizationID)
 		receipt := identity.CommandResult{Binding: binding, Outcome: identity.CommitOutcomeCommitted, AuditEventID: string(deactivationTestCommandID(t)),
@@ -240,26 +242,48 @@ func TestEnforcementUpdateKeyedProjectsOnlyExactHistoricalReceipt(t *testing.T) 
 		if err := receipt.Validate(); err != nil {
 			t.Fatal("invalid native feature receipt fixture", err)
 		}
-		out, err := enforcementUpdateKeyedResult(r, binding, receipt, nil)
-		policy, policyErr := out.Policy.Spec()
-		if err != nil || policyErr != nil || !reflect.DeepEqual(out.Receipt, receipt) || policy.Mode.Name() != mode || policy.Version != r.ExpectedVersion+1 || policy.TenantID != binding.TenantID || string(policy.OrganizationID) != binding.RecordID {
-			t.Fatal("exact native receipt did not yield its original historical policy", err, policyErr)
+		out, err := enforcementUpdateKeyedProjection(r, binding, receipt, nil)
+		if err != nil || !reflect.DeepEqual(out.Completion, receipt) || out.Mode != mode || out.PolicyVersion != r.ExpectedVersion+1 ||
+			!reflect.DeepEqual(out.VerifiedDomains, []string{"a.example.com", "b.example.com"}) {
+			t.Fatal("exact native receipt did not yield its original historical v1 result", err)
 		}
 		changed := r
 		changed.ExpectedVersion++
-		if _, err := enforcementUpdateKeyedResult(changed, binding, receipt, nil); !errors.Is(err, sso.ErrUnavailable) {
+		if _, err := enforcementUpdateKeyedProjection(changed, binding, receipt, nil); !errors.Is(err, sso.ErrUnavailable) {
 			t.Fatal("another historical transition acquired original success", err)
 		}
 		unknown := identity.CommandResult{Binding: binding, Outcome: identity.CommitOutcomeUnknown, Feature: &identity.FeatureReceipt{Operation: enforcementAdminUpdate}}
-		unknownErr := identity.UnknownCommitError{CommandID: binding.CommandID}
-		out, err = enforcementUpdateKeyedResult(r, binding, unknown, unknownErr)
-		if _, policyErr := out.Policy.Spec(); policyErr == nil || !errors.Is(err, unknownErr) || !reflect.DeepEqual(out.Receipt, unknown) {
+		out, err = enforcementUpdateKeyedProjection(r, binding, unknown, identity.UnknownCommitError{CommandID: binding.CommandID})
+		if !errors.Is(err, sso.EnforcementUpdateUnknownCompletionError{}) || out.PolicyVersion != 0 || !reflect.DeepEqual(out.Completion, unknown) {
 			t.Fatal("unknown native outcome fabricated policy or lost original receipt", err)
+		}
+		// A refusal inside Work keeps its class, never a conflict.
+		refused := identity.CommandResult{Binding: binding, Outcome: identity.CommitOutcomeNotCommitted, Feature: &identity.FeatureReceipt{Operation: enforcementAdminUpdate}}
+		_, err = enforcementUpdateKeyedProjection(r, binding, refused, identity.ForbiddenError{})
+		if mapped := sso.EnforcementUpdateV1Error(err); !errors.Is(mapped, sso.EnforcementUpdateAuthorizationDeniedError{}) || errors.Is(mapped, sso.ErrConflict) {
+			t.Fatal("a refusal inside Work lost its forbidden class", mapped)
+		}
+		_, err = enforcementUpdateKeyedProjection(r, binding, refused, identity.UnavailableError{})
+		if mapped := sso.EnforcementUpdateV1Error(err); !errors.Is(mapped, sso.ErrUnavailable) || errors.Is(mapped, sso.ErrConflict) {
+			t.Fatal("an unavailable refusal inside Work became another class", mapped)
+		}
+		// A recovered not-committed receipt without an error is a conflict.
+		if _, err := enforcementUpdateKeyedProjection(r, binding, refused, nil); !errors.Is(err, sso.ConflictError{}) {
+			t.Fatal("a recovered not-committed command was not a conflict", err)
 		}
 		foreign := receipt
 		foreign.Binding.CommandID = deactivationTestCommandID(t)
-		if _, err := enforcementUpdateKeyedResult(r, binding, foreign, nil); !errors.Is(err, sso.ErrUnavailable) {
+		if _, err := enforcementUpdateKeyedProjection(r, binding, foreign, nil); !errors.Is(err, sso.ErrUnavailable) {
 			t.Fatal("another original command acquired historical success", err)
+		}
+	}
+}
+
+func TestEnforcementRecoveryExclusionReadRequiresAConfiguredOwner(t *testing.T) {
+	auth := EnforcementAdminRequest{TenantID: "tenant", OrganizationID: "organization"}
+	for _, service := range []*EnforcementUpdateKeyedService{nil, {}} {
+		if _, err := service.ObserveRecoveryExclusion(context.Background(), auth); !errors.Is(err, sso.ErrInvalidInput) {
+			t.Fatal("an unconfigured service observed a recovery exclusion", err)
 		}
 	}
 }
