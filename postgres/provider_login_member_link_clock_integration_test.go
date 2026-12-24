@@ -86,8 +86,12 @@ func appStampedLinkStart(t *testing.T, x nativeCallbackJourneyFixture, app clock
 // starts an account link on an application clock 80ms and 4s ahead of the
 // database, right after the member signed in on that clock. Link start judged
 // the session, and the payload its consent instant, on database time, before
-// the session's issue stamp, and refused it. A session stamped further ahead
-// of the database than identity.MaximumStampLead is still refused.
+// the session's issue stamp, and refused it. The beyond-stamp-lead case checks
+// only the outcome: link start still refuses a session stamped further ahead
+// of the database than identity.MaximumStampLead. Its whole application clock
+// runs that far ahead, so the organization observation and RequireSession
+// refuse it too; it does not isolate the lead bound at possesses or at the
+// payload's consent check.
 func TestNativeProviderMemberLinkStartAdmitsAppStampedSessionWhenDatabaseTrails(t *testing.T) {
 	x := newNativeCallbackJourneyFixture(t, "explicit-member")
 	for _, c := range []struct {

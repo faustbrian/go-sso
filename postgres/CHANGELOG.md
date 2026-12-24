@@ -80,8 +80,12 @@
 - Enforcement administrator admission accepts a password and TOTP session,
   and its factor's verification time, stamped on database time up to
   `MaximumStampLead` ahead of the application clock it judges them on,
-  through `Session.LifetimeAcross` and `DeadlineInstant`. It refused them
-  while the application clock was behind those stamps.
+  through `DeadlineInstant`: it judges the session's lifetime, its freshness
+  and the factor's TOTP age at the latest of the application clock, the
+  session's stamps and the factor's verification time. It refused them
+  while the application clock was behind those stamps. The TOTP age limit
+  is now judged at that instant instead of at the application clock, so a
+  factor older than the limit on database time is refused.
 
 - Provider enablement, disablement and deletion, the browser registration,
   credential, update and read services, the directory sync generation
