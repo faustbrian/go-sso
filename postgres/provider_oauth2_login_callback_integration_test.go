@@ -101,6 +101,9 @@ type nativeOAuth2JourneyFixture struct {
 	newAttempt func(*testing.T) ssopg.ProviderOAuth2LoginCallbackRequest
 }
 
+// nativeOAuth2RefreshErasedMode erases the grant while its refresh is in flight.
+const nativeOAuth2RefreshErasedMode = "restorable-vault-refresh-erased"
+
 // nativeOAuth2RevokeErasedMode erases the grant while its revocation is in flight.
 const nativeOAuth2RevokeErasedMode = "restorable-vault-revoke-erased"
 
@@ -246,6 +249,15 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 					updated, err := x.enable.f.pool.Raw().Exec(r.Context(), `UPDATE identity_mfa.factor_authorities SET version=version+1 WHERE tenant_id=$1 AND user_id='owner'`, string(x.config.TenantID))
 					if err != nil || updated.RowsAffected() != 1 {
 						t.Error("fixture could not advance factor authority during provider refresh", err)
+						http.Error(w, "fixture failed", http.StatusInternalServerError)
+						return
+					}
+				case nativeOAuth2RefreshErasedMode:
+					// The user is anonymized while the provider refresh is in
+					// flight: the fence is held, the settlement has not run.
+					n, err := ssopg.EraseProviderTokenSetsForTest(r.Context(), x.enable.f.pool, "user-anonymized", bytes.Repeat([]byte{0x71}, 16), x.config.TenantID, "owner", "", "", "")
+					if err != nil || n != 1 {
+						t.Error("fixture could not erase the grant during refresh", n, err)
 						http.Error(w, "fixture failed", http.StatusInternalServerError)
 						return
 					}

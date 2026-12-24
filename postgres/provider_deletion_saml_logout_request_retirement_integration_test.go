@@ -198,6 +198,7 @@ func TestNativeProviderDeletionRetiresOnlySettledSAMLLogoutRequest(t *testing.T)
 			}
 			var firstTerminal []byte
 			defer func() { clear(firstTerminal) }()
+			assertSSODrain(t, f.pool, string(x.record.TenantID), string(profile.OrganizationID), string(profile.ProviderID), string(deleted.Cascade.CascadeID), "saml-logout-request", true)
 			for attempt := range 2 {
 				started := time.Now()
 				if err := retirer.RetireSettledSAMLLogoutRequest(ctx, x.service, profile.ProviderID, deleted.Cascade.CascadeID, start); err != nil {
@@ -226,6 +227,7 @@ func TestNativeProviderDeletionRetiresOnlySettledSAMLLogoutRequest(t *testing.T)
 				}
 				assertPreserved()
 			}
+			assertSSODrain(t, f.pool, string(x.record.TenantID), string(profile.OrganizationID), string(profile.ProviderID), string(deleted.Cascade.CascadeID), "saml-logout-request", false)
 		})
 	}
 }
@@ -237,6 +239,7 @@ type nativeSAMLRequestRetirementFixture struct {
 	response      ssopg.ProviderSAMLLogoutResponseRequest
 	status        saml.LogoutPOSTStatus
 	record        session.SessionSpec
+	issuance      identity.CommandID
 	assertRevoked func()
 }
 
@@ -380,7 +383,7 @@ func newNativeSAMLRequestRetirementFixture(t *testing.T, logoutClockOffset time.
 	}
 	assertRevoked()
 	status := saml.LogoutPOSTStatus{Code: saml.LogoutStatusResponder, Subcode: saml.LogoutStatusRequestDenied}
-	return nativeSAMLRequestRetirementFixture{callback: x, service: service, started: started, record: record, status: status,
+	return nativeSAMLRequestRetirementFixture{callback: x, service: service, started: started, record: record, status: status, issuance: issued.Completion.Binding.CommandID,
 		response: nativeSAMLLogoutResponseInput(t, profile, idpKey, status, "_native-deletion-settled-response", requestID, logoutClock.Now()), assertRevoked: assertRevoked}
 }
 

@@ -141,14 +141,17 @@ func (s *ProviderService) eraseDeletedProvider(ctx context.Context, target provi
 }
 
 type providerTokenErasurePhase struct {
-	service   *ProviderService
-	target    providerDeletionErasureTarget
-	admission providerAdmission
-	raw       []byte
-	failed    identity.CommandID
-	scope     sessionpg.SSOProviderDeletionAcknowledgementScope
-	binding   identity.CommandBinding
-	command   identity.Command
+	service *ProviderService
+	target  providerDeletionErasureTarget
+	// credentialErasure is the committed erase-credential command the sso
+	// acknowledgement records; empty for the erasure targets.
+	credentialErasure identity.CommandID
+	admission         providerAdmission
+	raw               []byte
+	failed            identity.CommandID
+	scope             sessionpg.SSOProviderDeletionAcknowledgementScope
+	binding           identity.CommandBinding
+	command           identity.Command
 }
 
 func (p *providerTokenErasurePhase) args() []any {
@@ -176,7 +179,11 @@ func (p *providerTokenErasurePhase) transition() kernel.LifecyclePlan {
 func (p *providerTokenErasurePhase) subjectType() string { return p.target.subject }
 
 func (p *providerTokenErasurePhase) baseFields() []identity.FeatureField {
-	return p.scope.Fields()
+	fields := p.scope.Fields()
+	if p.target == providerDeletionSSOAckTarget {
+		fields = append(fields, identity.FeatureField{Name: "sso-ack.credential-erasure", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(p.credentialErasure)}})
+	}
+	return fields
 }
 
 func (p *providerTokenErasurePhase) fields() []identity.FeatureField {
@@ -333,7 +340,7 @@ func (p *providerTokenErasurePhase) execute(ctx context.Context) (identity.Comma
 		return zero, providerError(ctx, err)
 	}
 	selector := sha256.Sum256([]byte(p.target.profile + "\x00" + p.scope.OrganizationID + "\x00" + p.scope.ProviderID + "\x00" +
-		string(p.scope.CascadeID) + "\x00" + strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed)))
+		string(p.scope.CascadeID) + "\x00" + strconv.FormatUint(p.scope.Generation, 10) + "\x00" + string(p.failed) + "\x00" + string(p.credentialErasure)))
 	key, err := identity.NewIdempotencyKey([]byte(base64.RawURLEncoding.EncodeToString(selector[:])))
 	if err != nil {
 		return zero, providerError(ctx, err)
@@ -465,7 +472,7 @@ func (p *providerTokenErasurePhase) CheckFeatureCommit(ctx context.Context, w ke
 	if err := rows.Scan(&held, &neverEnabledOIDC); err != nil || rows.Next() || rows.Err() != nil {
 		return identity.UnavailableError{}
 	}
-	if held || neverEnabledOIDC && p.target == providerDeletionCredentialTarget {
+	if held || neverEnabledOIDC && p.target != providerDeletionTokenTarget {
 		return identity.ForbiddenError{}
 	}
 	return nil
@@ -480,7 +487,11 @@ func (p *providerTokenErasurePhase) ApplyFeature(ctx context.Context, w kernel.W
 	if err := p.CheckFeatureCommit(ctx, w, c); err != nil {
 		return zero, err
 	}
-	if p.target == providerDeletionCredentialTarget {
+	if p.target == providerDeletionSSOAckTarget {
+		if err := p.applySSOAcknowledgement(ctx, w); err != nil {
+			return zero, err
+		}
+	} else if p.target == providerDeletionCredentialTarget {
 		if _, err := w.Exec(ctx, eraseDeletedProviderCredentialSQL, string(p.binding.TenantID), p.scope.OrganizationID, p.scope.ProviderID); err != nil {
 			return zero, err
 		}
@@ -499,4 +510,8 @@ func (p *providerTokenErasurePhase) RecoverParticipant(_ context.Context, w kern
 		return kernel.RecoveryUnknown, identity.ForbiddenError{}
 	}
 	return kernel.RecoveryUnknown, nil
+}
+
+func sessionScopeFor(s *ProviderService, provider sso.ProviderID, cascade identity.CascadeID, generation uint64) sessionpg.SSOProviderDeletionAcknowledgementScope {
+	return sessionpg.SSOProviderDeletionAcknowledgementScope{OrganizationID: s.updateOrganization, ProviderID: string(provider), CascadeID: cascade, Generation: generation}
 }

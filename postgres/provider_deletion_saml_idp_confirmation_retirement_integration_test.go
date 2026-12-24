@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	migrations "github.com/faustbrian/go-migrations/v3"
 	organization "github.com/faustbrian/go-organization"
+	database "github.com/faustbrian/go-postgres"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
 )
@@ -44,117 +46,13 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 	x := newNativeSAMLIDPAdmissionFixture(t)
 	seedSAMLIDPLinkedRecipient(t, x)
 	f, tenant := x.enable.f, x.enable.proof.TenantID
-	installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationMigrationSource{Version: 392})
-	capabilityBundle, concurrent := capabilityMigrations(t, 393, "native_saml_idp_capability")
-	installSAMLIDPStorage(t, f, append(migrationList{capabilityBundle}, concurrent...))
-	issuance, err := (sessionpg.IssueMigrationSource{Base: sessionpg.RevocationMigrationSource{
-		Base: sessionpg.MigrationSource{Schema: "organization_sessions", Version: 20}, Version: 394,
-	}, Version: 395}).Load(f.ctx)
-	if err != nil || len(issuance) != 3 || issuance[0].Version() != 20 {
-		t.Fatal("load issuance after the fixture's installed session base", err)
-	}
-	installSAMLIDPStorage(t, f, migrationList(issuance[1:]))
-	for _, source := range []migrations.Source{
-		sessionpg.CSRFMigrationSource{Schema: "organization_sessions", Version: 396},
-		sessionpg.SSOOIDCSigninMigrationSource{Schema: "organization_sessions", Version: 397, ValidationVersion: 398, PreviousConstraint: "session_issuances_purpose_check"},
-		sessionpg.SSOOAuth2SigninMigrationSource{Schema: "organization_sessions", Version: 399, ValidationVersion: 400},
-		sessionpg.SSOSAMLSigninMigrationSource{Schema: "organization_sessions", Version: 401, ValidationVersion: 402},
-		sessionpg.SSOSAMLIDPSigninMigrationSource{Schema: "organization_sessions", Version: 403, ValidationVersion: 404},
-		ssopg.SAMLReplayMigrationSource{Version: 405},
-		ssopg.SAMLIDPReplayMigrationSource{Version: 406, ValidationVersion: 407},
-	} {
-		installSAMLIDPStorage(t, f, source)
-	}
+	installNativeSAMLIDPConfirmationStorage(t, x, false)
 	// SAML activation already installed the protocol registry. Do not replay it.
 	installNativeProviderDeletionHistory(t, f, false)
-	verifications := 0
-	admission, err := ssopg.NewProviderSAMLIDPAdmissionService(x.router, ssopg.ProviderSAMLIDPAdmissionConfig{
-		TenantID: tenant, Profiles: []ssopg.StaticSAMLIDPAdmissionProfile{{Provider: x.profile, MaximumAge: time.Minute}},
-		Verify: func(ctx context.Context, input ssopg.SAMLIDPResponseVerificationInput) (ssopg.SAMLVerifiedResponse, error) {
-			verifications++
-			x.assertVerifierInput(t, ctx, input, time.Minute)
-			return nativeSAMLIDPEvidence(input.Now), nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	admission, err = admission.WithLinkedRecipientPolicy("users")
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := bytes.Repeat([]byte{0xa4}, 32)
-	signer, err := capability.NewHMACSHA256Signer("idp-confirmation-fixture", key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := capability.NewHMACSHA256Verifier(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const issuerName = "https://identity.example.test"
-	keys, err := capability.NewKeySet([]capability.Key{{Issuer: issuerName, ID: "idp-confirmation-fixture", Verifier: verifier}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	arrival, err := ssopg.NewProviderSAMLIDPArrivalService(admission, ssopg.ProviderSAMLIDPArrivalConfig{
-		ActorID: "native-saml-arrival", PolicyID: "saml-idp-policy", PolicyVersion: 1, GlobalAuthorityID: "organization-tests",
-		Coordinator: kernel.CoordinatorConfig{MaximumDuration: 3 * time.Second, LeaseDuration: 30 * time.Second,
-			CurrentFingerprintKeyVersion: 1, RetainedFingerprintKeys: map[uint32][32]byte{1: {0xc1}},
-			QueryPolicy: &kernel.CommandQueryPolicy{Clock: clock.System{}, PolicyVersion: 1, Authorization: idpFixtureQueryPolicy{}}},
-		Capability: capabilitypg.IssuerConfig{
-			Crypto: capability.ServiceConfig{Issuer: issuerName, Signer: signer, Resolver: keys,
-				Clock: func() time.Time { return time.Now().UTC() }, Limits: capability.DefaultLimits()},
-			Audience: "identity", CurrentReplayKeyVersion: 1, RetainedReplayKeys: map[uint32][32]byte{1: {0xc2}}, PreparationTimeout: time.Second,
-		},
-		KeyReference: x.enable.config.KeyReference, CurrentConfirmationKey: 1,
-		ConfirmationKeys: map[uint32][32]byte{1: {0xc3}}, AuditRetentionPolicyVersion: 1,
-	})
-	if err != nil {
-		t.Fatal("compose genuine native arrival", err)
-	}
-	lookup, err := session.NewDigestKey(1, bytes.Repeat([]byte{0xd1}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	csrfKey, err := session.NewCSRFKey(1, bytes.Repeat([]byte{0xd2}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cookie, err := session.NewCookiePolicy(session.CookieConfig{Name: "__Host-identity_session", SameSite: http.SameSiteLaxMode})
-	if err != nil {
-		t.Fatal(err)
-	}
-	remember, err := session.NewRememberPolicy(session.RememberPolicySpec{Choice: session.BrowserSession, AbsoluteTTL: time.Hour,
-		IdleTTL: 30 * time.Minute, RefreshAfter: 5 * time.Minute, FreshFor: 15 * time.Minute})
-	if err != nil {
-		t.Fatal(err)
-	}
-	confirmation, err := ssopg.NewProviderSAMLIDPConfirmationService(arrival, ssopg.ProviderSAMLIDPConfirmationConfig{
-		Audience: "native-saml-idp-app", Session: sessionpg.Config{Schema: "organization_sessions", MaximumDuration: time.Second},
-		Issuer:  session.IssuerConfig{Clock: clock.System{}, MaximumDuration: 3 * time.Second, LookupKey: lookup, TokenSize: 32, Cookie: cookie},
-		CSRFKey: csrfKey, Remember: remember,
-	})
-	if err != nil {
-		t.Fatal("compose native confirmation without claiming its command", err)
-	}
-	var existingSessions int
-	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*) FROM organization_sessions.sessions`).Scan(&existingSessions); err != nil {
-		t.Fatal("read the original session count", err)
-	}
-	pending, err := arrival.Prepare(f.ctx, x.request())
-	if err != nil || pending.Outcome != identity.CommitOutcomeCommitted || pending.CommandID == "" {
-		t.Fatal("commit the original IdP-initiated arrival", err)
-	}
-	browser, form, expiry, ok := pending.TakeConfirmation()
-	if !ok || browser.Token() == form.Token() || !time.Now().Before(expiry) {
-		t.Fatal("take the original independent browser and form pair")
-	}
-	request := ssopg.SAMLIDPConfirmationRequest{TenantID: tenant, ProviderID: x.profile.ProviderID, PendingID: pending.CommandID,
-		Origin: x.profile.TrustedOrigin, Browser: browser, Form: form}
-	if err := ssopg.CheckSAMLIDPConfirmationInputForTest(f.ctx, arrival, request); err != nil {
-		t.Fatal("authenticate the genuine original pending custody", err)
-	}
+	idp := prepareNativeSAMLIDPConfirmation(t, x)
+	arrival, confirmation, pending, request := idp.arrival, idp.confirmation, idp.pending, idp.request
+	existingSessions := idp.existingSessions
+	verifications := func() int { return *idp.verifications }
 	var original []byte
 	var unstarted bool
 	var linkedUser identity.UserID
@@ -167,7 +65,7 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
  p.user_id
  FROM sso_providers.saml_idp_confirmations p
  WHERE p.tenant_id=$1 AND p.confirmation_id=decode(translate($2,'-_','+/')||'==','base64')`, tenant, string(pending.CommandID)).
-		Scan(&original, &unstarted, &linkedUser); err != nil || !unstarted || verifications != 1 || linkedUser == "" {
+		Scan(&original, &unstarted, &linkedUser); err != nil || !unstarted || verifications() != 1 || linkedUser == "" {
 		t.Fatal("establish pending custody and absence of every confirmation claim, including the original future command", err)
 	}
 	defer clear(original)
@@ -294,6 +192,7 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 
 	var firstTerminal []byte
 	defer func() { clear(firstTerminal) }()
+	assertSSODrain(t, f.pool, string(tenant), string(x.profile.OrganizationID), string(x.profile.ProviderID), string(deleted.Cascade.CascadeID), "saml-idp-confirmation", true)
 	for attempt := range 2 {
 		if err := retirer.RetireUnstartedSAMLIDPConfirmation(f.ctx, retirementArrival, x.profile.ProviderID, deleted.Cascade.CascadeID, pending.CommandID); err != nil {
 			t.Fatal("retire and repeat the original unstarted IdP confirmation", err)
@@ -321,9 +220,10 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 			}
 		}
 		assertUnresolvedSessionCandidate()
+		assertSSODrain(t, f.pool, string(tenant), string(x.profile.OrganizationID), string(x.profile.ProviderID), string(deleted.Cascade.CascadeID), "saml-idp-confirmation", false)
 		got, err := confirmation.Confirm(f.ctx, request)
 		assertNativeSAMLCallbackWithholdsIssuance(t, got)
-		if !errors.Is(err, sso.ErrForbidden) || got.Completion.Outcome == identity.CommitOutcomeCommitted || verifications != 1 {
+		if !errors.Is(err, sso.ErrForbidden) || got.Completion.Outcome == identity.CommitOutcomeCommitted || verifications() != 1 {
 			t.Fatal("retired confirmation accepted the original browser pair or repeated SAML verification", err)
 		}
 	}
@@ -362,4 +262,154 @@ func assertNativeSAMLIDPConfirmationRetirement(t *testing.T, state string) {
 		Scan(&clean, &pendingCascade); err != nil || !clean || !pendingCascade {
 		t.Fatal("local retirement fabricated confirmation success, consumed the original grant or acknowledged provider deletion", err)
 	}
+}
+
+// assertSSODrain checks whether code keeps the sso deletion consumer pending.
+func assertSSODrain(t *testing.T, pool *database.Pool, tenant, organization, provider, cascade, code string, want bool) {
+	t.Helper()
+	remaining, err := ssopg.SSODrainLimitationsForTest(context.Background(), pool, tenant, organization, provider, cascade)
+	if err != nil || slices.Contains(remaining, code) != want {
+		t.Fatal("sso deletion drain disagrees on", code, want, remaining, err)
+	}
+}
+
+// installNativeSAMLIDPConfirmationStorage installs the IdP confirmation
+// storage. With callbackHistory, the SP callback history already installed
+// the shared session, CSRF, capability, sign-in and replay steps.
+func installNativeSAMLIDPConfirmationStorage(t *testing.T, x *nativeSAMLIDPAdmissionFixture, callbackHistory bool) {
+	t.Helper()
+	f := x.enable.f
+	if callbackHistory {
+		installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationMigrationSource{Version: 438})
+		installSAMLIDPStorage(t, f, sessionpg.SSOSAMLIDPSigninMigrationSource{Schema: "organization_sessions", Version: 440, ValidationVersion: 441})
+		installSAMLIDPStorage(t, f, ssopg.SAMLIDPReplayMigrationSource{Version: 442, ValidationVersion: 443})
+		return
+	}
+	installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationMigrationSource{Version: 392})
+	capabilityBundle, concurrent := capabilityMigrations(t, 393, "native_saml_idp_capability")
+	installSAMLIDPStorage(t, f, append(migrationList{capabilityBundle}, concurrent...))
+	issuance, err := (sessionpg.IssueMigrationSource{Base: sessionpg.RevocationMigrationSource{
+		Base: sessionpg.MigrationSource{Schema: "organization_sessions", Version: 20}, Version: 394,
+	}, Version: 395}).Load(f.ctx)
+	if err != nil || len(issuance) != 3 || issuance[0].Version() != 20 {
+		t.Fatal("load issuance after the fixture's installed session base", err)
+	}
+	installSAMLIDPStorage(t, f, migrationList(issuance[1:]))
+	for _, source := range []migrations.Source{
+		sessionpg.CSRFMigrationSource{Schema: "organization_sessions", Version: 396},
+		sessionpg.SSOOIDCSigninMigrationSource{Schema: "organization_sessions", Version: 397, ValidationVersion: 398, PreviousConstraint: "session_issuances_purpose_check"},
+		sessionpg.SSOOAuth2SigninMigrationSource{Schema: "organization_sessions", Version: 399, ValidationVersion: 400},
+		sessionpg.SSOSAMLSigninMigrationSource{Schema: "organization_sessions", Version: 401, ValidationVersion: 402},
+		sessionpg.SSOSAMLIDPSigninMigrationSource{Schema: "organization_sessions", Version: 403, ValidationVersion: 404},
+		ssopg.SAMLReplayMigrationSource{Version: 405},
+		ssopg.SAMLIDPReplayMigrationSource{Version: 406, ValidationVersion: 407},
+	} {
+		installSAMLIDPStorage(t, f, source)
+	}
+}
+
+type nativeSAMLIDPConfirmationFixture struct {
+	arrival          *ssopg.ProviderSAMLIDPArrivalService
+	confirmation     *ssopg.ProviderSAMLIDPConfirmationService
+	pending          ssopg.SAMLIDPArrivalResult
+	request          ssopg.SAMLIDPConfirmationRequest
+	existingSessions int
+	verifications    *int
+}
+
+// prepareNativeSAMLIDPConfirmation commits one genuine unstarted IdP
+// confirmation for the fixture's linked owner.
+func prepareNativeSAMLIDPConfirmation(t *testing.T, x *nativeSAMLIDPAdmissionFixture) nativeSAMLIDPConfirmationFixture {
+	t.Helper()
+	f, tenant := x.enable.f, x.enable.proof.TenantID
+	verifications := 0
+	admission, err := ssopg.NewProviderSAMLIDPAdmissionService(x.router, ssopg.ProviderSAMLIDPAdmissionConfig{
+		TenantID: tenant, Profiles: []ssopg.StaticSAMLIDPAdmissionProfile{{Provider: x.profile, MaximumAge: time.Minute}},
+		Verify: func(ctx context.Context, input ssopg.SAMLIDPResponseVerificationInput) (ssopg.SAMLVerifiedResponse, error) {
+			verifications++
+			x.assertVerifierInput(t, ctx, input, time.Minute)
+			return nativeSAMLIDPEvidence(input.Now), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission, err = admission.WithLinkedRecipientPolicy("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{0xa4}, 32)
+	signer, err := capability.NewHMACSHA256Signer("idp-confirmation-fixture", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := capability.NewHMACSHA256Verifier(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const issuerName = "https://identity.example.test"
+	keys, err := capability.NewKeySet([]capability.Key{{Issuer: issuerName, ID: "idp-confirmation-fixture", Verifier: verifier}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arrival, err := ssopg.NewProviderSAMLIDPArrivalService(admission, ssopg.ProviderSAMLIDPArrivalConfig{
+		ActorID: "native-saml-arrival", PolicyID: "saml-idp-policy", PolicyVersion: 1, GlobalAuthorityID: "organization-tests",
+		Coordinator: kernel.CoordinatorConfig{MaximumDuration: 3 * time.Second, LeaseDuration: 30 * time.Second,
+			CurrentFingerprintKeyVersion: 1, RetainedFingerprintKeys: map[uint32][32]byte{1: {0xc1}},
+			QueryPolicy: &kernel.CommandQueryPolicy{Clock: clock.System{}, PolicyVersion: 1, Authorization: idpFixtureQueryPolicy{}}},
+		Capability: capabilitypg.IssuerConfig{
+			Crypto: capability.ServiceConfig{Issuer: issuerName, Signer: signer, Resolver: keys,
+				Clock: func() time.Time { return time.Now().UTC() }, Limits: capability.DefaultLimits()},
+			Audience: "identity", CurrentReplayKeyVersion: 1, RetainedReplayKeys: map[uint32][32]byte{1: {0xc2}}, PreparationTimeout: time.Second,
+		},
+		KeyReference: x.enable.config.KeyReference, CurrentConfirmationKey: 1,
+		ConfirmationKeys: map[uint32][32]byte{1: {0xc3}}, AuditRetentionPolicyVersion: 1,
+	})
+	if err != nil {
+		t.Fatal("compose genuine native arrival", err)
+	}
+	lookup, err := session.NewDigestKey(1, bytes.Repeat([]byte{0xd1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrfKey, err := session.NewCSRFKey(1, bytes.Repeat([]byte{0xd2}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, err := session.NewCookiePolicy(session.CookieConfig{Name: "__Host-identity_session", SameSite: http.SameSiteLaxMode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remember, err := session.NewRememberPolicy(session.RememberPolicySpec{Choice: session.BrowserSession, AbsoluteTTL: time.Hour,
+		IdleTTL: 30 * time.Minute, RefreshAfter: 5 * time.Minute, FreshFor: 15 * time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmation, err := ssopg.NewProviderSAMLIDPConfirmationService(arrival, ssopg.ProviderSAMLIDPConfirmationConfig{
+		Audience: "native-saml-idp-app", Session: sessionpg.Config{Schema: "organization_sessions", MaximumDuration: time.Second},
+		Issuer:  session.IssuerConfig{Clock: clock.System{}, MaximumDuration: 3 * time.Second, LookupKey: lookup, TokenSize: 32, Cookie: cookie},
+		CSRFKey: csrfKey, Remember: remember,
+	})
+	if err != nil {
+		t.Fatal("compose native confirmation without claiming its command", err)
+	}
+	var existingSessions int
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*) FROM organization_sessions.sessions`).Scan(&existingSessions); err != nil {
+		t.Fatal("read the original session count", err)
+	}
+	pending, err := arrival.Prepare(f.ctx, x.request())
+	if err != nil || pending.Outcome != identity.CommitOutcomeCommitted || pending.CommandID == "" {
+		t.Fatal("commit the original IdP-initiated arrival", err)
+	}
+	browser, form, expiry, ok := pending.TakeConfirmation()
+	if !ok || browser.Token() == form.Token() || !time.Now().Before(expiry) {
+		t.Fatal("take the original independent browser and form pair")
+	}
+	request := ssopg.SAMLIDPConfirmationRequest{TenantID: tenant, ProviderID: x.profile.ProviderID, PendingID: pending.CommandID,
+		Origin: x.profile.TrustedOrigin, Browser: browser, Form: form}
+	if err := ssopg.CheckSAMLIDPConfirmationInputForTest(f.ctx, arrival, request); err != nil {
+		t.Fatal("authenticate the genuine original pending custody", err)
+	}
+	return nativeSAMLIDPConfirmationFixture{arrival: arrival, confirmation: confirmation, pending: pending, request: request,
+		existingSessions: existingSessions, verifications: &verifications}
 }

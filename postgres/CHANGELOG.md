@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Add `ProviderService.ApplyProviderDeletionSSOAcknowledgement`, the `sso`
+  deletion consumer for enabled providers. While any sso custody of the
+  deleted provider remains (pending login transaction, logout still within
+  its 10-minute window of the deletion, pending SAML IdP confirmation, SAML
+  logout request or subject, retained token set, unsettled grant fence,
+  installed credential, open directory-sync generation) it returns the
+  remaining item codes and records nothing. Otherwise one native audited
+  command (`identity.sso.provider-deletion.acknowledge-sso`) re-runs the
+  same proof under the provider, cascade and consumer locks and records the
+  signed applied acknowledgement with the committed credential erasure.
+  It uses the SSO acknowledgement keys from
+  `WithProviderDeletionSSOOIDCAcknowledgement`; the never-enabled OIDC
+  profile keeps its own acknowledgement. Retired SAML confirmations,
+  logout requests and subjects, and fences of erased grants, no longer
+  count. An acknowledgement already recorded is returned as recorded,
+  without a new command, even under a later hold.
+- A provider grant refresh in flight when its grant is crypto-erased now
+  settles: the receipt records the provider outcome (`unknown` for a
+  rotated or retained answer) without a successor, and the erased
+  tombstone is left unchanged instead of the refresh retrying forever.
+
 - Add `ProviderService.EraseDeletedProviderCredential`. For a provider whose
   deletion is admitted, of any protocol, version or credential generation, it
   removes the installed credential envelope (OIDC or OAuth 2.0 client secret,

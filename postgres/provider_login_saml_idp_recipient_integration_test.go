@@ -23,6 +23,15 @@ func seedSAMLIDPLinkedRecipient(t *testing.T, x *nativeSAMLIDPAdmissionFixture) 
 	}
 	installSAMLIDPStorage(t, f, migrationList{accounts[len(accounts)-1]})
 	installSAMLIDPStorage(t, f, mfapg.MigrationSource{Version: 391})
+	linkSAMLIDPRecipient(t, x)
+	seedNativeCallbackJourneyFactors(t, providerLoginStartFixture{enable: x.enable, config: ssopg.ProviderLoginConfig{TenantID: tenant}}, "owner")
+}
+
+// linkSAMLIDPRecipient links the owner to the IdP-initiated subject on
+// installed account storage.
+func linkSAMLIDPRecipient(t *testing.T, x *nativeSAMLIDPAdmissionFixture) {
+	t.Helper()
+	f, tenant := x.enable.f, x.enable.proof.TenantID
 	provider, err := ssopg.SSOSAMLAccountProviderNamespace(x.profile.OrganizationID, x.profile.ProviderID)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +49,6 @@ INSERT INTO identity.accounts(tenant_id,user_id,account_id,provider,issuer,subje
 SELECT $1,'owner','idp-linked-account',provider,issuer,subject,
 sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issuer)::text||':'||issuer||octet_length(subject)::text||':'||subject,'UTF8')),1,1,true FROM a`, tenant, provider, x.installed.EntityID, expected.ProviderSubject)
 	exec(`INSERT INTO identity.account_credentials(tenant_id,user_id,credential_id,account_id) VALUES($1,'owner','idp-credential','idp-linked-account')`, tenant)
-	seedNativeCallbackJourneyFactors(t, providerLoginStartFixture{enable: x.enable, config: ssopg.ProviderLoginConfig{TenantID: tenant}}, "owner")
 }
 
 func TestNativeSAMLIDPLinkedRecipientRequiresCurrentExistingLinkWithoutSPStart(t *testing.T) {

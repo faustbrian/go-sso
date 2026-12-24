@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -257,6 +258,19 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
 				}
 				return state
 			}
+			// The sso deletion consumer stays pending on the unretired subject.
+			ackAdmin := selectSSOOIDCAcknowledgement(t, admin)
+			if mode == "retire" {
+				installSSOOIDCAcknowledgementSchema(t, oidcCredentialRetirementFixture{f: f})
+				placeholder, err := identity.NewCommandID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if pending, err := ackAdmin.ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, placeholder, ""); err != nil ||
+					!slices.Contains(pending.Pending, "saml-logout-subject") {
+					t.Fatal("the unretired SAML logout subject did not keep the sso consumer pending", pending.Pending, err)
+				}
+			}
 			preserved := readPreserved()
 			defer clear(preserved)
 			assertPreserved := func() {
@@ -358,6 +372,20 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
 			}
 			if err := retirer.RetireSAMLLogoutSubject(ctx, profile.ProviderID, deleted.Cascade.CascadeID, issuance, wrongCommand); !errors.Is(err, sso.ErrForbidden) {
 				t.Fatal("retirement replay accepted a different local logout command", err)
+			}
+			// Once retired, the subject no longer counts; after the credential
+			// erasure and the logout bound, the sso consumer is applied.
+			erasure, err := ackAdmin.EraseDeletedProviderCredential(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, "")
+			if err != nil {
+				t.Fatal("erase the deleted SAML provider's credential", err)
+			}
+			if _, err := f.pool.Raw().Exec(ctx, `UPDATE sso_providers.provider_deletion_cascades SET requested_at=requested_at-interval '11 minutes',deadline=deadline-interval '11 minutes' WHERE cascade_id=$1`,
+				nativeSAMLRetirementIDBytes(t, string(deleted.Cascade.CascadeID))); err != nil {
+				t.Fatal(err)
+			}
+			applied, err := ackAdmin.ApplyProviderDeletionSSOAcknowledgement(ctx, profile.ProviderID, deleted.Cascade.CascadeID, 1, erasure.Completion.Binding.CommandID, "")
+			if err != nil || len(applied.Pending) != 0 || !applied.Acknowledgement.Valid() || applied.Acknowledgement.Record().Status != identity.LifecycleAcknowledgementApplied {
+				t.Fatal("the drained SAML provider's sso consumer was not applied after its subject retirement", applied.Pending, err)
 			}
 		})
 	}

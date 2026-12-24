@@ -156,3 +156,52 @@ func TestNativeTokenErasureFailsRefreshClosed(t *testing.T) {
 		t.Fatal("a refused refresh changed the tombstone")
 	}
 }
+
+// A grant erased while its refresh is in flight settles instead of retrying:
+// the provider's new tokens are discarded, the receipt records an unknown
+// outcome without a successor, and the tombstone is unchanged.
+func TestNativeTokenErasureRacingInFlightRefreshSettles(t *testing.T) {
+	x := newNativeOAuth2JourneyFixture(t, nativeOAuth2RefreshErasedMode)
+	f := x.start.enable.f
+	installTokenErasureOverGrantLifecycle(t, f, true)
+	login, err := x.completion.SigninCallbackOAuth2(f.ctx, x.request)
+	if err != nil || login.Completion.Outcome != identity.CommitOutcomeCommitted {
+		t.Fatal("establish the real enterprise grant", err)
+	}
+	tenant, callback := string(x.start.config.TenantID), string(login.Completion.Binding.CommandID)
+	before := readProviderTokenRow(t, f, tenant, callback)
+	spec, grant := nativeOAuth2GrantVersion(t, x, login)
+	cookie, err := login.Issuance.Token.Reveal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := identity.NewIdempotencyKey([]byte("refresh-racing-erasure"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := sso.NewRefreshEnterpriseToken(grant, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := ssopg.NewProviderGrantRefreshService(x.completion, ssopg.ProviderGrantRefreshConfig{
+		Session: session.ServiceConfig{Profile: session.StorageStatefulOpaque, Audience: spec.Audience, Clock: clock.System{},
+			MaximumDuration: time.Second, ClockUncertainty: time.Millisecond, LookupKeys: []session.DigestKey{x.lookup}},
+		Providers: []ssopg.ProviderGrantRefreshProvider{{OrganizationID: x.start.profile.OrganizationID, ProviderID: x.start.profile.ProviderID}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Refresh(f.ctx, input, ssopg.ProviderGrantRefreshBrowser{Origin: x.start.config.Origin, Session: authentication.NewBearerCredential(cookie), CSRF: login.CSRF})
+	if err != nil || got.Completion.Outcome != identity.CommitOutcomeCommitted || string(got.ProviderOutcome) != "unknown" || x.refreshes.Load() != 1 {
+		t.Fatal("an in-flight refresh did not settle over the erased grant", got.ProviderOutcome, err)
+	}
+	after := readProviderTokenRow(t, f, tenant, callback)
+	if after.disposition != "erased" || after.ciphertext != nil || !bytes.Equal(after.digest, before.digest) {
+		t.Fatal("the refresh restored or changed the erased tombstone")
+	}
+	var receipts int
+	var successor *string
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*),max(successor_version::text) FROM sso_providers.provider_grant_refresh_receipts WHERE tenant_id=$1`, tenant).Scan(&receipts, &successor); err != nil || receipts != 1 || successor != nil {
+		t.Fatal("the settled refresh receipt was not recorded once without a successor", err)
+	}
+}

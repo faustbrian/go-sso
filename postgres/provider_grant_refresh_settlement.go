@@ -59,14 +59,24 @@ func (p *providerGrantPhase) openRefreshPreparation(ctx context.Context, generat
 // One locked predecessor and its exact acknowledged fence authorize the
 // successor and immutable receipt together. Any receipt error rolls the update
 // back. A non-success outcome cannot write a new generation.
+//
+// A grant crypto-erased while the refresh was in flight (a tombstone of the
+// same original ciphertext) settles without a successor: the provider's new
+// tokens are discarded rather than restoring custody, and a rotated or
+// retained provider answer is recorded as unknown, since no local custody
+// remains to hold or revoke what the provider issued. The disposition
+// columns are read through to_jsonb so hosts without the erasure history
+// keep the original statement.
 const settleProviderGrantRefreshSQL = `WITH original AS MATERIALIZED (
- SELECT v.tenant_id,v.callback_command_id,v.token_version
+ SELECT v.tenant_id,v.callback_command_id,v.token_version,v.token_ciphertext IS NULL AS tombstone
  FROM sso_providers.provider_login_token_sets v
  JOIN sso_providers.provider_grant_fences f
   ON f.tenant_id=v.tenant_id AND f.grant_command_id=v.origin_command_id AND f.token_version=v.token_version
  WHERE v.tenant_id=$1 AND v.user_id=$2 AND v.origin_command_id=$3 AND v.callback_command_id=$4
   AND v.token_version=$5::text::identity.version AND v.origin_operation='identity.sso.oauth-callback'
-  AND sha256(v.token_ciphertext)=$8 AND f.grant_purpose='identity.sso.oauth-callback'
+  AND (sha256(v.token_ciphertext)=$8 OR (v.token_ciphertext IS NULL AND to_jsonb(v)->>'local_disposition'='erased'
+   AND (to_jsonb(v)->>'erasure_ciphertext_digest')::bytea=$8))
+  AND f.grant_purpose='identity.sso.oauth-callback'
   AND f.attempt_command_id=$6 AND f.attempt_purpose='identity.sso.provider-token.refresh'
   AND f.attempt_generation=$7::text::identity.version
  FOR UPDATE OF v FOR SHARE OF f
@@ -76,14 +86,16 @@ const settleProviderGrantRefreshSQL = `WITH original AS MATERIALIZED (
   received_at_seconds=$14, received_at_nanoseconds=$15, access_expires_at_seconds=$16,
   access_expires_at_nanoseconds=$17, token_ciphertext=$18
  FROM original o WHERE v.tenant_id=o.tenant_id AND v.callback_command_id=o.callback_command_id
-  AND v.token_version=o.token_version AND $11::text IS NOT NULL
+  AND v.token_version=o.token_version AND $11::text IS NOT NULL AND NOT o.tombstone
   AND $11::text::identity.version=o.token_version+1
  RETURNING v.tenant_id
 )
 INSERT INTO sso_providers.provider_grant_refresh_receipts
  (tenant_id,user_id,callback_command_id,token_version,attempt_command_id,attempt_generation,intent_digest,outcome,successor_version)
-SELECT o.tenant_id,$2,$3,o.token_version,$6,$7::text::identity.version,$9,$10,$11::text::identity.version
-FROM original o WHERE $11::text IS NULL OR (SELECT count(*) FROM rotated)=1`
+SELECT o.tenant_id,$2,$3,o.token_version,$6,$7::text::identity.version,$9,
+ CASE WHEN o.tombstone AND $10 IN ('rotated','retained') THEN 'unknown' ELSE $10 END,
+ CASE WHEN o.tombstone THEN NULL ELSE $11::text::identity.version END
+FROM original o WHERE $11::text IS NULL OR o.tombstone OR (SELECT count(*) FROM rotated)=1`
 
 func (p *providerGrantPhase) settleRefreshOutcome(ctx context.Context, w kernel.Work, generation uint64, wire []byte) error {
 	prepared, err := p.openRefreshPreparation(ctx, generation, wire)

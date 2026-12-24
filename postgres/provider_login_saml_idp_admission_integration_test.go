@@ -34,16 +34,23 @@ func newNativeSAMLIDPAdmissionFixture(t *testing.T) *nativeSAMLIDPAdmissionFixtu
 	if err != nil || enabled.Completion.Outcome != identity.CommitOutcomeCommitted || !enabled.Provider.Enabled {
 		t.Fatal("enable SAML directly without an SP start or browser", err)
 	}
-	f := &nativeSAMLIDPAdmissionFixture{
-		enable: x,
-		profile: ssopg.StaticSAMLLoginProfile{ProviderID: sso.ProviderID(enabled.Provider.ID),
-			OrganizationID: x.proof.OrganizationID, Domain: x.proof.Domain, TrustedOrigin: "https://sso.example.com",
-			ProviderVersion: enabled.Provider.Version, CredentialGeneration: 1, MappingVersion: enabled.Provider.MappingVersion},
-		routeExpiry: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond),
-	}
+	return newNativeSAMLIDPAdmissionFixtureOn(t, x, ssopg.StaticSAMLLoginProfile{ProviderID: sso.ProviderID(enabled.Provider.ID),
+		OrganizationID: x.proof.OrganizationID, Domain: x.proof.Domain, TrustedOrigin: "https://sso.example.com",
+		ProviderVersion: enabled.Provider.Version, CredentialGeneration: 1, MappingVersion: enabled.Provider.MappingVersion}, nil)
+}
+
+// newNativeSAMLIDPAdmissionFixtureOn admits IdP-initiated responses for an
+// already enabled provider. A nil validate accepts only the activation
+// fixture's default SP signing bundle.
+func newNativeSAMLIDPAdmissionFixtureOn(t *testing.T, x providerEnableFixture, profile ssopg.StaticSAMLLoginProfile,
+	validate func(context.Context, []byte, time.Time) (time.Time, error)) *nativeSAMLIDPAdmissionFixture {
+	t.Helper()
+	f := &nativeSAMLIDPAdmissionFixture{enable: x, profile: profile,
+		routeExpiry: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)}
+	version, provider := profile.ProviderVersion, string(profile.ProviderID)
 	var wire []byte
 	if err := x.f.pool.Raw().QueryRow(x.f.ctx, `SELECT metadata_configuration_envelope FROM sso_providers.providers
- WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, string(x.proof.TenantID), string(x.proof.OrganizationID), enabled.Provider.ID).Scan(&wire); err != nil {
+ WHERE tenant_id=$1 AND organization_id=$2 AND provider_id=$3`, string(x.proof.TenantID), string(x.proof.OrganizationID), provider).Scan(&wire); err != nil {
 		t.Fatal("read the fixture's exact installed IdP trust", err)
 	}
 	sealed, err := envelope.ParseEnvelope(wire)
@@ -51,8 +58,8 @@ func newNativeSAMLIDPAdmissionFixture(t *testing.T) *nativeSAMLIDPAdmissionFixtu
 		t.Fatal(err)
 	}
 	aad, err := envelope.NewContext(map[string]string{"owner": "sso/provider", "tenant": string(x.proof.TenantID),
-		"organization": string(x.proof.OrganizationID), "provider": enabled.Provider.ID, "protocol": "saml",
-		"purpose": "static-configuration", "version": strconv.FormatUint(enabled.Provider.Version, 10)})
+		"organization": string(x.proof.OrganizationID), "provider": provider, "protocol": "saml",
+		"purpose": "static-configuration", "version": strconv.FormatUint(version, 10)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,13 +77,16 @@ func newNativeSAMLIDPAdmissionFixture(t *testing.T) *nativeSAMLIDPAdmissionFixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.router, err = router.WithSAMLRouteValidation(func(ctx context.Context, bundle []byte, at time.Time) (time.Time, error) {
-		if _, bounded := ctx.Deadline(); !bounded || ctx.Err() != nil ||
-			!bytes.Equal(bundle, bytes.Repeat([]byte("fixture-activation-SP-signing/"), 2)) || !at.Before(f.routeExpiry) {
-			return time.Time{}, sso.ErrInvalidInput
+	if validate == nil {
+		validate = func(ctx context.Context, bundle []byte, at time.Time) (time.Time, error) {
+			if _, bounded := ctx.Deadline(); !bounded || ctx.Err() != nil ||
+				!bytes.Equal(bundle, bytes.Repeat([]byte("fixture-activation-SP-signing/"), 2)) || !at.Before(f.routeExpiry) {
+				return time.Time{}, sso.ErrInvalidInput
+			}
+			return f.routeExpiry, nil
 		}
-		return f.routeExpiry, nil
-	})
+	}
+	f.router, err = router.WithSAMLRouteValidation(validate)
 	if err != nil {
 		t.Fatal("select current native SAML route validation", err)
 	}
