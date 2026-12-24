@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `SSOAnonymization.ReadUserAnonymizeSSOCompletion` implements go-identity's
+  `UserAnonymizeSSOCompletionSource`: inside the caller's transaction it
+  returns the authenticated acknowledgement already stored for the exact
+  scope and frozen contract, without signing, erasing or committing.
+
 - Add `ProviderService.EraseDeletedProviderTokens`. For a provider whose
   deletion is admitted, it crypto-erases every retained OIDC and OAuth 2.0
   token set (reason `provider-deleted`, the cascade as source), keeping

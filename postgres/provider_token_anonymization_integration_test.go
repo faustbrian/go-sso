@@ -186,6 +186,17 @@ func TestNativeSSOAnonymizationErasesTokensAndAcknowledgesOnce(t *testing.T) {
 	if err != nil || status.Acknowledgement.Record() != r {
 		t.Fatal("status did not return the original acknowledgement", err)
 	}
+	// The kernel application reads the same stored acknowledgement through
+	// the completion source, inside its own transaction, without signing.
+	tx, err := f.pool.Raw().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := worker.ReadUserAnonymizeSSOCompletion(f.ctx, tx, scope)
+	_ = tx.Rollback(f.ctx)
+	if err != nil || source.Record() != r {
+		t.Fatal("the completion source did not return the original acknowledgement", err)
+	}
 	if _, err := f.pool.Raw().Exec(f.ctx, `DELETE FROM sso_providers.sso_user_anonymize_acknowledgements`); err == nil {
 		t.Fatal("the acknowledgement record was deletable")
 	}

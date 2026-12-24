@@ -325,3 +325,15 @@ func ssoTokenCustodyRetained(ctx context.Context, tx pgx.Tx, scope kernel.UserAn
 	}
 	return retained, nil
 }
+
+// ReadUserAnonymizeSSOCompletion implements the kernel's
+// UserAnonymizeSSOCompletionSource: inside the caller's transaction it
+// returns the authenticated acknowledgement this consumer already stored for
+// the exact scope and frozen contract. It does not sign, erase or commit, and
+// reports pgx.ErrNoRows when none is stored.
+func (s *SSOAnonymization) ReadUserAnonymizeSSOCompletion(ctx context.Context, tx pgx.Tx, scope kernel.UserAnonymizeCascadeScope) (identity.LifecycleAcknowledgementV1, error) {
+	if _, ok := ssoAnonymizationSource(ctx, scope); s == nil || s.pool == nil || tx == nil || !ok {
+		return identity.LifecycleAcknowledgementV1{}, sso.ErrInvalidInput
+	}
+	return s.read(ctx, tx, scope)
+}
