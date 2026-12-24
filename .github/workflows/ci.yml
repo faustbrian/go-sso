@@ -27,6 +27,9 @@ jobs:
         with:
           go-version-file: .go-version
       - run: scripts/check.sh
+      # The integration build needs PostgreSQL to run, not to compile. Vet it
+      # so a type or import break there fails CI instead of staying hidden.
+      - run: TEST_TAGS="integration" scripts/check.sh vet
       - name: Fuzz smoke
         run: |
           go test -run='^$' -fuzz='^FuzzChallengeDigest$' -fuzztime=3s -timeout=60s .
