@@ -208,3 +208,137 @@ func TestNativeProviderDisableHooks(t *testing.T) {
 		t.Fatal("a disable replay ran a hook again", err)
 	}
 }
+
+func providerLifecycleHooks(t *testing.T, hook *providerLifecycleHook) *ssopg.ProviderHooks {
+	t.Helper()
+	hooks, err := ssopg.NewProviderHooks([]identity.Hook{hook}, ssopg.ProviderHooksConfig{Reasons: []identity.PolicyReason{"blocked"}, MaximumDuration: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hooks
+}
+
+func hookedProviderService(t *testing.T, f *orgFixture, config ssopg.ProviderServiceConfig, hook *providerLifecycleHook) *ssopg.ProviderService {
+	t.Helper()
+	config.Hooks = providerLifecycleHooks(t, hook)
+	service, err := ssopg.NewProviderService(f.pool, config, f.auth("org-test-basic", "owner"), "127.0.0.1")
+	if err != nil {
+		t.Fatal("compose hooks-enabled provider administration", err)
+	}
+	return withProviderUpdateOwner(t, service)
+}
+
+// assertProviderHookCommitted requires exactly one Before and one committed
+// After for operation, on the same command.
+func assertProviderHookCommitted(t *testing.T, hook *providerLifecycleHook, operation string, command identity.CommandID) {
+	t.Helper()
+	if len(hook.before) != 1 || len(hook.after) != 1 || hook.before[0].Context.OperationID != operation || hook.after[0].Context.OperationID != operation ||
+		hook.before[0].Context.CommandID != command || hook.after[0].Context.CommandID != command || len(hook.before[0].Fields) != 0 ||
+		hook.after[0].Observation.Outcome != identity.AttemptedCommitOutcomeCommitted {
+		t.Fatal("the hooks-enabled operation did not run Before once and observe its commit", operation, hook.beforeOperations(), hook.afterOperations())
+	}
+}
+
+// Every request-key provider operation constructs and commits with hooks
+// selected: update, register-oauth, register-saml and the browser enable and
+// registration variants each run one Before and observe one commit.
+func TestNativeProviderLifecycleHooksCoverEveryRequestKeyVariant(t *testing.T) {
+	t.Run("update", func(t *testing.T) {
+		f, service, config := newProviderFixture(t)
+		registration := providerRequest(t, "https://hooked-update.example.com", "hooked-update-registration")
+		created, err := service.ProviderRegisterOidc(f.ctx, registration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hook := &providerLifecycleHook{}
+		bound, err := hookedProviderService(t, f, config, hook).ForOrganization(registration.OrganizationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := bound.ProviderUpdate(f.ctx, providerUpdateRequest(t, registration, created.Provider.ID, 1, "hooked-update"))
+		if err != nil || out.Completion.Outcome != identity.CommitOutcomeCommitted {
+			t.Fatal("hooks-enabled update did not commit", err)
+		}
+		assertProviderHookCommitted(t, hook, "identity.sso.provider.update", out.Completion.Binding.CommandID)
+	})
+	t.Run("register-oauth", func(t *testing.T) {
+		f, _, config := newProviderFixture(t)
+		installProviderProtocolHistory(t, f)
+		hook := &providerLifecycleHook{}
+		service, err := hookedProviderService(t, f, config, hook).WithOAuthRegistration()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := service.ProviderRegisterOauth(f.ctx, providerOAuthRegistrationRequest(t, "01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+		if err != nil || out.Completion.Outcome != identity.CommitOutcomeCommitted {
+			t.Fatal("hooks-enabled OAuth registration did not commit", err)
+		}
+		assertProviderHookCommitted(t, hook, "identity.sso.provider.register-oauth", out.Completion.Binding.CommandID)
+	})
+	t.Run("register-saml", func(t *testing.T) {
+		f, _, config := newProviderFixture(t)
+		installProviderProtocolHistory(t, f)
+		installSAMLProviderRegistrationHistory(t, f)
+		hook := &providerLifecycleHook{}
+		service, err := hookedProviderService(t, f, config, hook).WithSAMLRegistration("https://sso.example.com", validateSAMLRegistrationFixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := service.ProviderRegisterSaml(f.ctx, providerSAMLRegistrationRequest(t, "01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+		if err != nil || out.Completion.Outcome != identity.CommitOutcomeCommitted {
+			t.Fatal("hooks-enabled SAML registration did not commit", err)
+		}
+		assertProviderHookCommitted(t, hook, "identity.sso.provider.register-saml", out.Completion.Binding.CommandID)
+	})
+	t.Run("browser-enable", func(t *testing.T) {
+		x, browser := newProviderEnableBrowserFixture(t)
+		hook := &providerLifecycleHook{}
+		config := x.config
+		config.Hooks = providerLifecycleHooks(t, hook)
+		service, err := ssopg.NewProviderEnableBrowserService(x.f.pool, config, browser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := service.ProviderEnable(x.f.ctx, providerEnableBrowserRequest(x))
+		if err != nil || out.Completion.Outcome != identity.CommitOutcomeCommitted {
+			t.Fatal("hooks-enabled browser enable did not commit", err)
+		}
+		assertProviderHookCommitted(t, hook, "identity.sso.provider.enable", out.Completion.Binding.CommandID)
+	})
+	t.Run("browser-registration", func(t *testing.T) {
+		f, config, browser, request := newProviderRegistrationBrowserFixture(t)
+		hook := &providerLifecycleHook{}
+		config.Hooks = providerLifecycleHooks(t, hook)
+		service, err := ssopg.NewProviderRegistrationBrowserService(f.pool, config, browser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := service.ProviderRegisterOidc(f.ctx, request)
+		if err != nil || out.Completion.Outcome != identity.CommitOutcomeCommitted {
+			t.Fatal("hooks-enabled browser registration did not commit", err)
+		}
+		assertProviderHookCommitted(t, hook, "identity.sso.provider.register-oidc", out.Completion.Binding.CommandID)
+	})
+}
+
+// The integrator cannot select kernel hooks on the shared coordinator
+// configuration; only ProviderServiceConfig.Hooks selects them, per operation.
+func TestNativeProviderServiceRejectsIntegratorCoordinatorHooks(t *testing.T) {
+	f, _, config := newProviderFixture(t)
+	runner, err := identity.NewHookRunner([]identity.Hook{&providerLifecycleHook{}}, identity.HookRunnerConfig{MaximumDuration: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*ssopg.ProviderServiceConfig){
+		"runner": func(c *ssopg.ProviderServiceConfig) { c.Coordinator.Hooks = runner },
+		"operations": func(c *ssopg.ProviderServiceConfig) {
+			c.Coordinator.HookOperations = []string{"identity.sso.provider.enable"}
+		},
+	} {
+		selected := config
+		change(&selected)
+		if _, err := ssopg.NewProviderService(f.pool, selected, f.auth("org-test-basic", "owner"), "127.0.0.1"); !errors.Is(err, sso.ErrInvalidInput) {
+			t.Fatal("integrator-selected coordinator hooks were accepted", name, err)
+		}
+	}
+}

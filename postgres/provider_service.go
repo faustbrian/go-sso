@@ -115,6 +115,11 @@ func NewProviderService(pool *database.Pool, c ProviderServiceConfig, a organiza
 	if pool == nil || pool.Raw() == nil || c.Clock == nil || c.MaximumDuration <= 0 || c.MaximumDuration > 5*time.Second || !c.Sessions.Configured() || c.Session.MaximumDuration <= 0 || c.Session.MaximumDuration > time.Minute || c.Profile.Validate() != nil || c.Profile.AuthenticationMethod != "password" || c.Profile.CredentialKind != identity.CredentialPassword || c.Profile.CredentialOwner != "identity/password" || c.Organizations == nil || c.Authorization == nil || !providerID(c.PolicyID) || c.PolicyVersion == 0 || c.Counters == nil || c.Envelope == nil || !providerID(c.KeyReference) || len(c.LookupKeys) == 0 || len(c.LookupKeys) > 4 || !providerID(string(a.TenantID)) || c.Coordinator.QueryPolicy == nil || c.Coordinator.AdmissionPolicy == nil || c.Coordinator.QueryPolicy.PolicyVersion != c.PolicyVersion || c.Coordinator.AdmissionPolicy.PolicyVersion != c.PolicyVersion || c.RequestKeys.Policy.PolicyVersion != c.PolicyVersion {
 		return nil, sso.ErrInvalidInput
 	}
+	// Every provider operation derives its coordinator from Coordinator, so
+	// hooks are selected only through Hooks, per operation.
+	if c.Coordinator.Hooks != nil || len(c.Coordinator.HookOperations) != 0 {
+		return nil, sso.ErrInvalidInput
+	}
 	ip, err := netip.ParseAddr(network)
 	if err != nil || ip.String() != network {
 		return nil, sso.ErrInvalidInput
