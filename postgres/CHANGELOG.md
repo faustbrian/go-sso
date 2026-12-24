@@ -5,10 +5,12 @@
 - Add `ProviderService.EraseDeletedProviderTokens`. For a provider whose
   deletion is admitted, it crypto-erases every retained OIDC and OAuth 2.0
   token set (reason `provider-deleted`, the cascade as source), keeping
-  each row's linkage. It needs current provider-delete authority and the
-  exact pending cascade, erases nothing under a cascade or provider legal
-  hold, and is safe to repeat. It does not acknowledge the SSO deletion
-  consumer.
+  each row's linkage, as one native command
+  (`identity.sso.provider-deletion.erase-tokens`) whose required audit names
+  the administrator. It needs current provider-delete authority and the exact
+  pending cascade, runs nothing under a cascade or provider legal hold, and
+  recovers the original command on repeat. It does not acknowledge the SSO
+  deletion consumer.
 
 - The revocation settlement over an erased grant now reads the tombstone's
   digest as `bytea` instead of comparing its text form, so it no longer
