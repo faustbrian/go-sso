@@ -282,6 +282,7 @@ func providerLoginAdmissionOnClock(t *testing.T, x providerEnableFixture, app cl
 	if err != nil {
 		t.Fatal("construct native login risk policy", err)
 	}
+	wall := func() time.Time { return app.Now().UTC() }
 	counterKey, err := risk.NewCounterDigestKey(1, bytes.Repeat([]byte{0xb1}, 32))
 	if err != nil {
 		t.Fatal("construct native login risk dimension key", err)
@@ -290,11 +291,13 @@ func providerLoginAdmissionOnClock(t *testing.T, x providerEnableFixture, app cl
 		Pool: x.f.pool, Schema: providerLoginRiskSchema, Namespace: "native-sso-login", Policy: policy,
 		Keys: []risk.CounterDigestKey{counterKey}, ReplayKey: bytes.Repeat([]byte{0xb2}, 32),
 		Tenants: []string{string(x.proof.TenantID)}, MaximumRecords: 64, Timeout: time.Second,
+		// The coordinator stamps each counter command's PreparedAt on wall, and
+		// the store refuses one prepared after its own clock, so both read wall.
+		Clock: wall,
 	})
 	if err != nil {
 		t.Fatal("construct native login durable risk counters", err)
 	}
-	wall := func() time.Time { return app.Now().UTC() }
 	coordinator, err := risk.NewCounterCoordinator(risk.CounterCoordinatorConfig{Policy: policy, Store: counters, Clock: wall, Keys: []risk.CounterDigestKey{counterKey}, Timeout: time.Second})
 	if err != nil {
 		t.Fatal("construct native login risk counter coordinator", err)
