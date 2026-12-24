@@ -374,42 +374,35 @@ func TestNativeProviderAdminAdmitsAppStampedSessionAcrossClocks(t *testing.T) {
 }
 
 // TestNativeProviderAdminRefusesAppStampedSessionOutsideItsBounds keeps the
-// tolerance bounded. A session stamped further ahead of database time than
-// identity.MaximumStampLead is refused by every step, and one whose
-// authentication is no longer fresh at database time by every step that
-// requires a fresh session; API registration does not. Each refusal is paired
-// on the same fixture with a session just inside the bound, which the
-// Work-free checkpoint read admits.
+// judging instant at the later of database time and the session's stamps.
+// Each refusal is paired on the same fixture with a session just inside the
+// bound, which the Work-free checkpoint read admits.
+//   - fresh-at-database-time-stale-at-stamp: the database trails by 2s and the
+//     proof is 15m+1s old at the session's stamp, so the session is still
+//     fresh at database time but stale at its latest stamp. Every step that
+//     requires a fresh session refuses; API registration does not.
 func TestNativeProviderAdminRefusesAppStampedSessionOutsideItsBounds(t *testing.T) {
 	x := newProviderEnableFixture(t)
 	for _, c := range []struct {
-		name                 string
-		lag, inside          time.Duration
-		proofAge, insideAge  time.Duration
-		registrationNotFresh bool
-		organizations        clock.Clock
+		name                string
+		app, inside         clock.Clock
+		databaseTrails      bool
+		proofAge, insideAge time.Duration
+		steps               []string
 	}{
-		{name: "stale-at-database-time", lag: 2 * time.Second, inside: 2 * time.Second,
-			proofAge: 15*time.Minute + time.Second, insideAge: 15*time.Minute - 30*time.Second, registrationNotFresh: true},
+		{name: "fresh-at-database-time-stale-at-stamp", app: appClockAhead{lag: 2 * time.Second}, inside: appClockAhead{lag: 2 * time.Second},
+			databaseTrails: true, proofAge: 15*time.Minute + time.Second, insideAge: 15*time.Minute - 30*time.Second,
+			steps: []string{"rotate", "observe", "enable"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			app := appClockAhead{lag: c.lag}
-			organizations := c.organizations
-			if organizations == nil {
-				organizations = app
-			}
-			requireDatabaseClockSide(t, x.f, app, true)
-			got := runAppStampedAdmin(t, x, appStampedRun{app: app, organizations: organizations, proofAge: c.proofAge}, c.name)
-			for _, step := range appStampedAdminSteps {
-				if step == "register" && c.registrationNotFresh {
-					continue
-				}
+			requireDatabaseClockSide(t, x.f, c.app, c.databaseTrails)
+			got := runAppStampedAdmin(t, x, appStampedRun{app: c.app, organizations: c.app, proofAge: c.proofAge}, c.name)
+			for _, step := range c.steps {
 				if !errors.Is(got[step], sso.ErrForbidden) {
 					t.Errorf("%s admitted a session outside its bounds: %v", step, got[step])
 				}
 			}
-			inside := appClockAhead{lag: c.inside}
-			control := newAppStampedAdmin(t, x, appStampedRun{app: inside, organizations: inside, proofAge: c.insideAge}, c.name+"-inside")
+			control := newAppStampedAdmin(t, x, appStampedRun{app: c.inside, organizations: c.inside, proofAge: c.insideAge}, c.name+"-inside")
 			if _, err := control.enable.ObserveProviderCredentialCheckpoint(x.f.ctx, x.request.ProviderID, x.request.ExpectedVersion); err != nil {
 				t.Errorf("a session just inside the bound was refused: %v", err)
 			}
