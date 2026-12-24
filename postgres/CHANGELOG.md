@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Breaking: the native browser domain challenge and verification require an
+  explicit proof `Method`. `DomainChallengeBrowserConfig.HTTPSEngine` admits
+  the HTTPS well-known method: the challenge is bound to its method, verify
+  conflicts on a different method before observing, and HTTPS is refused
+  without the engine. The DNS owner-length bound applies to DNS only.
+
 - Pin go-identity/postgres at 7ed1c23b, which adds
   `Coordinator.TerminalReplayError`. No behaviour change here.
 

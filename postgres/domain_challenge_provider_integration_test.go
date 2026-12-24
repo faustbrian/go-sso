@@ -157,7 +157,7 @@ func TestDomainProviderBoundRegistrationVerificationAndEnablement(t *testing.T) 
 		return service
 	}
 	service := selectNative(registered.Provider.ID)
-	issued, err := service.ChallengeDomain(f.ctx, ssopg.DomainChallengeBrowserRequest{ProviderID: registered.Provider.ID, ProviderVersion: 1, ClaimID: "native-provider", Domain: registration.Domains[0], OwnershipVersion: 3, ClaimVersion: 1})
+	issued, err := service.ChallengeDomain(f.ctx, ssopg.DomainChallengeBrowserRequest{ProviderID: registered.Provider.ID, ProviderVersion: 1, ClaimID: "native-provider", Domain: registration.Domains[0], OwnershipVersion: 3, ClaimVersion: 1, Method: sso.DomainProofDNS})
 	if err != nil || issued.Completion.Outcome != identity.CommitOutcomeCommitted || issued.Publication.ProviderID != registered.Provider.ID || issued.Publication.ProviderVersion != 1 || issued.Publication.Generation != 1 {
 		t.Fatal("actual pending provider did not bind native challenge", err)
 	}
@@ -169,7 +169,7 @@ func TestDomainProviderBoundRegistrationVerificationAndEnablement(t *testing.T) 
 		}
 		return key
 	}
-	request := ssopg.DomainVerificationBrowserRequest{ProviderID: registered.Provider.ID, ProviderVersion: 1, ClaimID: "native-provider", Domain: registration.Domains[0], OwnershipVersion: 3, ClaimVersion: 1, Generation: 1, Key: key("provider-domain-original-verify")}
+	request := ssopg.DomainVerificationBrowserRequest{ProviderID: registered.Provider.ID, ProviderVersion: 1, ClaimID: "native-provider", Domain: registration.Domains[0], OwnershipVersion: 3, ClaimVersion: 1, Generation: 1, Method: sso.DomainProofDNS, Key: key("provider-domain-original-verify")}
 	zone.publish(issued.Publication.Owner, "golib-sso="+strings.Repeat("0", 64))
 	wrong := request
 	wrong.Key = key("provider-domain-wrong-publication")

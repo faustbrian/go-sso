@@ -29,8 +29,9 @@ type DomainChallengeAuthorization interface {
 }
 
 // DomainChallengeBrowserConfig selects initial DNS issuance and keyed native
-// verification only. The original cookie/CSRF and network are trusted transport
-// input. Organizations must select the same primary native owners; no external
+// verification, and HTTPS well-known issuance only when HTTPSEngine is set.
+// The original cookie/CSRF and network are trusted transport input.
+// Organizations must select the same primary native owners; no external
 // observer, proof, issuer, key or authority is accepted from a request. Borrowed
 // owners and retained crypto keys must outlive calls and original recovery.
 type DomainChallengeBrowserConfig struct {
@@ -45,12 +46,16 @@ type DomainChallengeBrowserConfig struct {
 	Issuer                  capabilitypg.IssuerConfig
 	Preparation             capabilitypg.IssuancePreparationConfig
 	Engine                  sso.DomainProofEngine
-	Observation             sso.DomainObservationRateConfig
-	ObservationKey          [32]byte
-	ChallengeTTL            time.Duration
+	// HTTPSEngine, when set, admits the HTTPS well-known proof method; without
+	// it HTTPS challenges and verifications are refused.
+	HTTPSEngine    sso.DomainProofEngine
+	Observation    sso.DomainObservationRateConfig
+	ObservationKey [32]byte
+	ChallengeTTL   time.Duration
 }
 
-// DomainChallengeBrowserService explicitly composes the initial DNS profile.
+// DomainChallengeBrowserService explicitly composes the initial DNS profile,
+// and the HTTPS well-known profile when its engine is configured.
 // It has no retained per-request state or background work. Each call reads
 // current browser/organization authority and builds its own native owner.
 type DomainChallengeBrowserService struct {
@@ -145,7 +150,8 @@ type DomainChallengeBrowserResult = sso.NativeDomainChallengeResult
 // authenticate as committed. Unknown/denied outcomes contain no publication.
 func (s *DomainChallengeBrowserService) ChallengeDomain(ctx context.Context, r DomainChallengeBrowserRequest) (DomainChallengeBrowserResult, error) {
 	var out DomainChallengeBrowserResult
-	if s == nil || s.provider == nil || s.store == nil || ctx == nil || !validDomainBrowserClaim(r.ClaimID, r.Domain, r.OwnershipVersion, r.ClaimVersion) || r.ProviderID != s.config.ProviderID || r.ProviderVersion == 0 || r.ProviderVersion == math.MaxUint64 {
+	method, ok := s.domainBrowserMethod(r.Method)
+	if s == nil || s.provider == nil || s.store == nil || ctx == nil || !ok || !validDomainBrowserClaim(r.ClaimID, r.Domain, r.OwnershipVersion, r.ClaimVersion, r.Method) || r.ProviderID != s.config.ProviderID || r.ProviderVersion == 0 || r.ProviderVersion == math.MaxUint64 {
 		return out, sso.ErrInvalidInput
 	}
 	bounded, cancel := context.WithTimeout(ctx, s.provider.config.MaximumDuration)
@@ -169,7 +175,7 @@ func (s *DomainChallengeBrowserService) ChallengeDomain(ctx context.Context, r D
 	if err != nil {
 		return out, err
 	}
-	intent := kernel.SSODomainChallengeIntent{OrganizationID: s.config.OrganizationID, ClaimID: r.ClaimID, Domain: r.Domain, OwnershipVersion: r.OwnershipVersion, ClaimVersion: r.ClaimVersion, Method: "dns", Generation: 1, ProviderID: r.ProviderID, ProviderVersion: r.ProviderVersion}
+	intent := kernel.SSODomainChallengeIntent{OrganizationID: s.config.OrganizationID, ClaimID: r.ClaimID, Domain: r.Domain, OwnershipVersion: r.OwnershipVersion, ClaimVersion: r.ClaimVersion, Method: method, Generation: 1, ProviderID: r.ProviderID, ProviderVersion: r.ProviderVersion}
 	issuer, err := newAdmittedDomainChallengeIssuer(bounded, s.provider, s.store, s.crypto, intent, view.DomainClaim, s.config.ChallengeTTL, admission)
 	if err != nil {
 		return out, err
@@ -187,22 +193,32 @@ func (s *DomainChallengeBrowserService) ChallengeDomain(ctx context.Context, r D
 	if err != nil || !proof.Matches(selected) || selected.CommandID != out.Completion.Binding.CommandID {
 		return out, sso.ErrUnavailable
 	}
-	out.Publication = DomainChallengePublication{ClaimID: r.ClaimID, Domain: r.Domain, Owner: "_golib-sso." + r.Domain + ".", Value: "golib-sso=" + hex.EncodeToString(selected.Digest[:]), OwnershipVersion: r.OwnershipVersion, ClaimVersion: r.ClaimVersion, Generation: 1, IssuedAt: selected.IssuedAt, ExpiresAt: selected.ExpiresAt, ProviderID: r.ProviderID, ProviderVersion: r.ProviderVersion}
+	if selected.Intent.Method != method {
+		return out, sso.ErrUnavailable
+	}
+	owner := "_golib-sso." + r.Domain + "."
+	if r.Method == sso.DomainProofHTTPS {
+		owner = "https://" + r.Domain + "/.well-known/golib-sso"
+	}
+	out.Publication = DomainChallengePublication{ClaimID: r.ClaimID, Domain: r.Domain, Owner: owner, Value: "golib-sso=" + hex.EncodeToString(selected.Digest[:]), OwnershipVersion: r.OwnershipVersion, ClaimVersion: r.ClaimVersion, Generation: 1, IssuedAt: selected.IssuedAt, ExpiresAt: selected.ExpiresAt, ProviderID: r.ProviderID, ProviderVersion: r.ProviderVersion, Method: r.Method}
 	return out, nil
 }
 
 // DomainVerificationBrowserRequest binds one initial selected generation to an
 // original client key. Identical retries recover the original proof outcome;
-// changing any semantic field conflicts and never repeats DNS observation.
+// changing any semantic field, the method included, conflicts and never
+// repeats the observation.
 type DomainVerificationBrowserRequest = sso.NativeDomainVerificationRequest
 
 // VerifyDomain uses the existing Organization keyed operation and proof writer.
-// Only a missing-key preparation observes DNS and authenticates original native
-// issuance. Historical retries only recover, including after challenge expiry.
+// Only a missing-key preparation observes, by the original challenge's method
+// (DNS or HTTPS), and authenticates the original native issuance. Historical
+// retries only recover, including after challenge expiry.
 // A committed proof is returned only after its original Work consumes the grant.
 func (s *DomainChallengeBrowserService) VerifyDomain(ctx context.Context, r DomainVerificationBrowserRequest) (organization.DomainEvidenceResult, error) {
 	var out organization.DomainEvidenceResult
-	if s == nil || s.provider == nil || s.store == nil || ctx == nil || !validDomainBrowserClaim(r.ClaimID, r.Domain, r.OwnershipVersion, r.ClaimVersion) || r.ProviderID != s.config.ProviderID || r.ProviderVersion == 0 || r.ProviderVersion == math.MaxUint64 || r.Generation != 1 || r.Key == (identity.IdempotencyKey{}) {
+	_, ok := s.domainBrowserMethod(r.Method)
+	if s == nil || s.provider == nil || s.store == nil || ctx == nil || !ok || !validDomainBrowserClaim(r.ClaimID, r.Domain, r.OwnershipVersion, r.ClaimVersion, r.Method) || r.ProviderID != s.config.ProviderID || r.ProviderVersion == 0 || r.ProviderVersion == math.MaxUint64 || r.Generation != 1 || r.Key == (identity.IdempotencyKey{}) {
 		return out, sso.ErrInvalidInput
 	}
 	bounded, cancel := context.WithTimeout(ctx, s.provider.config.MaximumDuration)
@@ -215,18 +231,42 @@ func (s *DomainChallengeBrowserService) VerifyDomain(ctx context.Context, r Doma
 	if err != nil {
 		return out, err
 	}
+	// The method is part of the original challenge. A key reused with another
+	// method conflicts here, before a historical key could replay its proof.
+	if selected.Intent.Method != domainBrowserMethodName(r.Method) {
+		return out, sso.ErrConflict
+	}
 	issuer := &domainChallengeIssuer{store: s.store, service: s.provider, crypto: s.crypto}
 	if err := issuer.configureNativeDomainCoordinator(); err != nil {
 		return out, err
 	}
-	source := &nativeDomainKeyedSource{nativeDomainProofSource: &nativeDomainProofSource{issuer: issuer, selected: selected, admission: admission, engine: s.config.Engine, rate: s.config.Observation, network: s.config.Network}, expected: r}
+	engine := s.config.Engine
+	if r.Method == sso.DomainProofHTTPS {
+		engine = s.config.HTTPSEngine
+	}
+	source := &nativeDomainKeyedSource{nativeDomainProofSource: &nativeDomainProofSource{issuer: issuer, selected: selected, admission: admission, engine: engine, rate: s.config.Observation, network: s.config.Network}, expected: r}
 	return s.config.Organizations.ApplySSODomainEvidence(bounded, organizationpg.SSODomainEvidenceOperationRequest{Authentication: s.provider.authentication, OrganizationID: organization.ID(s.config.OrganizationID), ClaimID: organization.ID(r.ClaimID), Domain: r.Domain, OwnershipVersion: r.OwnershipVersion, ClaimVersion: r.ClaimVersion, Generation: r.Generation, Key: r.Key, ProviderID: r.ProviderID, ProviderVersion: r.ProviderVersion}, s.config.Network, source, s.config.ObservationKey)
 }
 
-func validDomainBrowserClaim(claim, domain string, ownership, version uint64) bool {
+// domainBrowserMethod maps the requested proof method to its stored name. The
+// HTTPS well-known method is admitted only with a configured HTTPS engine.
+func (s *DomainChallengeBrowserService) domainBrowserMethod(method sso.DomainProofMethod) (string, bool) {
+	switch {
+	case s == nil:
+		return "", false
+	case method == sso.DomainProofDNS:
+		return "dns", true
+	case method == sso.DomainProofHTTPS && s.config.HTTPSEngine != nil:
+		return "https", true
+	default:
+		return "", false
+	}
+}
+
+func validDomainBrowserClaim(claim, domain string, ownership, version uint64, method sso.DomainProofMethod) bool {
 	// Match ChallengeDomain and IssuedDomainProofSpec before the initial slot
 	// can commit: a longer DNS owner could never produce a valid native proof.
-	if len("_golib-sso."+domain+".") > 254 {
+	if method == sso.DomainProofDNS && len("_golib-sso."+domain+".") > 254 {
 		return false
 	}
 	canonical, err := organization.CanonicalDomain(domain)
@@ -240,7 +280,7 @@ type nativeDomainKeyedSource struct {
 
 func (s *nativeDomainKeyedSource) ObserveDomain(ctx context.Context, claim organization.DomainClaim) (organization.DomainObservation, error) {
 	selected, r := s.selected, s.expected
-	if selected.Intent.ClaimID != r.ClaimID || selected.Intent.Domain != r.Domain || selected.Intent.OwnershipVersion != r.OwnershipVersion || selected.Intent.ClaimVersion != r.ClaimVersion || selected.Intent.Generation != r.Generation || selected.Intent.ProviderID != r.ProviderID || selected.Intent.ProviderVersion != r.ProviderVersion || selected.Intent.Method != "dns" {
+	if selected.Intent.ClaimID != r.ClaimID || selected.Intent.Domain != r.Domain || selected.Intent.OwnershipVersion != r.OwnershipVersion || selected.Intent.ClaimVersion != r.ClaimVersion || selected.Intent.Generation != r.Generation || selected.Intent.ProviderID != r.ProviderID || selected.Intent.ProviderVersion != r.ProviderVersion || selected.Intent.Method != domainBrowserMethodName(r.Method) {
 		return organization.DomainObservation{}, organization.ErrConflict
 	}
 	proof, err := s.issuer.coordinator.ObserveSSODomainChallengeIssuance(ctx, selected, s.issuer)
@@ -253,4 +293,14 @@ func (s *nativeDomainKeyedSource) ObserveDomain(ctx context.Context, claim organ
 	}
 	s.issuer.provider = provider
 	return s.nativeDomainProofSource.ObserveDomain(ctx, claim)
+}
+
+func domainBrowserMethodName(method sso.DomainProofMethod) string {
+	if method == sso.DomainProofHTTPS {
+		return "https"
+	}
+	if method == sso.DomainProofDNS {
+		return "dns"
+	}
+	return ""
 }
