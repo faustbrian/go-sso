@@ -381,6 +381,9 @@ func TestNativeProviderAdminAdmitsAppStampedSessionAcrossClocks(t *testing.T) {
 //     proof is 15m+1s old at the session's stamp, so the session is still
 //     fresh at database time but stale at its latest stamp. Every step that
 //     requires a fresh session refuses; API registration does not.
+//   - stale-at-database-time-database-leads: the database leads by 2s and the
+//     proof is 15m-1s old on the application clock, so the session is fresh on
+//     that clock but stale at database time. The checkpoint read refuses it.
 func TestNativeProviderAdminRefusesAppStampedSessionOutsideItsBounds(t *testing.T) {
 	x := newProviderEnableFixture(t)
 	for _, c := range []struct {
@@ -393,6 +396,9 @@ func TestNativeProviderAdminRefusesAppStampedSessionOutsideItsBounds(t *testing.
 		{name: "fresh-at-database-time-stale-at-stamp", app: appClockAhead{lag: 2 * time.Second}, inside: appClockAhead{lag: 2 * time.Second},
 			databaseTrails: true, proofAge: 15*time.Minute + time.Second, insideAge: 15*time.Minute - 30*time.Second,
 			steps: []string{"rotate", "observe", "enable"}},
+		{name: "stale-at-database-time-database-leads", app: appClockTrailing{lag: 2 * time.Second}, inside: appClockTrailing{lag: 2 * time.Second},
+			proofAge: 15*time.Minute - time.Second, insideAge: 15*time.Minute - 30*time.Second,
+			steps: []string{"observe"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			requireDatabaseClockSide(t, x.f, c.app, c.databaseTrails)
