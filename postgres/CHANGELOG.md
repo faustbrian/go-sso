@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Pin go-identity/postgres at 7ed1c23b, which adds
+  `Coordinator.TerminalReplayError`. No behaviour change here.
+
 - SAML registration, native and browser, accepts a submitted IdP metadata
   document. It is imported with its own digest and declared entity, validated
   by the selected SAML validator like explicit fields, and its SHA-256 is pinned
