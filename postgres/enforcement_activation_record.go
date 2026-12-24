@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	organization "github.com/faustbrian/go-organization"
+	"slices"
 	"strconv"
 
 	identity "github.com/faustbrian/go-identity"
@@ -63,7 +64,7 @@ func validEnforcementActivationPredecessor(version uint64) bool {
 	return version > 0 && version < ^uint64(0)-1
 }
 
-func stageEnforcementActivation(ctx context.Context, w kernel.Work, binding identity.CommandBinding, lifecycle kernel.LifecyclePlan, owner enforcementRecoveryOwner, domain string) error {
+func stageEnforcementActivation(ctx context.Context, w kernel.Work, binding identity.CommandBinding, lifecycle kernel.LifecyclePlan, owner enforcementRecoveryOwner, domains []string) error {
 	if binding.UserID != owner.user || !validEnforcementActivationPredecessor(lifecycle.BeforeVersion) ||
 		enforcementAdminUpdate.ValidateRecordVersions(lifecycle.BeforeVersion, lifecycle.AfterVersion) != nil {
 		return identity.ForbiddenError{}
@@ -77,16 +78,21 @@ func stageEnforcementActivation(ctx context.Context, w kernel.Work, binding iden
 	if count != 1 {
 		return identity.ConflictError{}
 	}
-	if canonical, err := organization.CanonicalDomain(domain); err != nil || canonical != domain {
+	if len(domains) == 0 || len(domains) > maximumEnforcementDomains || !slices.IsSorted(domains) {
 		return identity.ForbiddenError{}
 	}
-	inserted, err := w.Exec(ctx, insertEnforcementPolicyDomainSQL, string(binding.TenantID), binding.RecordID,
-		strconv.FormatUint(lifecycle.AfterVersion, 10), domain)
-	if err != nil {
-		return err
-	}
-	if inserted != 1 {
-		return identity.UnavailableError{}
+	for _, domain := range domains {
+		if canonical, err := organization.CanonicalDomain(domain); err != nil || canonical != domain {
+			return identity.ForbiddenError{}
+		}
+		inserted, err := w.Exec(ctx, insertEnforcementPolicyDomainSQL, string(binding.TenantID), binding.RecordID,
+			strconv.FormatUint(lifecycle.AfterVersion, 10), domain)
+		if err != nil {
+			return err
+		}
+		if inserted != 1 {
+			return identity.UnavailableError{}
+		}
 	}
 	return nil
 }
@@ -116,12 +122,12 @@ func readEnforcementPolicyDomains(ctx context.Context, w kernel.Work, tenant ide
 	return domains, nil
 }
 
-func requireEnforcementActivationRecord(ctx context.Context, w kernel.Work, binding identity.CommandBinding, version uint64, owner enforcementRecoveryOwner, domain string) error {
+func requireEnforcementActivationRecord(ctx context.Context, w kernel.Work, binding identity.CommandBinding, version uint64, owner enforcementRecoveryOwner, expected []string) error {
 	domains, err := readEnforcementPolicyDomains(ctx, w, binding.TenantID, binding.RecordID, version)
 	if err != nil {
 		return err
 	}
-	if len(domains) != 1 || domains[0] != domain {
+	if !slices.Equal(domains, expected) {
 		return identity.UnavailableError{}
 	}
 	rows, err := w.Query(ctx, checkEnforcementActivationSQL, string(binding.TenantID), binding.RecordID,

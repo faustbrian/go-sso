@@ -179,24 +179,100 @@ func (r *ProviderRouter) route(ctx context.Context, request sso.DomainRouteReque
 	if target == "" {
 		target = preferred
 	}
-	stored, err := r.readRouteCandidates(ctx, proof, target)
+	stored, err := r.readRouteCandidates(ctx, proof.TenantID, proof.OrganizationID, target)
 	if err != nil {
 		return sso.DomainRoute{}, err
 	}
-	newRoute := sso.NewDomainRoute
-	switch protocol {
-	case providerProtocolOAuth2:
-		newRoute = sso.NewOAuth2DomainRoute
-	case providerProtocolSAML:
-		newRoute = sso.NewSAMLDomainRoute
+	candidates, err := r.decodeRouteCandidates(ctx, stored, proof.TenantID, proof.OrganizationID, protocol)
+	if err != nil {
+		return sso.DomainRoute{}, err
 	}
-	choices := make([]sso.DomainRoute, 0, len(stored))
+	return r.selectRoute(ctx, request, protocol, proof, preferred, started, deadline, candidates)
+}
+
+// routeOIDCDomains routes several domains of one organization the way Route
+// routes each, with no explicit provider, but reads and decrypts the
+// organization's provider window once for all of them: each enabled
+// candidate's enablement proof is decrypted once, not once per domain. A
+// domain whose proof belongs to another organization is refused.
+func (r *ProviderRouter) routeOIDCDomains(ctx context.Context, tenant identity.TenantID, org organization.ID, domains []string) ([]sso.DomainRoute, error) {
+	if r == nil || r.pool == nil || ctx == nil || len(domains) == 0 {
+		return nil, sso.ErrInvalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, min(r.config.MaximumDuration, r.config.Lifetime))
+	defer cancel()
+	started := r.config.Clock.Now().UTC().Truncate(time.Microsecond)
+	var candidates []routeCandidate
+	loaded := false
+	routes := make([]sso.DomainRoute, 0, len(domains))
+	for _, domain := range domains {
+		request, err := sso.NewDomainRouteRequest(tenant, domain, "")
+		if err != nil {
+			return nil, err
+		}
+		lookup, err := request.Bindings()
+		if err != nil {
+			return nil, sso.ErrInvalidInput
+		}
+		proof, err := r.organizations.ResolveDomainProof(ctx, lookup.TenantID, lookup.Domain)
+		if err != nil {
+			return nil, providerError(ctx, err)
+		}
+		if proof.TenantID != lookup.TenantID || proof.OrganizationID != org || proof.Domain != lookup.Domain || proof.Revoked ||
+			started.Before(proof.ObservedAt) || !started.Before(proof.ExpiresAt) {
+			return nil, sso.ErrForbidden
+		}
+		deadline := started.Add(r.config.Lifetime).UTC().Truncate(time.Microsecond)
+		if proof.ExpiresAt.Before(deadline) {
+			deadline = proof.ExpiresAt
+		}
+		preferred := r.defaults[providerRouteScope{proof.TenantID, proof.OrganizationID, proof.Domain}]
+		if preferred != "" {
+			// A configured default is Route's exact read of that provider.
+			route, err := r.route(ctx, request, providerProtocolOIDC)
+			if err != nil {
+				return nil, err
+			}
+			routes = append(routes, route)
+			continue
+		}
+		if !loaded {
+			stored, err := r.readRouteCandidates(ctx, tenant, org, "")
+			if err != nil {
+				return nil, err
+			}
+			if candidates, err = r.decodeRouteCandidates(ctx, stored, tenant, org, providerProtocolOIDC); err != nil {
+				return nil, err
+			}
+			loaded = true
+		}
+		route, err := r.selectRoute(ctx, request, providerProtocolOIDC, proof, "", started, deadline, candidates)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, route)
+	}
+	return routes, nil
+}
+
+// routeCandidate is one enabled provider row of the selected protocol with
+// its enablement proof decrypted and authenticated once.
+type routeCandidate struct {
+	row                 routeProviderRecord
+	version, generation uint64
+	proof               organization.DomainProof
+}
+
+// decodeRouteCandidates keeps the enabled rows of protocol and decrypts each
+// one's enablement proof once.
+func (r *ProviderRouter) decodeRouteCandidates(ctx context.Context, stored []routeProviderRecord, tenant identity.TenantID, org organization.ID, protocol string) ([]routeCandidate, error) {
+	candidates := make([]routeCandidate, 0, len(stored))
 	for _, candidate := range stored {
 		if r.protocolRegistry {
 			switch candidate.protocol {
 			case providerProtocolOIDC, providerProtocolOAuth2, providerProtocolSAML:
 			default:
-				return sso.DomainRoute{}, sso.ErrUnavailable
+				return nil, sso.ErrUnavailable
 			}
 			if candidate.protocol != protocol {
 				continue
@@ -205,13 +281,38 @@ func (r *ProviderRouter) route(ctx context.Context, request sso.DomainRouteReque
 		if !candidate.enabled {
 			continue
 		}
-		b, err := r.routeBinding(ctx, candidate, proof, protocol)
+		decoded, err := r.decodeRouteCandidate(ctx, candidate, tenant, org, protocol)
 		if err != nil {
-			return sso.DomainRoute{}, err
+			return nil, err
 		}
-		if b.ProviderID == "" {
+		candidates = append(candidates, decoded)
+	}
+	return candidates, nil
+}
+
+// selectRoute selects among decoded candidates for one resolved domain proof,
+// then authenticates the selected provider's current credential and rereads
+// the proof. A candidate enabled for another domain's proof is not eligible:
+// a provider routes only the one domain its enablement proof binds.
+func (r *ProviderRouter) selectRoute(ctx context.Context, request sso.DomainRouteRequest, protocol string, proof organization.DomainProof,
+	preferred sso.ProviderID, started, deadline time.Time, candidates []routeCandidate,
+) (sso.DomainRoute, error) {
+	newRoute := sso.NewDomainRoute
+	switch protocol {
+	case providerProtocolOAuth2:
+		newRoute = sso.NewOAuth2DomainRoute
+	case providerProtocolSAML:
+		newRoute = sso.NewSAMLDomainRoute
+	}
+	choices := make([]sso.DomainRoute, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.proof != proof {
+			// An enabled row for a different or retired proof isn't eligible for
+			// this domain, even if it belongs to the same current organization.
 			continue
 		}
+		b := sso.DomainRouteBinding{ProviderID: sso.ProviderID(candidate.row.id), ProviderVersion: candidate.version, CredentialGeneration: candidate.generation,
+			Proof: sso.DomainProofCheckpoint{Key: organization.DomainProofKey(proof), ProofVersion: proof.ProofVersion}}
 		b.PolicyVersion, b.ObservedAt, b.ValidUntil = r.config.PolicyVersion, started, deadline
 		choice, err := newRoute(b)
 		if err != nil {
@@ -278,7 +379,7 @@ type routeProviderRecord struct {
 	proof                   []byte
 }
 
-func (r *ProviderRouter) readRouteCandidates(ctx context.Context, proof organization.DomainProof, target sso.ProviderID) ([]routeProviderRecord, error) {
+func (r *ProviderRouter) readRouteCandidates(ctx context.Context, tenant identity.TenantID, org organization.ID, target sso.ProviderID) ([]routeProviderRecord, error) {
 	if target != "" {
 		var row routeProviderRecord
 		query := routeExactProviderSQL
@@ -287,7 +388,7 @@ func (r *ProviderRouter) readRouteCandidates(ctx context.Context, proof organiza
 			query = routeExactProtocolProviderSQL
 			destinations = append(destinations, &row.protocol)
 		}
-		if err := r.pool.Raw().QueryRow(ctx, query, string(proof.TenantID), string(proof.OrganizationID), string(target)).Scan(destinations...); err != nil {
+		if err := r.pool.Raw().QueryRow(ctx, query, string(tenant), string(org), string(target)).Scan(destinations...); err != nil {
 			return nil, providerError(ctx, err)
 		}
 		return []routeProviderRecord{row}, nil
@@ -296,7 +397,7 @@ func (r *ProviderRouter) readRouteCandidates(ctx context.Context, proof organiza
 	if r.protocolRegistry {
 		query = routeProtocolProviderWindowSQL
 	}
-	rows, err := r.pool.Raw().Query(ctx, query, string(proof.TenantID), string(proof.OrganizationID), int32(r.config.MaximumProviders+1))
+	rows, err := r.pool.Raw().Query(ctx, query, string(tenant), string(org), int32(r.config.MaximumProviders+1))
 	if err != nil {
 		return nil, providerError(ctx, err)
 	}
@@ -322,39 +423,36 @@ func (r *ProviderRouter) readRouteCandidates(ctx context.Context, proof organiza
 	return result, nil
 }
 
-func (r *ProviderRouter) routeBinding(ctx context.Context, row routeProviderRecord, proof organization.DomainProof, protocol string) (sso.DomainRouteBinding, error) {
+// decodeRouteCandidate decrypts and authenticates one enabled row's
+// enablement proof, which must belong to the routed organization.
+func (r *ProviderRouter) decodeRouteCandidate(ctx context.Context, row routeProviderRecord, tenant identity.TenantID, org organization.ID, protocol string) (routeCandidate, error) {
 	version, versionErr := strconv.ParseUint(row.version, 10, 64)
 	generation, generationErr := strconv.ParseUint(row.generation, 10, 64)
 	if versionErr != nil || generationErr != nil || version == 0 || generation == 0 || !providerID(row.id) || len(row.proof) == 0 || len(row.proof) > providerEnableProofMaximumBytes {
-		return sso.DomainRouteBinding{}, sso.ErrUnavailable
+		return routeCandidate{}, sso.ErrUnavailable
 	}
-	aad, err := providerProofContext(protocol, string(proof.TenantID), string(proof.OrganizationID), row.id, version)
+	aad, err := providerProofContext(protocol, string(tenant), string(org), row.id, version)
 	if err != nil {
-		return sso.DomainRouteBinding{}, sso.ErrUnavailable
+		return routeCandidate{}, sso.ErrUnavailable
 	}
 	sealed, err := envelope.ParseEnvelope(row.proof)
 	if err != nil {
-		return sso.DomainRouteBinding{}, sso.ErrUnavailable
+		return routeCandidate{}, sso.ErrUnavailable
 	}
 	plain, err := r.config.Envelope.Decrypt(ctx, envelope.DecryptRequest{Envelope: sealed, Context: aad})
 	defer clear(plain)
 	if err != nil || len(plain) == 0 || len(plain) > 4096 {
-		return sso.DomainRouteBinding{}, providerError(ctx, sso.ErrUnavailable)
+		return routeCandidate{}, providerError(ctx, sso.ErrUnavailable)
 	}
 	var stored organization.DomainProof
 	if json.Unmarshal(plain, &stored) != nil {
-		return sso.DomainRouteBinding{}, sso.ErrUnavailable
+		return routeCandidate{}, sso.ErrUnavailable
 	}
 	canonical, err := json.Marshal(stored)
-	if err != nil || !bytes.Equal(canonical, plain) || stored.TenantID != proof.TenantID || stored.OrganizationID != proof.OrganizationID {
-		return sso.DomainRouteBinding{}, sso.ErrUnavailable
+	if err != nil || !bytes.Equal(canonical, plain) || stored.TenantID != tenant || stored.OrganizationID != org {
+		return routeCandidate{}, sso.ErrUnavailable
 	}
-	if stored != proof {
-		// An enabled row for a different or retired proof isn't eligible for
-		// this domain, even if it belongs to the same current organization.
-		return sso.DomainRouteBinding{}, nil
-	}
-	return sso.DomainRouteBinding{ProviderID: sso.ProviderID(row.id), ProviderVersion: version, CredentialGeneration: generation, Proof: sso.DomainProofCheckpoint{Key: organization.DomainProofKey(proof), ProofVersion: proof.ProofVersion}}, nil
+	return routeCandidate{row: row, version: version, generation: generation, proof: stored}, nil
 }
 
 const routeCurrentCredentialWhere = ` FROM sso_providers.providers p JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id) WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3 AND p.metadata_version=$4::numeric AND p.enabled AND p.enablement_credential_generation=$5::numeric AND c.generation=p.enablement_credential_generation`

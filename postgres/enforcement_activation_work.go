@@ -17,18 +17,19 @@ const enforcementActivationEvent = "identity.sso.enforcement.updated.v1"
 // enforcementActivationPhase owns the disabled-to-required mutation. The
 // coordinator owns its transaction, audit, lifecycle result and journal.
 type enforcementActivationPhase struct {
-	command     identity.Command
-	lifecycle   kernel.LifecyclePlan
-	admin       *EnforcementAdminAdmissionService
-	admission   EnforcementAdminAdmission
-	csrf        session.CSRFToken
-	provider    sso.ProviderID
-	route       enforcementProviderReadiness
+	command   identity.Command
+	lifecycle kernel.LifecyclePlan
+	admin     *EnforcementAdminAdmissionService
+	admission EnforcementAdminAdmission
+	csrf      session.CSRFToken
+	// routes are the observed provider routes in canonical domain order, one
+	// per domain bound in the command intent.
+	routes      []enforcementActivationRoute
 	recovery    enforcementRecoveryReadiness
 	recoverable enforcementRecoveryOwner
-	// domain is the routed verified domain bound in the command intent; it is
+	// domains are the routed verified domains, sorted and unique; they are
 	// recorded as the successor revision's enforcement domain set.
-	domain string
+	domains []string
 }
 
 func (*enforcementActivationPhase) Descriptor() kernel.ContributorDescriptor {
@@ -55,7 +56,7 @@ func (p *enforcementActivationPhase) ApplyFeature(ctx context.Context, w kernel.
 	if err != nil {
 		return identity.FeatureReceipt{}, err
 	}
-	if err := stageEnforcementActivation(ctx, w, binding, p.lifecycle, p.recoverable, p.domain); err != nil {
+	if err := stageEnforcementActivation(ctx, w, binding, p.lifecycle, p.recoverable, p.domains); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	if err := p.requireUsableSuccessor(ctx, w, binding); err != nil {
@@ -82,8 +83,27 @@ func (p *enforcementActivationPhase) requireActivationAuthority(ctx context.Cont
 	if err := p.recovery.require(ctx, w, p, command, p.admission, p.csrf); err != nil {
 		return identity.CommandBinding{}, err
 	}
-	if err := p.route.require(ctx, w, p, command, p.provider); err != nil {
+	// Lockout safety: every declared domain must keep a working sign-in path
+	// through its route's provider, so each route is checked on its own. The
+	// first route locks the organization authority that fences every domain
+	// proof; each later route must have observed that same authority.
+	if len(p.routes) == 0 {
+		return identity.CommandBinding{}, identity.ForbiddenError{}
+	}
+	first := p.routes[0]
+	if err := first.readiness.require(ctx, w, p, command, first.provider); err != nil {
 		return identity.CommandBinding{}, err
+	}
+	for _, route := range p.routes[1:] {
+		if !sameEnforcementAuthority(first, route) {
+			return identity.CommandBinding{}, identity.ForbiddenError{}
+		}
+		if err := route.readiness.requireAuthorityBinding(w, p); err != nil {
+			return identity.CommandBinding{}, err
+		}
+		if err := route.readiness.requireSigninRoute(ctx, w, p, route.provider); err != nil {
+			return identity.CommandBinding{}, err
+		}
 	}
 	binding, _, lifecycle, err := w.FeatureScope(p)
 	if err != nil || lifecycle != p.lifecycle || binding.UserID != p.recoverable.user {
@@ -93,7 +113,7 @@ func (p *enforcementActivationPhase) requireActivationAuthority(ctx context.Cont
 }
 
 func (p *enforcementActivationPhase) requireUsableSuccessor(ctx context.Context, w kernel.Work, binding identity.CommandBinding) error {
-	if err := requireEnforcementActivationRecord(ctx, w, binding, p.lifecycle.AfterVersion, p.recoverable, p.domain); err != nil {
+	if err := requireEnforcementActivationRecord(ctx, w, binding, p.lifecycle.AfterVersion, p.recoverable, p.domains); err != nil {
 		return err
 	}
 	// Test the original authenticated owner's independent password/TOTP path
@@ -106,12 +126,23 @@ func (p *enforcementActivationPhase) requireUsableSuccessor(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	route, err := p.route.authority.route.Bindings()
-	if err != nil || p.route.owner == nil ||
-		!enforcementActivationTimely(p.admission.state, p.recovery.issue.state, p.route.owner.config.Clock, route, p.route.authority.organization, now) {
+	if len(p.routes) == 0 {
 		return identity.ForbiddenError{}
 	}
+	for _, route := range p.routes {
+		if route.readiness.owner == nil || !enforcementActivationTimely(p.admission.state, p.recovery.issue.state,
+			route.readiness.owner.config.Clock, route.selected, route.readiness.authority.organization, now) {
+			return identity.ForbiddenError{}
+		}
+	}
 	return nil
+}
+
+// sameEnforcementAuthority reports whether a later route observed exactly the
+// organization authority the first route locked, which fences its domain proof.
+func sameEnforcementAuthority(first, later enforcementActivationRoute) bool {
+	a, b := first.readiness.authority.organization, later.readiness.authority.organization
+	return a.TenantID == b.TenantID && a.OrganizationID == b.OrganizationID && a.Version == b.Version && a.CredentialVersion == b.CredentialVersion
 }
 
 // No external participant is invoked. The policy row and the coordinator

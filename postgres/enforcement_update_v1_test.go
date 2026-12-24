@@ -31,10 +31,17 @@ func v1TestExclusion(t *testing.T, owner enforcementRecoveryOwner, version uint6
 func TestEnforcementV1DeclaredSetsMustEqualDerivedSets(t *testing.T) {
 	owner := v1TestOwner(t)
 	exact := enforcementV1Declaration{selected: true, domains: []string{"example.com"}, exclusions: []sso.RecoveryExclusion{v1TestExclusion(t, owner, 8)}}
-	if err := exact.requireActivation("tenant", "organization", 8, owner, "example.com"); err != nil {
+	if err := exact.requireActivation("tenant", "organization", 8, owner, []string{"example.com"}); err != nil {
 		t.Fatal("exact declaration refused", err)
 	}
-	if err := (enforcementV1Declaration{}).requireActivation("tenant", "organization", 8, owner, "example.com"); err != nil {
+	several := enforcementV1Declaration{selected: true, domains: []string{"a.example", "b.example"}, exclusions: exact.exclusions}
+	if err := several.requireActivation("tenant", "organization", 8, owner, []string{"b.example", "a.example"}); err != nil {
+		t.Fatal("exact multi-domain declaration refused", err)
+	}
+	if err := several.requireActivation("tenant", "organization", 8, owner, []string{"a.example"}); !errors.Is(err, sso.ConflictError{}) {
+		t.Fatal("a declared domain without a route was accepted", err)
+	}
+	if err := (enforcementV1Declaration{}).requireActivation("tenant", "organization", 8, owner, []string{"example.com"}); err != nil {
 		t.Fatal("native profile declared nothing but was refused", err)
 	}
 	other := owner
@@ -49,7 +56,7 @@ func TestEnforcementV1DeclaredSetsMustEqualDerivedSets(t *testing.T) {
 	}
 	var first error
 	for name, d := range mismatches {
-		err := d.requireActivation("tenant", "organization", 8, owner, "example.com")
+		err := d.requireActivation("tenant", "organization", 8, owner, []string{"example.com"})
 		if !errors.Is(err, sso.ConflictError{}) {
 			t.Fatalf("%s: got %v, want conflict", name, err)
 		}

@@ -34,6 +34,26 @@ func (r *ProviderRouter) observeProviderLoginAuthority(ctx context.Context, rout
 	if err != nil {
 		return providerLoginAuthority{}, providerError(ctx, err)
 	}
+	return r.providerLoginAuthorityAfter(ctx, route, owner)
+}
+
+// providerLoginAuthorityAfter rereads the route's proof under an organization
+// authority observed before that read. Several routes may share one
+// observation as long as it precedes every one of their proof reads.
+func (r *ProviderRouter) providerLoginAuthorityAfter(ctx context.Context, route sso.DomainRoute, owner organization.CredentialAuthorityObservation) (providerLoginAuthority, error) {
+	if r == nil || r.organizations == nil || ctx == nil {
+		return providerLoginAuthority{}, sso.ErrInvalidInput
+	}
+	selected, err := route.Bindings()
+	if err != nil || !r.config.Clock.Now().Before(selected.ValidUntil) {
+		return providerLoginAuthority{}, sso.ErrForbidden
+	}
+	key := selected.Proof.Key
+	if owner.TenantID != key.TenantID || owner.OrganizationID != key.OrganizationID {
+		return providerLoginAuthority{}, sso.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.config.MaximumDuration)
+	defer cancel()
 	proof, err := r.organizations.GetDomainProof(ctx, key)
 	if err != nil {
 		return providerLoginAuthority{}, providerError(ctx, err)

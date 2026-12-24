@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"maps"
 	"strconv"
@@ -12,6 +14,7 @@ import (
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
+	organization "github.com/faustbrian/go-organization"
 	database "github.com/faustbrian/go-postgres"
 	"github.com/faustbrian/go-sso"
 	lifecyclepg "github.com/faustbrian/go-transactional-outbox/postgres/identity"
@@ -115,12 +118,49 @@ func (s *EnforcementActivationService) Activate(ctx context.Context, request Enf
 
 // activateNative is Activate before its error is mapped onto the v1 variant.
 func (s *EnforcementActivationService) activateNative(ctx context.Context, request EnforcementActivationRequest) (EnforcementActivationResult, error) {
-	return s.activate(ctx, request, string(request.CommandID), enforcementV1Declaration{})
+	targets, err := nativeEnforcementTargets(request.Domain, request.Provider)
+	if err != nil {
+		return EnforcementActivationResult{}, err
+	}
+	return s.activate(ctx, request, targets, string(request.CommandID), enforcementV1Declaration{})
 }
 
-func (s *EnforcementActivationService) activate(ctx context.Context, request EnforcementActivationRequest, correlation string, declared enforcementV1Declaration) (EnforcementActivationResult, error) {
+// nativeEnforcementTargets is the native profile's single target: an explicit
+// provider and its domain in canonical form, as route requests compare it.
+func nativeEnforcementTargets(domain string, provider sso.ProviderID) ([]enforcementActivationTarget, error) {
+	canonical, err := organization.CanonicalDomain(domain)
+	if err != nil || provider == "" {
+		return nil, sso.ErrInvalidInput
+	}
+	return []enforcementActivationTarget{{domain: canonical, provider: provider}}, nil
+}
+
+// maximumEnforcementDomains is the v1 VerifiedDomains bound, which is also
+// the recorded set's bound.
+const maximumEnforcementDomains = 128
+
+// enforcementActivationTarget is one canonical verified domain and, for the
+// native profile, the explicit provider it must route to. The v1 profile
+// leaves the provider empty: each domain takes its deterministic route.
+type enforcementActivationTarget struct {
+	domain   string
+	provider sso.ProviderID
+}
+
+// enforcementActivationRoute is one observed target: its readiness and the
+// exact route binding bound into the command intent.
+type enforcementActivationRoute struct {
+	provider  sso.ProviderID
+	readiness enforcementProviderReadiness
+	selected  sso.DomainRouteBinding
+}
+
+// activate uses only the request's authentication, command and expected
+// version; targets name the domains and providers.
+func (s *EnforcementActivationService) activate(ctx context.Context, request EnforcementActivationRequest, targets []enforcementActivationTarget, correlation string, declared enforcementV1Declaration) (EnforcementActivationResult, error) {
 	var out EnforcementActivationResult
-	if ctx == nil || s == nil || s.admin == nil || !validEnforcementActivationPredecessor(request.ExpectedVersion) || request.Provider == "" || !providerID(correlation) {
+	if ctx == nil || s == nil || s.admin == nil || !validEnforcementActivationPredecessor(request.ExpectedVersion) || !providerID(correlation) ||
+		len(targets) == 0 || len(targets) > maximumEnforcementDomains {
 		return out, sso.ErrInvalidInput
 	}
 	if _, err := identity.ParseCommandID(string(request.CommandID)); err != nil {
@@ -137,7 +177,7 @@ func (s *EnforcementActivationService) activate(ctx context.Context, request Enf
 		return out, err
 	}
 	tenant, org := request.Authentication.TenantID, request.Authentication.OrganizationID
-	route, err := s.provider.observeEnforcementProvider(ctx, tenant, org, request.Domain, request.Provider)
+	routes, domains, err := s.provider.observeEnforcementRoutes(ctx, tenant, org, targets)
 	if err != nil {
 		return out, err
 	}
@@ -149,11 +189,7 @@ func (s *EnforcementActivationService) activate(ctx context.Context, request Enf
 	if err != nil {
 		return out, sso.ErrForbidden
 	}
-	selected, err := route.authority.route.Bindings()
-	if err != nil {
-		return out, sso.ErrForbidden
-	}
-	if err := declared.requireActivation(tenant, org, request.ExpectedVersion+1, owner, selected.Proof.Key.Domain); err != nil {
+	if err := declared.requireActivation(tenant, org, request.ExpectedVersion+1, owner, domains); err != nil {
 		return out, err
 	}
 	b := identity.CommandBinding{CommandID: request.CommandID, TenantID: tenant, UserID: owner.user,
@@ -161,13 +197,8 @@ func (s *EnforcementActivationService) activate(ctx context.Context, request Enf
 		OperationID: enforcementAdminUpdate.OperationID, SchemaID: enforcementAdminUpdate.SchemaID, SchemaVersion: enforcementAdminUpdate.SchemaVersion,
 		PolicyID: s.policyID, PolicyVersion: uint64(s.admin.policy), CorrelationID: correlation}
 	fields := append(owner.fields(b.RecordID),
-		identity.FeatureField{Name: "sso.enforcement.mode", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "required"}},
-		identity.FeatureField{Name: "sso.enforcement.provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(selected.ProviderID)}},
-		identity.FeatureField{Name: "sso.enforcement.domain", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: selected.Proof.Key.Domain}},
-		identity.FeatureField{Name: "sso.enforcement.provider-version", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.ProviderVersion}},
-		identity.FeatureField{Name: "sso.enforcement.domain-version", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.Proof.ProofVersion}},
-		identity.FeatureField{Name: "sso.enforcement.credential-generation", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.CredentialGeneration}},
-	)
+		identity.FeatureField{Name: "sso.enforcement.mode", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: "required"}})
+	fields = append(fields, enforcementRouteFields(routes)...)
 	fields, err = declared.bind(fields)
 	if err != nil {
 		return out, err
@@ -177,7 +208,7 @@ func (s *EnforcementActivationService) activate(ctx context.Context, request Enf
 		return out, providerError(ctx, err)
 	}
 	phase := &enforcementActivationPhase{command: command, admin: s.admin, admission: a, csrf: request.Authentication.CSRF,
-		provider: request.Provider, route: route, recovery: recovery, recoverable: owner, domain: selected.Proof.Key.Domain,
+		routes: routes, recovery: recovery, recoverable: owner, domains: domains,
 		lifecycle: kernel.LifecyclePlan{EventType: enforcementActivationEvent, BeforeVersion: request.ExpectedVersion, AfterVersion: request.ExpectedVersion + 1}}
 	receipt, err := s.commitActivation(ctx, b, phase)
 	out.Receipt = receipt
@@ -193,6 +224,37 @@ func (s *EnforcementActivationService) activate(ctx context.Context, request Enf
 		return out, sso.ErrUnavailable
 	}
 	return EnforcementActivationResult{Policy: policy, Receipt: receipt}, nil
+}
+
+// enforcementRouteFields binds the routes into the command intent. One route
+// keeps its original named fields, so commands journaled before multi-domain
+// activation still match. Several routes exceed the intent's field budget, so
+// they bind their count and a digest of every route's domain, provider,
+// provider version, domain-proof version and credential generation.
+func enforcementRouteFields(routes []enforcementActivationRoute) []identity.FeatureField {
+	if len(routes) == 1 {
+		selected := routes[0].selected
+		return []identity.FeatureField{
+			{Name: "sso.enforcement.provider", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: string(selected.ProviderID)}},
+			{Name: "sso.enforcement.domain", Value: identity.FeatureValue{Kind: identity.FeatureText, Text: selected.Proof.Key.Domain}},
+			{Name: "sso.enforcement.provider-version", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.ProviderVersion}},
+			{Name: "sso.enforcement.domain-version", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.Proof.ProofVersion}},
+			{Name: "sso.enforcement.credential-generation", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: selected.CredentialGeneration}},
+		}
+	}
+	h := sha256.New()
+	for _, route := range routes {
+		selected := route.selected
+		for _, part := range []string{selected.Proof.Key.Domain, string(selected.ProviderID)} {
+			_ = binary.Write(h, binary.BigEndian, uint32(len(part)))
+			_, _ = h.Write([]byte(part))
+		}
+		_ = binary.Write(h, binary.BigEndian, [3]uint64{selected.ProviderVersion, selected.Proof.ProofVersion, selected.CredentialGeneration})
+	}
+	return []identity.FeatureField{
+		{Name: "sso.enforcement.route-count", Value: identity.FeatureValue{Kind: identity.FeatureUint64, Uint64: uint64(len(routes))}},
+		{Name: "sso.enforcement.routes", Value: identity.FeatureValue{Kind: identity.FeatureBytes, Bytes: h.Sum(nil)}},
+	}
 }
 
 func (s *EnforcementActivationService) coordinator(phase *enforcementActivationPhase) (*kernel.Coordinator, *kernel.ContributorRegistry, error) {

@@ -38,9 +38,9 @@ type enforcementV1Declaration struct {
 }
 
 // requireActivation compares the declared sets with what activation derives:
-// exactly the routed domain and exactly the activating administrator's
-// recovery exclusion for the successor revision.
-func (d enforcementV1Declaration) requireActivation(tenant identity.TenantID, org organization.ID, successor uint64, owner enforcementRecoveryOwner, domain string) error {
+// exactly the routed domain set, in any order, and exactly the activating
+// administrator's recovery exclusion for the successor revision.
+func (d enforcementV1Declaration) requireActivation(tenant identity.TenantID, org organization.ID, successor uint64, owner enforcementRecoveryOwner, domains []string) error {
 	if !d.selected {
 		return nil
 	}
@@ -50,7 +50,7 @@ func (d enforcementV1Declaration) requireActivation(tenant identity.TenantID, or
 	if err != nil {
 		return sso.ErrUnavailable
 	}
-	if !sso.SameEnforcementDomains(d.domains, []string{domain}) || !sso.SameRecoveryExclusions(d.exclusions, []sso.RecoveryExclusion{derived}) {
+	if !sso.SameEnforcementDomains(d.domains, domains) || !sso.SameRecoveryExclusions(d.exclusions, []sso.RecoveryExclusion{derived}) {
 		return sso.ConflictError{}
 	}
 	return nil
@@ -85,9 +85,18 @@ func (d enforcementV1Declaration) bind(fields []identity.FeatureField) ([]identi
 // request, whose organization must equal the request's; admission runs before
 // any domain routing, so an unauthorized caller learns nothing about routes.
 //
-// Required mode routes the single declared domain to its provider with the
-// existing deterministic domain routing; more than one domain is an
-// unsupported profile and returns ErrInvalidInput. Disabled mode compares the
+// Required mode routes each declared domain once, with the existing
+// deterministic domain routing, under one organization authority observed
+// before the routes, each to the provider enabled for that domain: a provider
+// routes only the domain its enablement proof binds, so two declared domains
+// never share a provider.
+// Capacity: 1..128 domains need as many enabled providers, and the router
+// reads at most MaximumProviders (at most 128) provider rows per organization,
+// disabled rows included; more rows than that refuse the activation.
+// Every route must be a current OIDC route of this organization for exactly
+// its domain. Inside Work each route is checked on its own for a working
+// sign-in path (lockout safety), so one unusable route refuses the whole
+// activation. Disabled mode compares the
 // declared domains with the current revision's recorded set under the policy
 // row lock. Every declared-set mismatch, a stale revision and the same
 // CommandID with another key or intent return the same ConflictError, which
@@ -116,9 +125,6 @@ func (s *EnforcementUpdateKeyedService) enforcementUpdateNative(ctx context.Cont
 	required := r.Mode.Name() == "required"
 	declared := enforcementV1Declaration{selected: true, key: r.IdempotencyKey,
 		domains: slices.Sorted(slices.Values(r.VerifiedDomains)), exclusions: slices.Clone(r.RecoveryExclusions)}
-	if required && len(declared.domains) != 1 {
-		return out, sso.ErrInvalidInput
-	}
 	admin := s.deactivation.admin
 	if required {
 		admin = s.activation.admin
@@ -147,13 +153,13 @@ func (s *EnforcementUpdateKeyedService) enforcementUpdateNative(ctx context.Cont
 	}
 	var receipt identity.CommandResult
 	if required {
-		route, routeErr := s.routeEnforcementDomain(ctx, auth, declared.domains[0])
-		if routeErr != nil {
-			return out, enforcementV1Error(routeErr)
+		targets := make([]enforcementActivationTarget, 0, len(declared.domains))
+		for _, domain := range declared.domains {
+			targets = append(targets, enforcementActivationTarget{domain: domain})
 		}
 		var result EnforcementActivationResult
 		result, err = s.activation.activate(ctx, EnforcementActivationRequest{Authentication: auth, CommandID: r.CommandID,
-			ExpectedVersion: r.ExpectedVersion, Domain: declared.domains[0], Provider: route}, correlation, declared)
+			ExpectedVersion: r.ExpectedVersion}, targets, correlation, declared)
 		receipt = result.Receipt
 	} else {
 		var result EnforcementDeactivationResult
@@ -295,22 +301,6 @@ func (s *EnforcementUpdateKeyedService) replayEnforcementUpdate(ctx context.Cont
 		return receipt, nil
 	}
 	return s.recoverEnforcementUpdate(ctx, auth, admission, providerRecovery(receipt.Binding), required)
-}
-
-func (s *EnforcementUpdateKeyedService) routeEnforcementDomain(ctx context.Context, auth EnforcementAdminRequest, domain string) (sso.ProviderID, error) {
-	request, err := sso.NewDomainRouteRequest(auth.TenantID, domain, "")
-	if err != nil {
-		return "", sso.ErrInvalidInput
-	}
-	route, err := s.activation.provider.Route(ctx, request)
-	if err != nil {
-		return "", err
-	}
-	selected, err := route.Bindings()
-	if err != nil || selected.Proof.Key.OrganizationID != auth.OrganizationID || selected.Proof.Key.Domain != domain {
-		return "", sso.ErrForbidden
-	}
-	return selected.ProviderID, nil
 }
 
 // enforcementV1Result projects only a committed receipt of this exact

@@ -206,7 +206,11 @@ func (s *EnforcementUpdateKeyedService) updateNative(ctx context.Context, r Enfo
 	if owner.candidate == original {
 		if required {
 			var result EnforcementActivationResult
-			result, err = s.activation.activate(ctx, EnforcementActivationRequest{Authentication: r.Authentication, CommandID: original.CommandID, ExpectedVersion: r.ExpectedVersion, Domain: r.Domain, Provider: r.Provider}, original.CorrelationID, enforcementV1Declaration{})
+			var targets []enforcementActivationTarget
+			if targets, err = nativeEnforcementTargets(r.Domain, r.Provider); err == nil {
+				result, err = s.activation.activate(ctx, EnforcementActivationRequest{Authentication: r.Authentication, CommandID: original.CommandID, ExpectedVersion: r.ExpectedVersion},
+					targets, original.CorrelationID, enforcementV1Declaration{})
+			}
 			out.Receipt = result.Receipt
 		} else {
 			var result EnforcementDeactivationResult

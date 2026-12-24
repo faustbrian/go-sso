@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- `EnforcementUpdateKeyedService.EnforcementUpdate` in required mode accepts
+  1..128 verified domains, as v1 requires, instead of refusing more than one.
+  Each domain is routed once through the deterministic domain routing, under
+  one organization authority observed before the routes, to the provider
+  enabled for that domain. Inside the activation transaction every route is
+  checked on its own for a working sign-in path (an active provider with its
+  current credential before the route's deadline), and the whole set is
+  recorded for the new revision, so one unusable route refuses the activation.
+  A single-domain activation keeps its original command intent; several
+  domains bind their count and a route digest. `EnforcementActivationService.
+  Activate` canonicalizes its domain before routing, as before.
+  A provider is enabled with exactly one domain's proof and routes only that
+  domain, so enforcing N domains needs N enabled providers; two enforced
+  domains never share a provider. The many-domain routing reads the
+  organization's providers once and decrypts each enablement proof once, so
+  128 domains cost about 256 decrypts (each route also authenticates its
+  credential) rather than one provider window per domain.
+  Capacity: the 1..128 bound is reachable only with one enabled provider per
+  domain, and the router reads at most `MaximumProviders` (at most 128)
+  provider rows per organization, disabled rows included; an organization
+  with more rows than that cannot route and refuses the activation.
+
 - Every native v1 entry point (provider enable, disable, delete, get, list,
   update and register, credentials rotation and SAML metadata refresh,
   break-glass issue and consume, enforcement update, activation and
@@ -105,9 +127,8 @@
   mode now carries the current domain in `Domain`. A mismatch is a conflict.
 - Add `EnforcementUpdateKeyedService.EnforcementUpdate`, the v1
   `identity.sso.enforcement.update` operation keyed by `CommandID`, with the
-  idempotency key bound into the intent. Required mode routes its single
-  declared domain to a provider; more than one domain is refused as an
-  unsupported profile. Declared domains and recovery exclusions must equal
+  idempotency key bound into the intent. Required mode routes every declared
+  domain to its provider (see the multi-domain entry above). Declared domains and recovery exclusions must equal
   the derived sets; every mismatch is the same `ConflictError`.
 - `EnforcementUpdateKeyedResult` is again a native struct, no longer an alias
   of the root result; it still redacts and refuses serialization.
