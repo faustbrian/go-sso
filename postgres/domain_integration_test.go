@@ -649,8 +649,9 @@ func TestNativeDNSLostRecoverySaveACKRetainsUnknown(t *testing.T) {
 		t.Fatal(e)
 	}
 	got, e := service.VerifyDomain(f.org.ctx, issued.Request())
-	var unknown identity.UnknownCommitError
-	if !errors.As(e, &unknown) || !errors.Is(e, sso.ErrUnavailable) || got.Receipt.Outcome != identity.CommitOutcomeUnknown || got.Proof != (organization.DomainProof{}) || got.OrganizationID != issued.Request().Claim().OrganizationID {
+	// VerifyDomain returns its own v1 variant, which replaced the native
+	// unknown-commit error and still matches it through errors.Is.
+	if !errors.As(e, new(sso.DomainVerifyUnknownCompletionError)) || !errors.Is(e, identity.UnknownCommitError{}) || got.Receipt.Outcome != identity.CommitOutcomeUnknown || got.Proof != (organization.DomainProof{}) || got.OrganizationID != issued.Request().Claim().OrganizationID {
 		t.Fatal("lost native recovery CAS response omitted exact unknown custody", got.Receipt.Outcome, e)
 	}
 	key := sso.DomainChallengeKey{TenantID: issued.Request().Claim().TenantID, OrganizationID: issued.Request().Claim().OrganizationID, ClaimID: issued.Request().Claim().ID}

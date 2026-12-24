@@ -38,7 +38,9 @@ func TestNativeSAMLSigninStartQueryScale(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(f.ctx)
-			if _, err := tx.Exec(f.ctx, `SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='1s'`); err != nil {
+			// The rollback-only fill is fixture setup, not a measured
+			// statement; a 2-vCPU hosted runner needs about 20s for it.
+			if _, err := tx.Exec(f.ctx, `SET LOCAL statement_timeout='60s'; SET LOCAL lock_timeout='1s'`); err != nil {
 				t.Fatal(err)
 			}
 			if scale == "hot" {
@@ -71,7 +73,7 @@ FROM sso_providers.login_transactions l CROSS JOIN generate_series(1,1024) n WHE
 					}
 				}
 			}
-			if _, err := tx.Exec(f.ctx, `ANALYZE sso_providers.providers; ANALYZE sso_providers.credentials; ANALYZE sso_providers.login_transactions`); err != nil {
+			if _, err := tx.Exec(f.ctx, `ANALYZE sso_providers.providers; ANALYZE sso_providers.credentials; ANALYZE sso_providers.login_transactions; SET LOCAL statement_timeout='10s'`); err != nil {
 				t.Fatal(err)
 			}
 			var providers, hot, history, active int

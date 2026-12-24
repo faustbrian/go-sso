@@ -65,7 +65,9 @@ func TestNativeOAuth2SigninStartQueryScale(t *testing.T) {
 	}
 	defer tx.Rollback(f.ctx)
 	for _, sql := range []string{
-		`SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='1s'`,
+		// The rollback-only fill is fixture setup, not a measured statement;
+		// a 2-vCPU hosted runner needs about 20s for it.
+		`SET LOCAL statement_timeout='60s'; SET LOCAL lock_timeout='1s'`,
 		`INSERT INTO sso_providers.providers(tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains,protocol)
 SELECT CASE WHEN n<=10000 THEN tenant_id ELSE 'oauth-cost-'||(n%1000)::text END,CASE WHEN n<=10000 THEN organization_id ELSE 'oauth-cost-org-'||(n%100)::text END,
 'oauth-cost-'||n::text,decode(md5(n::text)||md5('issuer-'||n::text),'hex'),configuration_envelope,mapping_version,pending_domains,CASE WHEN n%2=0 THEN 'oidc' ELSE 'oauth2' END
@@ -78,7 +80,7 @@ FROM sso_providers.providers p CROSS JOIN sso_providers.login_transactions l WHE
 		`INSERT INTO sso_providers.login_transactions(tenant_id,organization_id,provider_id,provider_version,credential_generation,mapping_version,start_command_id,callback_command_id,protocol,state_key_version,state_digest,pkce_key_version,pkce_commitment,binding_envelope,verifier_envelope,issued_at,expires_at)
 SELECT l.tenant_id,l.organization_id,l.provider_id,l.provider_version,l.credential_generation,l.mapping_version,'cost-active-start-'||n::text,'cost-active-callback-'||n::text,l.protocol,l.state_key_version,decode(md5('active-a-'||n::text)||md5('active-b-'||n::text),'hex'),l.pkce_key_version,l.pkce_commitment,l.binding_envelope,l.verifier_envelope,l.issued_at,l.expires_at
 FROM sso_providers.login_transactions l CROSS JOIN generate_series(1,1024) n WHERE l.start_command_id=$1`,
-		`ANALYZE sso_providers.providers; ANALYZE sso_providers.credentials; ANALYZE sso_providers.login_transactions`,
+		`ANALYZE sso_providers.providers; ANALYZE sso_providers.credentials; ANALYZE sso_providers.login_transactions; SET LOCAL statement_timeout='10s'`,
 	} {
 		args := []any(nil)
 		if strings.Contains(sql, "l.start_command_id=$1") {
