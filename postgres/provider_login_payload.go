@@ -314,10 +314,10 @@ func (i providerLoginMemberIntent) validate(binding identity.CommandBinding, iss
 	}
 	// The grant's second-aligned time can precede a real session issued earlier
 	// in the same second. Check the authenticated original consent instant.
-	// Only a password session reaches here, stamped on an application clock.
-	// Exact Lifetime at the consent instant is right only when the same host's
-	// clock stamped both; skew between application hosts is not handled here.
-	lifetime, err := original.Lifetime(i.ConsentedAt)
+	// The consent instant is database time, while the password session is
+	// stamped on the application clock that issued it, so the session is
+	// judged across clocks.
+	lifetime, err := original.LifetimeAcross(i.ConsentedAt)
 	if err != nil || !lifetime.Fresh || expiresAt.After(lifetime.ExpiresAt) {
 		return identity.ForbiddenError{}
 	}

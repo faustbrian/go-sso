@@ -143,13 +143,10 @@ func (c *ProviderLinkConfig) possesses(bearer authentication.BearerCredential, o
 	if err != nil {
 		return false
 	}
-	// This runs before the session's kind is checked. Only password sessions,
-	// stamped on an application clock, can complete a link
-	// (OriginalSessionAdmission with the password profile, and the payload),
-	// so a database-stamped session refused here is refused there anyway.
-	// Exact Lifetime is right only when this host's clock stamped the
-	// session; skew between application hosts is not handled here.
-	life, err := original.Lifetime(now)
+	// Callers pass database time or the router clock, while a password
+	// session is stamped on the application clock that issued it, so the
+	// session is judged across clocks.
+	life, err := original.LifetimeAcross(now)
 	if err != nil || !life.Fresh {
 		return false
 	}

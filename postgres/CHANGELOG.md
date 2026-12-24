@@ -72,6 +72,9 @@
   further ahead is still refused. Requires a go-identity with
   `LifetimeAcross` and the matching `RequireSession`, and a go-organization
   whose credential authority check inside Work judges across clocks too.
+  Account linking judges the member's password session the same way, both
+  when it starts and when it checks the link payload's consent instant, so a
+  just-issued session is no longer refused while the database trails.
 
 - Enforcement administrator admission accepts a password and TOTP session,
   and its factor's verification time, stamped on database time up to
