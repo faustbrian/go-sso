@@ -4,18 +4,22 @@ package postgres_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	migrations "github.com/faustbrian/go-migrations/v3"
+	database "github.com/faustbrian/go-postgres"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
+	"github.com/jackc/pgx/v5"
 )
 
 func installSSOAnonymizationHistory(t *testing.T, f *orgFixture) {
@@ -224,5 +228,68 @@ func TestNativeSSOAnonymizationNotApplicableWithoutTokenSchema(t *testing.T) {
 	}
 	if _, err := applied.Status(f.ctx, scope); err == nil {
 		t.Fatal("an applied reader accepted a not_applicable acknowledgement")
+	}
+}
+
+// A role that cannot use an existing sso_providers schema cannot see whether
+// token custody is retained, so not_applicable fails closed instead of
+// reading the host as one without SSO.
+func TestNativeSSOAnonymizationNotApplicableFailsClosedWithoutSchemaUsage(t *testing.T) {
+	f, _, _ := newProviderFixtureForTenant(t, "org-test-basic", false)
+	installSSOAnonymizationHistory(t, f)
+	if err := applyProviderMigration(t, f, ssopg.UserAnonymizeSSOAcknowledgementMigrationSource{Schema: "identity", Version: 2104}); err != nil {
+		t.Fatal(err)
+	}
+	var user string
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT user_id FROM identity.users WHERE tenant_id='org-test-basic' ORDER BY user_id LIMIT 1`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	scope := seedSSOAnonymizationAdmission(t, f, "org-test-basic", identity.UserID(user))
+	suffix, err := identity.NewSubjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := "sso_na_probe_" + strings.ToLower(strings.ReplaceAll(string(suffix), "-", "_"))
+	quoted := pgx.Identifier{role}.Sanitize()
+	for _, statement := range []string{
+		`CREATE ROLE ` + quoted + ` LOGIN`,
+		// Every schema but sso_providers, so only the SSO custody check fails.
+		`DO $$DECLARE n text; BEGIN FOR n IN SELECT nspname FROM pg_catalog.pg_namespace
+ WHERE nspname NOT LIKE 'pg\_%' AND nspname NOT IN ('information_schema','sso_providers') LOOP
+ EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', n, '` + role + `');
+ EXECUTE format('GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA %I TO %I', n, '` + role + `');
+ END LOOP; END $$`,
+	} {
+		if _, err := f.pool.Raw().Exec(f.ctx, statement); err != nil {
+			t.Fatal("provision the probe role", err)
+		}
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_, _ = f.pool.Raw().Exec(cleanup, `REASSIGN OWNED BY `+quoted+` TO CURRENT_USER`)
+		_, _ = f.pool.Raw().Exec(cleanup, `DROP OWNED BY `+quoted)
+		_, _ = f.pool.Raw().Exec(cleanup, `DROP ROLE `+quoted)
+	})
+	limited, err := database.New(f.ctx, database.Config{DSN: f.dsn, MaxConns: 2, Configure: func(config *database.PoolConfig) error {
+		config.ConnConfig.Database, config.ConnConfig.User = f.database, role
+		return nil
+	}})
+	if err != nil {
+		t.Fatal("open the probe pool", err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = limited.Close(cleanup)
+	})
+	config := ssoAnonymizationConfig(t)
+	config.Schema = "identity"
+	worker, err := ssopg.NewSSOAnonymizationNotApplicable(limited, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := worker.Complete(f.ctx, scope); !errors.Is(err, sso.ErrConflict) || got.Acknowledgement.Valid() {
+		t.Fatal("not_applicable treated an unusable sso_providers schema as absent", err)
 	}
 }

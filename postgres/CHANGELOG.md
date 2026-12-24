@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The revocation settlement over an erased grant now reads the tombstone's
+  digest as `bytea` instead of comparing its text form, so it no longer
+  depends on `bytea_output`. `ProviderGrantRevocationResult.LocalErased`
+  documents that an already erased tombstone counts as local removal. The
+  not_applicable anonymization consumer now fails closed with
+  `sso.ErrConflict` when `sso_providers` exists but the role cannot use it,
+  instead of treating SSO as absent.
+
 - Add `SSOAnonymization`, the `sso` consumer of user anonymization, and
   `UserAnonymizeSSOAcknowledgementMigrationSource` for its signed
   generation-bound acknowledgements in a host-selected schema.

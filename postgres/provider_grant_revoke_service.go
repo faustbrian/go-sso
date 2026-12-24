@@ -66,7 +66,13 @@ func (ProviderGrantRevocationBrowser) MarshalText() ([]byte, error) {
 type ProviderGrantRevocationResult struct {
 	Completion      kernel.CommandRecord
 	ProviderOutcome ProviderGrantRevocationOutcome
-	LocalErased     bool
+	// LocalErased reports that the grant's local custody is gone after an
+	// acknowledged revocation: either this revocation deleted the retained
+	// ciphertext, or the grant was already a crypto-erased tombstone (user
+	// anonymization or provider deletion) of the same original ciphertext,
+	// which counts as local removal already satisfied and is kept, not
+	// deleted. It is false for any other provider outcome.
+	LocalErased bool
 }
 
 type ProviderGrantRevocationService struct{ native *providerGrantService }

@@ -114,7 +114,7 @@ const settleProviderGrantRevocationSQL = `WITH original AS MATERIALIZED (
  WHERE v.tenant_id=$1 AND v.user_id=$2 AND v.origin_command_id=$3 AND v.callback_command_id=$4
   AND v.token_version=$5::text::identity.version AND v.origin_operation='identity.sso.oauth-callback'
   AND (sha256(v.token_ciphertext)=$8 OR (v.token_ciphertext IS NULL AND to_jsonb(v)->>'local_disposition'='erased'
-   AND to_jsonb(v)->>'erasure_ciphertext_digest'='\x'||encode($8,'hex')))
+   AND (to_jsonb(v)->>'erasure_ciphertext_digest')::bytea=$8))
   AND f.grant_purpose='identity.sso.oauth-callback'
   AND f.attempt_command_id=$6 AND f.attempt_purpose='identity.sso.provider-token.revoke'
   AND f.attempt_generation=$7::text::identity.version

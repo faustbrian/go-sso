@@ -296,6 +296,20 @@ func (s *SSOAnonymization) read(ctx context.Context, reader ssoAnonymizationRow,
 // refuses then, so a host with SSO cannot skip erasure. A host without the
 // token vault table has nothing to erase.
 func ssoTokenCustodyRetained(ctx context.Context, tx pgx.Tx, scope kernel.UserAnonymizeCascadeScope) (bool, error) {
+	// to_regclass hides a table in a schema the role cannot use, so an
+	// existing but unreadable sso_providers schema fails closed rather than
+	// reading as a host without SSO.
+	var schema, usable bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='sso_providers'),
+ COALESCE(pg_catalog.has_schema_privilege((SELECT oid FROM pg_catalog.pg_namespace WHERE nspname='sso_providers'),'USAGE'),false)`).Scan(&schema, &usable); err != nil {
+		return false, storeError(ctx, err)
+	}
+	if !schema {
+		return false, nil
+	}
+	if !usable {
+		return false, sso.ErrConflict
+	}
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('sso_providers.provider_login_token_sets') IS NOT NULL`).Scan(&installed); err != nil {
 		return false, storeError(ctx, err)
