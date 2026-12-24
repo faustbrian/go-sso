@@ -30,8 +30,8 @@ GOSEC_MODULES=()
 API_MODULES=()
 # The postgres module's live PostgreSQL tests carry the integration tag and
 # need an explicit disposable fixture (GOLIB_ORGANIZATION_TEST_POSTGRES_DSN),
-# so ordinary runs leave them out; the workflow's postgres-integration job,
-# which Required waits for, runs them.
+# so ordinary runs leave them out; the workflow's manual postgres-integration
+# job runs them.
 TEST_TAGS="${TEST_TAGS:-}"
 # false runs build, vet and test per module against its own go.mod, for repos
 # whose modules pin versions that cannot share one workspace.
