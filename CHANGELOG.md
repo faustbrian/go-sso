@@ -22,8 +22,10 @@
   variant; `errors.Is(err, ErrThrottled)` still reports throttling. A typed
   wrapper, such as a busy refusal, stays reachable through `errors.As` without
   exposing the sentinel it wraps. Another operation's mapped error is remapped
-  onto this operation; when this operation has no variant of its kind, its
-  native cause, or else the class's typed error, is returned instead.
+  onto this operation, keeping the other typed members of a join or wrapper
+  around it; when this operation has no variant of its kind, that tree is
+  returned with the foreign node replaced by its cause, or by the class's typed
+  error when it has none.
 
 - `NativeDomainChallengeRequest`, `NativeDomainVerificationRequest` and
   `NativeDomainChallengePublication` carry the proof `Method`

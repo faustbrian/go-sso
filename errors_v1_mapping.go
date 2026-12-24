@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	identity "github.com/faustbrian/go-identity"
@@ -84,8 +85,18 @@ func (c v1TypedCause) As(target any) bool {
 // ErrThrottled becomes v1ThrottledCause. A standard-library join is rebuilt
 // from what remains and a standard-library %w wrap is replaced by its cleaned
 // cause, since the mapped error's message is the variant's. Any other wrapper
-// whose subtree changed becomes a v1TypedCause, keeping its type.
+// whose subtree changed becomes a v1TypedCause, keeping its type. An
+// operation's mapped error inside the tree is replaced by its own cause,
+// already sanitized, or by its class's typed root when it has none, so its
+// variant never survives a remap while its class and typed leaves do.
 func sanitizeV1Cause(err error) (error, bool) {
+	//glippy:ignore error-type-assertion -- only this exact node is replaced; the rest of the tree recurses below
+	if mapped, ok := err.(v1OperationError); ok {
+		if mapped.cause != nil {
+			return mapped.cause, true
+		}
+		return v1ClassRoot(mapped.variant), true
+	}
 	//glippy:ignore error-type-assertion -- only the exact bare sentinel leaf is replaced; wrapped values recurse below
 	if sentinel, bare := err.(Error); bare {
 		if sentinel == ErrThrottled {
@@ -160,10 +171,10 @@ func mapV1OperationError(err error, v v1OperationVariants) error {
 		return nil
 	}
 	var mapped v1OperationError
-	foreign := errors.As(err, &mapped)
-	if foreign && v.owns(mapped.variant) {
+	if errors.As(err, &mapped) && !v.hasForeignNode(err) {
 		return err
 	}
+	foreign := v.hasForeignNode(err)
 	kind, retry := classifyV1Error(err)
 	var variant error
 	switch kind {
@@ -181,29 +192,26 @@ func mapV1OperationError(err error, v v1OperationVariants) error {
 		}
 	case v1KindNone:
 	}
-	if foreign {
-		// Another operation's mapped error never keeps its variant here.
-		if variant == nil {
-			if mapped.cause != nil {
-				return mapped.cause
-			}
-			return v1ClassRoot(mapped.variant, retry)
-		}
-		return v1OperationError{variant: variant, cause: mapped.cause}
+	cause, _ := sanitizeV1Cause(err)
+	if variant != nil {
+		return v1OperationError{variant: variant, cause: cause}
 	}
-	if variant == nil {
+	if !foreign {
 		return err
 	}
-	cause, _ := sanitizeV1Cause(err)
-	return v1OperationError{variant: variant, cause: cause}
+	// Another operation's mapped error never keeps its variant here: return
+	// the tree with that node replaced by its cause or class root, which
+	// sanitizeV1Cause never drops.
+	return cause
 }
 
-// v1ClassRoot returns the typed root of a variant's class, for a foreign
-// mapped error with no cause whose kind this operation has no variant for.
+// v1ClassRoot returns the typed root of a variant's class, standing in for a
+// mapped error with no cause when it is remapped. An unavailable root keeps
+// the variant's retry guidance.
 // Every v1 variant belongs to one of five classes; unknown completion, whose
 // typed root is identity.UnknownCommitError, is the one left after the four
 // class errors.
-func v1ClassRoot(variant error, retry time.Duration) error {
+func v1ClassRoot(variant error) error {
 	switch {
 	case errors.Is(variant, InvalidArgumentError{}):
 		return InvalidArgumentError{}
@@ -212,9 +220,28 @@ func v1ClassRoot(variant error, retry time.Duration) error {
 	case errors.Is(variant, ConflictError{}):
 		return ConflictError{}
 	case errors.Is(variant, UnavailableError{}):
+		var retry time.Duration
+		if guided, ok := variant.(interface{ RetryDelay() time.Duration }); ok {
+			retry = guided.RetryDelay()
+		}
 		return UnavailableError{RetryAfter: retry}
 	}
 	return identity.UnknownCommitError{}
+}
+
+// hasForeignNode reports whether the tree holds another operation's mapped
+// error. A mapped node's own cause is already sanitized, so it is not walked.
+func (v v1OperationVariants) hasForeignNode(err error) bool {
+	switch node := err.(type) {
+	//glippy:ignore error-type-assertion -- walks the tree node by node; each child recurses
+	case v1OperationError:
+		return !v.owns(node.variant)
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(node.Unwrap(), v.hasForeignNode)
+	case interface{ Unwrap() error }:
+		return v.hasForeignNode(node.Unwrap())
+	}
+	return false
 }
 
 // owns reports whether variant is one of these operation variants.

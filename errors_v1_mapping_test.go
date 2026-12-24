@@ -244,12 +244,40 @@ func TestV1ClassRootCoversEveryVariantClass(t *testing.T) {
 			variant, root error
 		}{{m.invalid, InvalidArgumentError{}}, {m.denied, UnauthorizedError{}}, {m.replay, ConflictError{}}, {m.unknown, identity.UnknownCommitError{}}}
 		for _, row := range rows {
-			if row.variant != nil && v1ClassRoot(row.variant, 0) != row.root {
+			if row.variant != nil && v1ClassRoot(row.variant) != row.root {
 				t.Fatal("class root mismatch", m.operation, row.variant)
 			}
 		}
-		if got := v1ClassRoot(m.unavailable, 7*time.Second); got != (UnavailableError{RetryAfter: 7 * time.Second}) {
+		if got := v1ClassRoot(m.unavailable); got != (UnavailableError{}) {
 			t.Fatal("unavailable class root mismatch", m.operation, got)
 		}
+	}
+	if got := v1ClassRoot(BreakGlassConsumeUnavailableError{RetryAfter: 7 * time.Second}); got != (UnavailableError{RetryAfter: 7 * time.Second}) {
+		t.Fatal("unavailable class root lost the variant's retry guidance", got)
+	}
+}
+
+func TestV1OperationErrorRemapKeepsTheJoinsOtherTypedMembers(t *testing.T) {
+	command := identity.CommandID("retry-command")
+	joined := errors.Join(ProviderDeleteV1Error(ErrForbidden), identity.NotCommittedError{CommandID: command})
+	mapped := ProviderEnableV1Error(joined)
+	var notCommitted identity.NotCommittedError
+	if !errors.Is(mapped, ProviderEnableAuthorizationDeniedError{}) || errors.Is(mapped, ProviderDeleteAuthorizationDeniedError{}) || !errors.As(mapped, &notCommitted) || notCommitted.CommandID != command {
+		t.Fatal("a remap dropped the join's other typed members or kept the foreign variant", mapped)
+	}
+	wrapped := ProviderEnableV1Error(fmt.Errorf("context: %w", errors.Join(BreakGlassConsumeV1Error(ErrConflict), identity.NotCommittedError{CommandID: command})))
+	if errors.Is(wrapped, BreakGlassConsumeReplayError{}) || !errors.Is(wrapped, ErrConflict) || !errors.As(wrapped, &notCommitted) {
+		t.Fatal("a remap without a kind here lost the join's typed members or kept the foreign variant", wrapped)
+	}
+}
+
+func TestV1OperationErrorRemapsAJoinOfOwnAndForeign(t *testing.T) {
+	command := identity.CommandID("retry-command")
+	joined := errors.Join(ProviderEnableV1Error(ErrForbidden), ProviderDeleteV1Error(errors.Join(identity.NotCommittedError{CommandID: command}, ErrForbidden)))
+	mapped := ProviderEnableV1Error(joined)
+	var notCommitted identity.NotCommittedError
+	if mapped == error(joined) || !errors.Is(mapped, ProviderEnableAuthorizationDeniedError{}) || errors.Is(mapped, ProviderDeleteAuthorizationDeniedError{}) ||
+		!errors.As(mapped, &notCommitted) || notCommitted.CommandID != command {
+		t.Fatal("a join of an own and a foreign mapped error kept the foreign variant", mapped)
 	}
 }
