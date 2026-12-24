@@ -294,7 +294,7 @@ func (s *EnforcementAdminAdmissionService) observe(ctx context.Context, r Enforc
 	}
 	evaluated := s.clock.Now()
 	action := purpose.action(member.Actor.Role)
-	if !enforcementSessionTimely(record, factor, started, evaluated) ||
+	if !enforcementSessionTimely(record, factor, s.factorAge, started, evaluated) ||
 		read.ValidateAt(evaluated) != nil || member.Validate(query, evaluated) != nil || action == "" {
 		return out, sso.ErrForbidden
 	}
@@ -357,15 +357,27 @@ func enforcementAdmissionDeadline(anchor time.Time, deadlines ...time.Time) time
 // that clock. It takes the whole factor, so its VerifiedAt cannot be passed
 // in place of started. The session's stamps and the factor's VerifiedAt may
 // come from database time, so each is accepted up to
-// identity.MaximumStampLead ahead of evaluated, and expiry and freshness are
-// judged at evaluated or at the latest stamp when that is later.
-func enforcementSessionTimely(record session.Session, factor session.MFAAuthenticationSpec, started, evaluated time.Time) bool {
+// identity.MaximumStampLead ahead of evaluated. The session's expiry and
+// freshness, and the factor's age limit factorAge, are all judged at the
+// latest of evaluated, those stamps and VerifiedAt.
+func enforcementSessionTimely(record session.Session, factor session.MFAAuthenticationSpec, factorAge time.Duration, started, evaluated time.Time) bool {
 	if evaluated.Before(started) {
 		return false
 	}
-	if _, err := identity.DeadlineInstant(evaluated, factor.VerifiedAt); err != nil {
+	at, err := identity.DeadlineInstant(evaluated, factor.VerifiedAt)
+	if err != nil {
 		return false
 	}
-	primary, err := record.LifetimeAcross(evaluated)
+	stamps, err := record.DeadlineInstant(evaluated)
+	if err != nil {
+		return false
+	}
+	if at.Before(stamps) {
+		at = stamps
+	}
+	if !at.Before(factor.VerifiedAt.Add(factorAge)) {
+		return false
+	}
+	primary, err := record.Lifetime(at)
 	return err == nil && primary.Fresh
 }

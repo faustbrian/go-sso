@@ -108,6 +108,7 @@ func TestEnforcementSessionTimelyAcceptsDatabaseStampsOnTheApplicationClock(t *t
 	s := providerLoginLinkTestSession(t, database, stamped)
 	evaluated := database.Add(-80 * time.Millisecond)
 	started := evaluated.Add(-5 * time.Millisecond)
+	const factorAge = 5 * time.Minute
 	for _, c := range []struct {
 		name                         string
 		verified, started, evaluated time.Time
@@ -120,9 +121,14 @@ func TestEnforcementSessionTimelyAcceptsDatabaseStampsOnTheApplicationClock(t *t
 		// can refuse.
 		{name: "session beyond the stamp lead", verified: database.Add(-identity.MaximumStampLead - time.Microsecond), started: database.Add(-identity.MaximumStampLead - time.Second), evaluated: database.Add(-identity.MaximumStampLead - time.Microsecond), want: false},
 		{name: "zero factor time", verified: time.Time{}, started: started, evaluated: evaluated, want: false},
+		// The factor's age limit passes 40ms after evaluated but 40ms before
+		// the session's database-time stamp, so it is fresh at evaluated and
+		// stale at the instant the session is judged.
+		{name: "factor stale at the session stamp, fresh at evaluated", verified: database.Add(-factorAge - 40*time.Millisecond), started: started, evaluated: evaluated, want: false},
+		{name: "factor fresh at the session stamp", verified: database.Add(-factorAge + 40*time.Millisecond), started: started, evaluated: evaluated, want: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := enforcementSessionTimely(s, session.MFAAuthenticationSpec{VerifiedAt: c.verified}, c.started, c.evaluated); got != c.want {
+			if got := enforcementSessionTimely(s, session.MFAAuthenticationSpec{VerifiedAt: c.verified}, factorAge, c.started, c.evaluated); got != c.want {
 				t.Fatalf("got %t, want %t", got, c.want)
 			}
 		})
@@ -131,7 +137,7 @@ func TestEnforcementSessionTimelyAcceptsDatabaseStampsOnTheApplicationClock(t *t
 		stamped(spec)
 		spec.Authentication.Proof.IssuedAt = database.Add(-15 * time.Minute)
 	})
-	if enforcementSessionTimely(stale, session.MFAAuthenticationSpec{VerifiedAt: database}, started, evaluated) {
+	if enforcementSessionTimely(stale, session.MFAAuthenticationSpec{VerifiedAt: database}, factorAge, started, evaluated) {
 		t.Fatal("a session no longer fresh at its latest stamp was admitted")
 	}
 }
