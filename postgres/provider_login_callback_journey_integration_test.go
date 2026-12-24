@@ -97,6 +97,11 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 	if mode == "app-clock-trailing" {
 		app = appClockTrailing{lag: 100 * time.Millisecond}
 	}
+	// A mode ending in app-clock-leading runs every application clock 100ms
+	// ahead of the database.
+	if strings.HasSuffix(mode, "app-clock-leading") {
+		app = appClockAhead{lag: 100 * time.Millisecond}
+	}
 	x := newProviderLoginStartFixtureOnClock(t, app)
 	const roleGrant = "native-enterprise-reader"
 	rolesSelected := mode == "role-grant"

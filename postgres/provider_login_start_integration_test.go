@@ -59,6 +59,8 @@ type providerLoginStartFixture struct {
 	config       ssopg.ProviderLoginConfig
 	originalFlow session.PreAuthBinding
 	flowIssuer   *session.PreAuthIssuer
+	// app is the application clock the start was composed on.
+	app clock.Clock
 }
 
 func newProviderLoginStartFixture(t *testing.T) providerLoginStartFixture {
@@ -192,7 +194,7 @@ func newProviderLoginStartFixtureOnClock(t *testing.T, app clock.Clock) provider
 	if err != nil {
 		t.Fatal(err)
 	}
-	return providerLoginStartFixture{
+	return providerLoginStartFixture{app: app,
 		enable: x, service: service, config: config, originalFlow: flow.Binding, flowIssuer: issuer,
 		request: sso.SigninStartRequest{CommandID: commandID(t), ProviderID: string(provider), Domain: x.proof.Domain, SuccessCallback: callback, ErrorCallback: failure, LoginIntent: intent, IdempotencyKey: idempotency},
 		browser: ssopg.ProviderLoginBrowser{FlowID: flow.Binding.ID, FlowCookie: authentication.NewBearerCredential(wire), Origin: origin, Network: netip.MustParseAddr("192.0.2.84"), Device: "verified-native-login-browser"},
