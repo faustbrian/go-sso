@@ -137,6 +137,17 @@ func TestNativeSSOAnonymizationErasesTokensAndAcknowledgesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Before any acknowledgement the completion source reports the kernel's
+	// retryable pending class with the sso sentinel.
+	pendingTx, err := f.pool.Raw().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pendingErr := worker.ReadUserAnonymizeSSOCompletion(f.ctx, pendingTx, scope)
+	_ = pendingTx.Rollback(f.ctx)
+	if !errors.Is(pendingErr, kernel.ErrUserAnonymizeCompletionPending) || !errors.Is(pendingErr, ssopg.ErrSSOAnonymizationPending) {
+		t.Fatal("an unacknowledged scope was not reported pending", pendingErr)
+	}
 	if _, err := worker.Status(f.ctx, scope); !errors.Is(err, sso.ErrForbidden) {
 		t.Fatal("an unacknowledged scope reported an acknowledgement", err)
 	}

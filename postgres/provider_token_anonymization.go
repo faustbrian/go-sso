@@ -23,6 +23,11 @@ const ssoAnonymizationConsumerID = "sso"
 // erasure and checkpoint commit. Query Status or retry the exact scope.
 var ErrSSOAnonymizationOutcomeUnknown = errors.New("sso/postgres: anonymization completion outcome unknown")
 
+// ErrSSOAnonymizationPending means this consumer has stored no acknowledgement
+// for the scope yet. ReadUserAnonymizeSSOCompletion wraps it with the
+// kernel's ErrUserAnonymizeCompletionPending.
+var ErrSSOAnonymizationPending = errors.New("sso/postgres: anonymization completion pending")
+
 // SSOAnonymizationState describes the "sso" consumer only.
 type SSOAnonymizationState string
 
@@ -330,14 +335,30 @@ func ssoTokenCustodyRetained(ctx context.Context, tx pgx.Tx, scope kernel.UserAn
 	return retained, nil
 }
 
+// SSOAnonymization is the kernel application's sso completion source.
+var _ kernel.UserAnonymizeSSOCompletionSource = (*SSOAnonymization)(nil)
+
 // ReadUserAnonymizeSSOCompletion implements the kernel's
 // UserAnonymizeSSOCompletionSource: inside the caller's transaction it
 // returns the authenticated acknowledgement this consumer already stored for
-// the exact scope and frozen contract. It does not sign, erase or commit, and
-// reports pgx.ErrNoRows when none is stored.
+// the exact scope and frozen contract. It does not sign, erase or commit.
+// When none is stored yet it returns an error matching both the kernel's
+// ErrUserAnonymizeCompletionPending and ErrSSOAnonymizationPending; every
+// other error is returned as is.
 func (s *SSOAnonymization) ReadUserAnonymizeSSOCompletion(ctx context.Context, tx pgx.Tx, scope kernel.UserAnonymizeCascadeScope) (identity.LifecycleAcknowledgementV1, error) {
 	if _, ok := ssoAnonymizationSource(ctx, scope); s == nil || s.pool == nil || tx == nil || !ok {
 		return identity.LifecycleAcknowledgementV1{}, sso.ErrInvalidInput
 	}
-	return s.read(ctx, tx, scope)
+	ack, err := s.read(ctx, tx, scope)
+	return ack, userAnonymizeCompletionPending(err)
+}
+
+// userAnonymizeCompletionPending maps "nothing stored yet" to the kernel's
+// retryable pending class, keeping the sso sentinel in the chain; nil and
+// every other error pass through unchanged.
+func userAnonymizeCompletionPending(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: %w", kernel.ErrUserAnonymizeCompletionPending, ErrSSOAnonymizationPending)
+	}
+	return err
 }

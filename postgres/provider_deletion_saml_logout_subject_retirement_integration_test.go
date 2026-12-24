@@ -263,6 +263,7 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
 			if mode == "retire" {
 				// Composed subject custody includes its retirement migration.
 				installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 826, ValidationVersion: 827})
+				installSSOSubjectRetirementBasis(t, f, loginConfig.Session.Schema, 828)
 				installSSOOIDCAcknowledgementSchema(t, oidcCredentialRetirementFixture{f: f})
 				placeholder, err := identity.NewCommandID()
 				if err != nil {
@@ -287,7 +288,7 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
 				t.Helper()
 				var intact bool
 				if err := f.pool.Raw().QueryRow(ctx, `SELECT
- (to_jsonb(s)-ARRAY['retired_at','retirement_command_id','retirement_cascade_id','local_logout_command_id'])=$3::jsonb
+ (to_jsonb(s)-ARRAY['retired_at','retirement_command_id','retirement_cascade_id','local_logout_command_id','retirement_basis'])=$3::jsonb
  AND retired_at IS NULL AND retirement_command_id IS NULL AND retirement_cascade_id IS NULL AND local_logout_command_id IS NULL
  FROM sso_providers.saml_logout_subjects s
  WHERE s.tenant_id=$1 AND s.session_id=$2`, exact.TenantID, exact.SessionID, originalSubject).Scan(&intact); err != nil || !intact {
@@ -349,7 +350,7 @@ func TestNativeProviderDeletionRetiresOnlyCommittedLocalSAMLLogoutSubject(t *tes
  retired_at>=issued_at AND octet_length(retirement_command_id)=16
  AND local_logout_command_id=$4 AND retirement_cascade_id=$5
  AND subject_envelope IS NULL AND subject_digest IS NULL AND session_index_digest IS NULL AND match_key_version IS NULL,
- (to_jsonb(s)-ARRAY['retired_at','retirement_command_id','retirement_cascade_id','local_logout_command_id','subject_envelope','subject_digest','session_index_digest','match_key_version'])
+ (to_jsonb(s)-ARRAY['retired_at','retirement_command_id','retirement_cascade_id','local_logout_command_id','retirement_basis','subject_envelope','subject_digest','session_index_digest','match_key_version'])
  = ($3::jsonb-ARRAY['subject_envelope','subject_digest','session_index_digest','match_key_version']),
  (SELECT count(*)=1 FROM audit.records WHERE action='identity.sso.saml-logout-subject.retire' AND outcome=1)
  AND (SELECT count(*)=1 FROM outbox_messages WHERE topic='sso.saml_logout_subject.retired.v1'),to_jsonb(s)

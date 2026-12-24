@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
+	sessionpg "github.com/faustbrian/go-identity/session/postgres"
 	migrations "github.com/faustbrian/go-migrations/v3"
 	database "github.com/faustbrian/go-postgres"
 	"github.com/faustbrian/go-sso"
@@ -168,6 +169,31 @@ func withFixtureSSOCustody(t *testing.T, s *ssopg.ProviderService, pool *databas
 	}
 	if err := selected.CheckProviderDeletionSSOCustodyReadiness(t.Context()); err != nil {
 		t.Fatal("the fixture's sso custody is not ready", custody, err)
+	}
+	return selected
+}
+
+// installSSOSubjectRetirementBasis installs, after the subject retirement
+// migration, the retirement basis steps at version and version+1 and the
+// session owner's final-revocation trigger at version+2, which composed
+// subject custody requires.
+func installSSOSubjectRetirementBasis(t *testing.T, f *orgFixture, sessionSchema string, version migrations.Version) {
+	t.Helper()
+	installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementBasisMigrationSource{Version: version, ValidationVersion: version + 1})
+	installSAMLIDPStorage(t, f, sessionpg.SessionRevocationFinalMigrationSource{Schema: sessionSchema, Version: version + 2})
+}
+
+// withFixtureSSOCustodyUnchecked composes the fixture's custody without
+// calling readiness, for rows that prove readiness refuses.
+func withFixtureSSOCustodyUnchecked(t *testing.T, s *ssopg.ProviderService, pool *database.Pool) *ssopg.ProviderService {
+	t.Helper()
+	custody, err := ssopg.ProviderDeletionSSOCustodyFromCatalogForTest(t.Context(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := s.WithProviderDeletionSSOCustody(custody)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return selected
 }

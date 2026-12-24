@@ -70,6 +70,7 @@ func TestNativeProviderDeletionRetiresExpiredUnsettledSAMLLogoutRequest(t *testi
 			}
 			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutRequestRetirementMigrationSource{Version: 830, ValidationVersion: 831})
 			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 832, ValidationVersion: 833})
+			installSSOSubjectRetirementBasis(t, f, "organization_sessions", 834)
 			if mode == "expired" {
 				// With both retirement migrations in place, leaving out the
 				// installed subject table is the only mismatch.
@@ -151,6 +152,7 @@ func TestNativeProviderDeletionRetiresExpiredSAMLLogoutRelayState(t *testing.T) 
 		installNativeProviderDeletionHistory(t, f, false)
 		installSAMLIDPStorage(t, f, ssopg.SAMLLogoutRequestRetirementMigrationSource{Version: 826, ValidationVersion: 827})
 		installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 828, ValidationVersion: 829})
+		installSSOSubjectRetirementBasis(t, f, "organization_sessions", 830)
 		admin := nativeProviderDeletionService(t, x.start.start.enable.base, false)
 		deleted, err := admin.ProviderDelete(ctx, sso.ProviderDeleteRequest{ProviderID: string(profile.ProviderID), ExpectedVersion: profile.ProviderVersion})
 		if err != nil || deleted.Cascade.Status != organization.CascadeDeletionPending {

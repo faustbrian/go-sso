@@ -126,6 +126,7 @@ func TestNativeProviderDeletionRetiresOnlySettledSAMLLogoutRequest(t *testing.T)
 			installNativeProviderDeletionHistory(t, f, false)
 			// Composed subject custody includes its retirement migration.
 			installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 832, ValidationVersion: 833})
+			installSSOSubjectRetirementBasis(t, f, "organization_sessions", 834)
 			setHold := func(held bool) {
 				t.Helper()
 				if tag, err := f.pool.Raw().Exec(ctx, `UPDATE sso_providers.providers

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Add `ProviderService.RetireRevokedSAMLLogoutSubject` and
+  `RetireExpiredSAMLLogoutSubject`. A SAML logout subject whose user never
+  logged out could never be retired after provider deletion, so the `sso`
+  deletion consumer stayed pending forever. It is now retired once its
+  session is durably revoked by any revocation (proved inside the Work by
+  the session owner) or past its absolute expiry on the database clock.
+  `SAMLLogoutSubjectRetirementBasisMigrationSource` records the basis; only
+  a local logout carries a local logout command. Composed subject custody
+  now requires the basis migration and the session schema's final
+  revocation trigger (`SessionRevocationFinalMigrationSource`), checked at
+  readiness and again in the revoked retirement's Work.
+- `SSOAnonymization` is asserted at compile time to implement the kernel's
+  `UserAnonymizeSSOCompletionSource`; go-identity is pinned to a version
+  that has it.
+- `SSOAnonymization.ReadUserAnonymizeSSOCompletion` now reports a missing
+  acknowledgement as the kernel's retryable
+  `ErrUserAnonymizeCompletionPending`, wrapping the new
+  `ErrSSOAnonymizationPending` instead of leaking `pgx.ErrNoRows`.
 - Add `ProviderService.RetireExpiredSAMLLogoutRequest`. An unsettled
   outbound SAML logout request of a deleted provider could never be
   retired (the response writer needs an enabled provider), so the `sso`

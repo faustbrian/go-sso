@@ -51,7 +51,8 @@ func (c ProviderDeletionSSOCustody) tables() []ssoCustodyTable {
 		{"sso_providers.saml_idp_confirmations", c.SAMLIDPConfirmations, "retired_at"},
 		{"sso_providers.saml_logout_requests", c.SAMLLogoutRequests, "retired_at"},
 		{"sso_providers.saml_logout_responses", c.SAMLLogoutResponses, ""},
-		{"sso_providers.saml_logout_subjects", c.SAMLLogoutSubjects, "retired_at"},
+		// The retirement basis marks both subject retirement migrations.
+		{"sso_providers.saml_logout_subjects", c.SAMLLogoutSubjects, "retirement_basis"},
 		{"sso_providers.provider_login_token_sets", c.TokenVault, ""},
 		{"sso_providers.provider_grant_fences", c.GrantFences, ""},
 		{"sso_providers.provider_grant_refresh_receipts", c.GrantRefreshReceipts, ""},
@@ -90,8 +91,33 @@ func (s *ProviderService) CheckProviderDeletionSSOCustodyReadiness(ctx context.C
 	if err := verifySSOCustody(ctx, poolRows{s.pool.Raw()}, *s.deletionSSOCustody); err != nil {
 		return providerError(ctx, err)
 	}
+	if s.deletionSSOCustody.SAMLLogoutSubjects {
+		// Revoked subjects are retired on the session owner's proof, which
+		// needs revocation to be final in the configured session schema, and
+		// the basis migration must have finished: its check validated and the
+		// old custody check, which demands a local logout, dropped.
+		var final, basis bool
+		if err := s.pool.Raw().QueryRow(ctx, ssoSessionRevocationFinalSQL, s.config.Session.Schema).Scan(&final); err != nil {
+			return providerError(ctx, err)
+		}
+		if err := s.pool.Raw().QueryRow(ctx, ssoSubjectRetirementBasisReadySQL).Scan(&basis); err != nil {
+			return providerError(ctx, err)
+		}
+		if !final || !basis {
+			return sso.ErrUnavailable
+		}
+	}
 	return nil
 }
+
+// ssoSessionRevocationFinalSQL checks the configured session schema has the
+// sessions table with its state column and the enabled final-revocation
+// trigger.
+const ssoSessionRevocationFinalSQL = `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a
+ WHERE a.attrelid=pg_catalog.to_regclass(pg_catalog.quote_ident($1)||'.sessions') AND a.attname='state' AND NOT a.attisdropped)
+ AND EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t
+ WHERE t.tgrelid=pg_catalog.to_regclass(pg_catalog.quote_ident($1)||'.sessions')
+ AND t.tgname='keep_session_revocation_final' AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal)`
 
 // verifySSOCustody checks the declaration against the catalog. It verifies
 // and never chooses: any mismatch is Unavailable.
@@ -110,3 +136,8 @@ func verifySSOCustody(ctx context.Context, q ssoDrainQueryer, custody ProviderDe
 	}
 	return nil
 }
+
+const ssoSubjectRetirementBasisReadySQL = `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+ WHERE conrelid='sso_providers.saml_logout_subjects'::regclass AND conname='saml_logout_subject_basis_check' AND convalidated)
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+ WHERE conrelid='sso_providers.saml_logout_subjects'::regclass AND conname='saml_logout_subject_custody_check')`

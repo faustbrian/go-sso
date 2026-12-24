@@ -41,6 +41,7 @@ func TestNativeProviderDeletionSSOAcknowledgementForSAMLProvider(t *testing.T) {
 	installSAMLIDPStorage(t, f, ssopg.SAMLIDPConfirmationRetirementMigrationSource{Version: 826, ValidationVersion: 827})
 	installSAMLIDPStorage(t, f, ssopg.SAMLLogoutRequestRetirementMigrationSource{Version: 828, ValidationVersion: 829})
 	installSAMLIDPStorage(t, f, ssopg.SAMLLogoutSubjectRetirementMigrationSource{Version: 830, ValidationVersion: 831})
+	installSSOSubjectRetirementBasis(t, f, "organization_sessions", 832)
 	installSSOOIDCAcknowledgementSchema(t, oidcCredentialRetirementFixture{f: f})
 	ackAdmin := selectSSOOIDCAcknowledgement(t, admin)
 	erasure, err := ackAdmin.EraseDeletedProviderCredential(ctx, profile.ProviderID, cascade, 1, "")
