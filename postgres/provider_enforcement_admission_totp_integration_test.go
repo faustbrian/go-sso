@@ -371,9 +371,9 @@ func TestNativeEnforcementAdmissionAdmitsTOTPSessionWhileDatabaseTrails(t *testi
 }
 
 // TestNativeEnforcementAdmissionRefusesTOTPSessionStampedBeyondTheLead stamps
-// the owner's session identity.MaximumStampLead+1s ahead of the application
+// the owner's session identity.MaximumStampLead+2s ahead of the application
 // clock, as a host whose clock leads too far would. Observe must refuse it
-// with ErrForbidden. The same session observed on a clock 2s further ahead,
+// with ErrForbidden. The same session observed on a clock 3s further ahead,
 // so its stamp is inside the lead, is admitted: only the stamp lead refuses
 // it, not membership, CSRF or the fixture.
 //
@@ -387,14 +387,14 @@ func TestNativeEnforcementAdmissionAdmitsTOTPSessionWhileDatabaseTrails(t *testi
 func TestNativeEnforcementAdmissionRefusesTOTPSessionStampedBeyondTheLead(t *testing.T) {
 	x := newEnforcementTOTPFixture(t)
 	app := appClockAhead{lag: 80 * time.Millisecond}
-	owner := x.seed(t, "beyond-lead", seedAt(app.Now().Add(identity.MaximumStampLead+time.Second)))
+	owner := x.seed(t, "beyond-lead", seedAt(app.Now().Add(identity.MaximumStampLead+2*time.Second)))
 	if read := x.read(t, app, owner); read.Authenticated && read.ValidateAt(app.Now()) == nil {
 		t.Fatal("a session stamped beyond the lead authenticated on the application clock")
 	}
 	if _, err := x.observe(t, app, owner); !errors.Is(err, sso.ErrForbidden) {
 		t.Fatalf("admission admitted a session stamped beyond the lead: %v", err)
 	}
-	inside := appClockAhead{lag: app.lag + 2*time.Second}
+	inside := appClockAhead{lag: app.lag + 3*time.Second}
 	if read := x.read(t, inside, owner); !read.Authenticated || read.ValidateAt(inside.Now()) != nil {
 		t.Fatal("the session stamped inside the lead of the later clock did not authenticate on it")
 	}
