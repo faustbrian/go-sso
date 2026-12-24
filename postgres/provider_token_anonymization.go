@@ -131,6 +131,7 @@ func (s *SSOAnonymization) Complete(ctx context.Context, scope kernel.UserAnonym
 		return zero, storeError(call, err)
 	}
 	defer func() {
+		//glippy:ignore context/no-background -- the bounded rollback must release the admission locks even after the caller cancels
 		release, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
 		_ = tx.Rollback(release)
