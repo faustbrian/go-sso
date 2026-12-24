@@ -70,8 +70,11 @@ func (nativeCallbackJourneyPolicy) Decide(ctx context.Context, c authorization.D
 }
 
 type nativeCallbackJourneyFixture struct {
-	start            providerLoginStartFixture
-	completion       *ssopg.ProviderLoginCompletionService
+	start      providerLoginStartFixture
+	completion *ssopg.ProviderLoginCompletionService
+	// hooks records login hook calls in the "-hook-allow" and "-hook-deny"
+	// modes, whose completion selects LoginHooks.
+	hooks            *nativeJourneyLoginHook
 	completionConfig ssopg.ProviderLoginCompletionConfig
 	request          ssopg.ProviderLoginCallbackRequest
 	csrf             session.CSRFKey
@@ -278,6 +281,15 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 			ClientAuthentication: oauth.ClientSecretBasic, Algorithms: []string{"ES256"},
 			Keys: &coreoidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}, HTTPClient: &http.Client{Transport: transport}}},
 	}
+	var hookRecorder *nativeJourneyLoginHook
+	if strings.Contains(mode, "-hook-") {
+		hookRecorder = &nativeJourneyLoginHook{reject: strings.HasSuffix(mode, "-hook-deny")}
+		hooks, err := ssopg.NewLoginHooks([]identity.Hook{hookRecorder}, ssopg.LoginHooksConfig{Reasons: []identity.PolicyReason{"blocked"}, MaximumDuration: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		completionConfig.Hooks = hooks
+	}
 	var completion *ssopg.ProviderLoginCompletionService
 	if jitFixture {
 		completionConfig.Profiles[0].ClaimNames = []string{"work_mail", "verified_work_mail", "email", "email_verified"}
@@ -341,7 +353,7 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		}
 		return next
 	}
-	return nativeCallbackJourneyFixture{start: x, completion: completion, reselect: reselect, completionConfig: completionConfig, csrf: csrf, lookup: lookup, started: started, posts: posts, idToken: idToken, newAttempt: newAttempt, linkBrowser: linkBrowser, acceptSecret: acceptSecret,
+	return nativeCallbackJourneyFixture{start: x, completion: completion, hooks: hookRecorder, reselect: reselect, completionConfig: completionConfig, csrf: csrf, lookup: lookup, started: started, posts: posts, idToken: idToken, newAttempt: newAttempt, linkBrowser: linkBrowser, acceptSecret: acceptSecret,
 		request: ssopg.ProviderLoginCallbackRequest{Input: input, Browser: x.browser, ReceivedRedirectURI: profile.ProtocolRedirectURI}}
 }
 
@@ -1036,4 +1048,38 @@ func nativeCallbackJourneyDenialEffects(t *testing.T, x nativeCallbackJourneyFix
 		t.Fatal("inspect exact callback success effects around native denial", err)
 	}
 	return effects
+}
+
+// nativeJourneyLoginHook records login hook calls and optionally rejects.
+type nativeJourneyLoginHook struct {
+	reject bool
+	before []identity.BeforeHookInput
+	after  []identity.AfterHookInput
+}
+
+func (h *nativeJourneyLoginHook) Before(_ context.Context, in identity.BeforeHookInput) (identity.BeforeHookResult, error) {
+	h.before = append(h.before, in)
+	if h.reject {
+		return identity.BeforeHookResult{Decision: identity.BeforeHookReject, Reasons: []identity.PolicyReason{"blocked"}}, nil
+	}
+	return identity.BeforeHookResult{Decision: identity.BeforeHookContinue}, nil
+}
+
+func (h *nativeJourneyLoginHook) After(_ context.Context, in identity.AfterHookInput) error {
+	h.after = append(h.after, in)
+	return nil
+}
+
+func (h *nativeJourneyLoginHook) field(t *testing.T, name string) string {
+	t.Helper()
+	if len(h.before) == 0 {
+		t.Fatal("login hook was not called")
+	}
+	for _, f := range h.before[len(h.before)-1].Fields {
+		if f.Name == name {
+			return f.Value.String
+		}
+	}
+	t.Fatal("login hook proposal lacks", name)
+	return ""
 }

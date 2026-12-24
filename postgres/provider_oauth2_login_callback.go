@@ -66,6 +66,7 @@ type ProviderOAuth2LoginCompletionService struct {
 	adapter       OAuth2ProtocolAdapterFactory
 	jitPolicies   map[providerLoginProfileKey]providerOAuth2JITPolicy
 	roleSnapshots map[providerLoginProfileKey]providerOAuth2RoleSnapshotMapping
+	hooks         *LoginHooks
 }
 
 // NewProviderOAuth2LoginCompletionService selects static enterprise OAuth2
@@ -133,7 +134,7 @@ func newProviderOAuth2LoginCompletionService(start *ProviderLoginService, config
 		}
 		selected[key] = p
 	}
-	return &ProviderOAuth2LoginCompletionService{start: start, profiles: selected, policy: policy, effect: effect, issuer: config.Issuer, csrfKey: config.CSRFKey, adapter: factory}, nil
+	return &ProviderOAuth2LoginCompletionService{start: start, profiles: selected, policy: policy, effect: effect, issuer: config.Issuer, csrfKey: config.CSRFKey, adapter: factory, hooks: config.Hooks}, nil
 }
 
 func ssoOAuth2TransportProviderID(organizationID organization.ID, provider sso.ProviderID) (string, error) {
@@ -247,6 +248,7 @@ func (s *ProviderOAuth2LoginCompletionService) SigninCallbackOAuth2(ctx context.
 	phase := &providerLoginCallbackPhase{
 		providerLoginCallbackInvocation: providerLoginCallbackInvocation{service: s.start, found: found, original: original, authority: authority, flow: flow, browser: request.Browser, command: command},
 		grant:                           grant, oauth2: &transport, oauthCallback: callback, oauthInputRefused: parseErr != nil, oauthEffect: s.effect, policy: s.policy, oauthJITPolicy: jit, oauthRoleMapping: roleSnapshot,
+		loginHooks: s.hooks,
 	}
 	if parseErr == nil && !callback.Denied() {
 		if roleSnapshot != nil {
@@ -288,6 +290,7 @@ func (s *ProviderOAuth2LoginCompletionService) SigninCallbackOAuth2(ctx context.
 	}
 	entered = found.Binding.Metadata.CallbackCommand
 	result, err := coordinator.ExecutePreparedFeature(ctx, command, plan)
+	phase.observeLoginHooks(ctx, result)
 	out.Completion = result
 	if err == nil && phase.oauthJITPolicy != nil && phase.execution == nil && result.Outcome == identity.CommitOutcomeNotCommitted {
 		return out, phase.recoverOAuth2JITReplayFailure(ctx, coordinator, result)
@@ -299,6 +302,9 @@ func (s *ProviderOAuth2LoginCompletionService) SigninCallbackOAuth2(ctx context.
 			return out, sso.ErrForbidden
 		}
 		return out, providerError(ctx, err)
+	}
+	if notCommittedReplay(result, entered) {
+		return out, s.start.router.storedNotCommittedError(ctx, found.Row.TenantID, entered, false)
 	}
 	if result.Validate() != nil || result.Binding.CommandID != entered || result.Outcome != identity.CommitOutcomeCommitted {
 		return out, sso.ErrUnavailable

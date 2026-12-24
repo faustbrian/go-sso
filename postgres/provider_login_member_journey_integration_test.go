@@ -280,3 +280,25 @@ WHERE l.tenant_id=$1 AND l.start_command_id=$8`, string(x.start.config.TenantID)
 		}
 	}
 }
+
+// A rejecting login hook sees one link-existing proposal for the original
+// member and refuses the link with nothing written; a replay calls no hook.
+func TestNativeProviderMemberLinkJourneyRejectingLoginHook(t *testing.T) {
+	x := newNativeCallbackJourneyFixture(t, "explicit-member-hook-deny")
+	ctx := x.start.enable.f.ctx
+	before := nativeJITJourneyCounts(t, x)
+	effects := nativeProviderLoginCounts(t, x.start)
+	got, err := x.completion.LinkCallback(ctx, nativeMemberJourneyCallback(x))
+	if !errors.Is(err, sso.ErrForbidden) || got.Completion.Outcome == identity.CommitOutcomeCommitted || got.RedirectURI != "" || x.posts.Load() != 1 {
+		t.Fatal("a rejecting login hook did not refuse the explicit link", err)
+	}
+	if nativeJITJourneyCounts(t, x) != before || nativeProviderLoginCounts(t, x.start).events != effects.events {
+		t.Fatal("a rejected link wrote an account, credential, token or lifecycle effect")
+	}
+	if len(x.hooks.before) != 1 || x.hooks.field(t, "sso_login_kind") != "link-existing" || x.hooks.field(t, "sso_login_user") != string(nativeLinkMember) {
+		t.Fatal("the hook did not see one link-existing proposal for the original member")
+	}
+	if _, err := x.completion.LinkCallback(ctx, nativeMemberJourneyCallback(x)); err == nil || len(x.hooks.before) != 1 || x.posts.Load() != 1 {
+		t.Fatal("a replayed refused link called the hook or exchanged again", err)
+	}
+}

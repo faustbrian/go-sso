@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	identifier "github.com/faustbrian/go-identifier/v2"
@@ -381,5 +382,53 @@ EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v JOIN identity.acc
 	}
 	if issued.Issuance.Token == (session.Token{}) {
 		t.Fatal("committed JIT graph has no commit-gated session custody")
+	}
+}
+
+// A login hook sees the redacted JIT proposal once, before Work. A rejection
+// is the same refusal as any ineligible first login and creates nothing; an
+// allowing hook leaves the journey unchanged and observes the commit. Replay
+// never calls the hook again.
+func TestNativeProviderLoginJITJourneyRejectingLoginHook(t *testing.T) {
+	deny := newNativeCallbackJourneyFixture(t, "jit-hook-deny")
+	before := nativeJITJourneyCounts(t, deny)
+	got, err := deny.completion.SigninCallback(deny.start.enable.f.ctx, deny.request)
+	if !errors.Is(err, sso.ErrForbidden) || got.Completion.Outcome == identity.CommitOutcomeCommitted || deny.posts.Load() != 1 {
+		t.Fatal("a rejecting login hook did not refuse the first login", err)
+	}
+	assertNativeCallbackRefusalWithholdsIssuance(t, got)
+	if nativeJITJourneyCounts(t, deny) != before {
+		t.Fatal("a rejected first login created identity, membership, session or token state")
+	}
+	if len(deny.hooks.before) != 1 || deny.hooks.field(t, "sso_login_kind") != "jit-create" || deny.hooks.field(t, "sso_login_user") != "" ||
+		deny.hooks.field(t, "sso_login_protocol") != "oidc" || deny.hooks.field(t, "sso_login_roles") != "" {
+		t.Fatal("the rejecting hook did not see exactly one redacted JIT proposal")
+	}
+	for _, f := range deny.hooks.before[0].Fields {
+		if strings.Contains(f.Value.String, nativeJITMailbox) || strings.Contains(f.Value.String, "@") {
+			t.Fatal("a login hook saw the provider mailbox", f.Name)
+		}
+	}
+	if _, err := deny.completion.SigninCallback(deny.start.enable.f.ctx, deny.request); err == nil || len(deny.hooks.before) != 1 {
+		t.Fatal("a replayed refusal called the login hook again", err)
+	}
+}
+
+func TestNativeProviderLoginJITJourneyAllowingLoginHook(t *testing.T) {
+	allow := newNativeCallbackJourneyFixture(t, "jit-hook-allow")
+	before := nativeJITJourneyCounts(t, allow)
+	got, err := allow.completion.SigninCallback(allow.start.enable.f.ctx, allow.request)
+	if err != nil || got.Completion.Outcome != identity.CommitOutcomeCommitted {
+		t.Fatal("an allowing login hook changed the first login", err)
+	}
+	if after := nativeJITJourneyCounts(t, allow); after.users != before.users+1 || after.members != before.members+1 || after.sessions != before.sessions+1 {
+		t.Fatal("an allowed first login did not create its ordinary-member graph")
+	}
+	if len(allow.hooks.before) != 1 || len(allow.hooks.after) != 1 || allow.hooks.after[0].Observation.Outcome != identity.AttemptedCommitOutcomeCommitted ||
+		allow.hooks.after[0].Context.CommandID != allow.hooks.before[0].Context.CommandID {
+		t.Fatal("the allowing hook did not see one proposal and observe its committed outcome")
+	}
+	if _, err := allow.completion.SigninCallback(allow.start.enable.f.ctx, allow.request); len(allow.hooks.before) != 1 || len(allow.hooks.after) != 1 {
+		t.Fatal("a replayed callback called the login hooks again", err)
 	}
 }

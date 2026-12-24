@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/faustbrian/go-audit"
 	authentication "github.com/faustbrian/go-authentication/v2"
 	"github.com/faustbrian/go-authorization/v3"
 	capabilitypg "github.com/faustbrian/go-capability/postgres/identity"
@@ -24,6 +25,7 @@ import (
 	migrations "github.com/faustbrian/go-migrations/v3"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestNativeSAMLIDPConfirmationCommitsLinkedMemberSessionAndReplayPairOnce(t *testing.T) {
@@ -31,9 +33,35 @@ func TestNativeSAMLIDPConfirmationCommitsLinkedMemberSessionAndReplayPairOnce(t 
 	t.Run("with-logout-custody", func(t *testing.T) { assertNativeSAMLIDPConfirmationJourney(t, true) })
 }
 
+// A rejecting login hook refuses the confirmation through the Kernel
+// terminal: one redacted repeat-login proposal, terminal forbidden, erased
+// pending custody, one denial audit, a released grant and no session; a
+// retry is the same forbidden outcome without a second hook call. An
+// allowing hook observes the committed confirmation once.
+func TestNativeSAMLIDPConfirmationLoginHooks(t *testing.T) {
+	t.Run("reject", func(t *testing.T) {
+		nativeSAMLIDPConfirmationJourney(t, false, &nativeJourneyLoginHook{reject: true})
+	})
+	t.Run("allow", func(t *testing.T) {
+		hook := &nativeJourneyLoginHook{}
+		nativeSAMLIDPConfirmationJourney(t, false, hook, func(_ *nativeSAMLIDPAdmissionFixture, issued ssopg.ProviderLoginCallbackResult, _ func() int) {
+			if len(hook.before) != 1 || len(hook.after) != 1 || hook.after[0].Observation.Outcome != identity.AttemptedCommitOutcomeCommitted ||
+				hook.field(t, "sso_login_kind") != "repeat-login" || hook.field(t, "sso_login_protocol") != "saml" || hook.field(t, "sso_login_user") != "owner" ||
+				hook.before[0].Context.CommandID != issued.Completion.Binding.CommandID {
+				t.Fatal("the allowing hook did not see one proposal and observe its committed confirmation")
+			}
+		})
+	})
+}
+
 type nativeSAMLIDPConfirmedSessionObserver func(*nativeSAMLIDPAdmissionFixture, ssopg.ProviderLoginCallbackResult, func() int)
 
 func assertNativeSAMLIDPConfirmationJourney(t *testing.T, withLogoutCustody bool, afterConfirmation ...nativeSAMLIDPConfirmedSessionObserver) {
+	t.Helper()
+	nativeSAMLIDPConfirmationJourney(t, withLogoutCustody, nil, afterConfirmation...)
+}
+
+func nativeSAMLIDPConfirmationJourney(t *testing.T, withLogoutCustody bool, hook *nativeJourneyLoginHook, afterConfirmation ...nativeSAMLIDPConfirmedSessionObserver) {
 	t.Helper()
 	if len(afterConfirmation) > 1 || len(afterConfirmation) == 1 && afterConfirmation[0] == nil {
 		t.Fatal("select at most one post-confirmation session acceptance partition")
@@ -162,11 +190,18 @@ func assertNativeSAMLIDPConfirmationJourney(t *testing.T, withLogoutCustody bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := ssopg.NewProviderSAMLIDPConfirmationService(arrival, ssopg.ProviderSAMLIDPConfirmationConfig{
+	confirmationConfig := ssopg.ProviderSAMLIDPConfirmationConfig{
 		Audience: "native-saml-idp-app", Session: sessionpg.Config{Schema: "organization_sessions", MaximumDuration: time.Second},
 		Issuer:  session.IssuerConfig{Clock: clock.System{}, MaximumDuration: 3 * time.Second, LookupKey: lookup, TokenSize: 32, Cookie: cookiePolicy},
 		CSRFKey: csrfKey, Remember: rememberPolicy,
-	})
+	}
+	if hook != nil {
+		confirmationConfig.Hooks, err = ssopg.NewLoginHooks([]identity.Hook{hook}, ssopg.LoginHooksConfig{Reasons: []identity.PolicyReason{"blocked"}, MaximumDuration: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	service, err := ssopg.NewProviderSAMLIDPConfirmationService(arrival, confirmationConfig)
 	if err != nil {
 		t.Fatal("compose public native confirmation", err)
 	}
@@ -294,6 +329,10 @@ FROM sso_providers.saml_idp_confirmations WHERE tenant_id=$1`, tenant).
 			tenant, originalEnvelope, originalKey, originalBrowser, originalForm, originalExpiry).Scan(&unchanged); err != nil || !unchanged {
 			t.Fatal("rejected browser confirmation changed original custody", mode, err)
 		}
+	}
+	if hook != nil && hook.reject {
+		assertNativeSAMLIDPConfirmationRefused(t, f.pool.Raw(), x.router, service, request, hook, string(pending.CommandID), existingSessions)
+		return
 	}
 	got, err := service.Confirm(f.ctx, request)
 	if err != nil || got.Completion.Outcome != identity.CommitOutcomeCommitted ||
@@ -560,5 +599,56 @@ FOR EACH ROW EXECUTE FUNCTION audit.fixture_unavailable_saml_audit()`); err != n
 	got, err = service.RecoverConfirmation(f.ctx, q, caller)
 	if got.Outcome != identity.CommitOutcomeNotCommitted || got.Binding != b || err == nil {
 		t.Fatal("recovery could not prove rollback once the contradictory custody was absent", got.Outcome, err)
+	}
+}
+
+func assertNativeSAMLIDPConfirmationRefused(t *testing.T, pool *pgxpool.Pool, router *ssopg.ProviderRouter, service *ssopg.ProviderSAMLIDPConfirmationService, request ssopg.SAMLIDPConfirmationRequest, hook *nativeJourneyLoginHook, pending string, existingSessions int) {
+	t.Helper()
+	ctx := t.Context()
+	denied, err := service.Confirm(ctx, request)
+	assertNativeSAMLCallbackWithholdsIssuance(t, denied)
+	if !errors.Is(err, sso.ErrForbidden) || denied.Completion.Outcome != identity.CommitOutcomeNotCommitted {
+		t.Fatal("a rejecting login hook did not settle the confirmation as a known refusal", denied.Completion.Outcome, err)
+	}
+	if len(hook.before) != 1 || len(hook.after) != 0 || hook.field(t, "sso_login_kind") != "repeat-login" ||
+		hook.field(t, "sso_login_protocol") != "saml" || hook.field(t, "sso_login_user") != "owner" {
+		t.Fatal("the rejecting hook did not see exactly one redacted repeat-login proposal")
+	}
+	settled := func() {
+		t.Helper()
+		var erased, terminal bool
+		var released, denials, sessions, issuances, members int
+		err := pool.QueryRow(ctx, `SELECT
+ p.completed_at IS NOT NULL AND p.completion_command_id IS NOT NULL AND p.binding_envelope IS NULL AND p.confirmation_key_version IS NULL AND p.browser_digest IS NULL AND p.form_digest IS NULL,
+ j.state='aborted' AND j.result IS NOT NULL AND j.command_plan IS NULL AND j.preparation_ciphertext IS NULL AND j.preparation_ciphertext_generation IS NULL,
+ (SELECT count(*) FROM public.capability_identity_one_use WHERE tenant_id=p.tenant_id AND origin_command_id=$2 AND purpose='identity.sso.saml-idp-init' AND state='released' AND uses=0),
+ (SELECT count(*) FROM audit.records WHERE tenant_id=p.tenant_id AND action='identity.sso.login' AND outcome<>$3),
+ (SELECT count(*) FROM organization_sessions.sessions),
+ (SELECT count(*) FROM organization_sessions.session_issuances WHERE tenant_id=p.tenant_id AND purpose='identity.sso.saml-idp-init'),
+ (SELECT count(*) FROM sso_providers.saml_replay_members WHERE tenant_id=p.tenant_id AND callback_purpose='identity.sso.saml-idp-init')
+FROM sso_providers.saml_idp_confirmations p
+JOIN identity.commands j ON j.tenant_id=p.tenant_id AND j.command_id=p.completion_command_id AND j.purpose='identity.sso.saml-idp-init'
+WHERE p.tenant_id=$1 AND p.confirmation_id=decode(translate($2,'-_','+/')||'==','base64')`, string(request.TenantID), pending, int16(audit.OutcomeSucceeded)).
+			Scan(&erased, &terminal, &released, &denials, &sessions, &issuances, &members)
+		if err != nil || !erased || !terminal || released != 1 || denials != 1 || sessions != existingSessions || issuances != 0 || members != 0 {
+			t.Fatal("IdP refusal did not erase custody, release the grant and commit one denial terminal without a session", err, erased, terminal, released, denials, sessions, issuances, members)
+		}
+	}
+	settled()
+	repeated, err := service.Confirm(ctx, request)
+	assertNativeSAMLCallbackWithholdsIssuance(t, repeated)
+	if !errors.Is(err, sso.ErrForbidden) || repeated.Completion != (identity.CommandResult{}) || len(hook.before) != 1 {
+		t.Fatal("a second Confirm after the refusal reached the Kernel, Generate or the hook", repeated.Completion.Outcome, err)
+	}
+	settled()
+	// A racing Confirm replays the stored not-committed receipt; the erased
+	// pending custody marks it as the denial, while a command that completed
+	// nothing stays unavailable.
+	if err := ssopg.StoredNotCommittedErrorForTest(ctx, router, request.TenantID, denied.Completion.Binding.CommandID, true); !errors.Is(err, sso.ErrForbidden) {
+		t.Fatal("the refused confirmation's replayed receipt was not forbidden", err)
+	}
+	other := identity.CommandID(base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 16)))
+	if err := ssopg.StoredNotCommittedErrorForTest(ctx, router, request.TenantID, other, true); !errors.Is(err, sso.ErrUnavailable) {
+		t.Fatal("a confirmation command that erased nothing was not unavailable", err)
 	}
 }

@@ -121,7 +121,7 @@ func (s *ProviderLoginCompletionService) linkCallback(ctx context.Context, reque
 		return out, err
 	}
 	p := &providerLoginCallbackPhase{providerLoginCallbackInvocation: invocation, grant: grant,
-		transport: transport, oidc: selection, input: request.Input, policy: s.policy}
+		transport: transport, oidc: selection, input: request.Input, policy: s.policy, loginHooks: s.hooks}
 	defer func() {
 		if p.refusal != nil {
 			clear(p.refusal.Terminal)
@@ -145,6 +145,7 @@ func (s *ProviderLoginCompletionService) linkCallback(ctx context.Context, reque
 	}
 	entered = found.Binding.Metadata.CallbackCommand
 	result, err := coordinator.ExecutePreparedFeature(ctx, p.command, plan)
+	p.observeLoginHooks(ctx, result)
 	out.Completion = result
 	if err != nil {
 		var conflict identity.ConflictError
@@ -152,6 +153,9 @@ func (s *ProviderLoginCompletionService) linkCallback(ctx context.Context, reque
 			return out, sso.ErrForbidden
 		}
 		return out, providerError(ctx, err)
+	}
+	if notCommittedReplay(result, entered) {
+		return out, p.service.router.storedNotCommittedError(ctx, found.Row.TenantID, entered, false)
 	}
 	if result.Validate() != nil || result.Binding.CommandID != entered || result.Outcome != identity.CommitOutcomeCommitted {
 		return out, sso.ErrUnavailable
@@ -353,6 +357,9 @@ func (p *providerLoginCallbackPhase) prepareMemberAccepted(ctx context.Context, 
 		UserID: account.UserID, Kind: identity.CredentialProvider, Owner: "sso", Version: 1}, AccountID: account.ID, Usable: true}
 	change := identity.AccountLinkChange{Mode: identity.AccountLinkExplicit, Account: account, Method: &method,
 		ExpectedUserVersion: state.Access.User.Version, ExpectedSocialLinkVersion: state.SocialLinkVersion, ExpectedCredentialVersion: state.CredentialVersion}
+	if err := p.runLoginHooks(ctx, LoginHookKindLinkExisting, account.UserID, nil); err != nil {
+		return p.sealLoginHookRefusal(ctx, generation, err)
+	}
 	intent := kernel.SSOOIDCExplicitLinkIntent{Change: change, ActorCredential: p.member.credential, ValidUntil: until}
 	field, err := kernel.SSOOIDCExplicitLinkField(intent)
 	if err != nil {

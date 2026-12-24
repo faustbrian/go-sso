@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Add `LoginHooks` (`NewLoginHooks`), the SSO login policy over the kernel
+  `identity.HookRunner`, selected by the optional `Hooks` field of
+  `ProviderLoginCompletionConfig` (OIDC, OAuth2 and explicit link),
+  `ProviderSAMLLoginCompletionConfig` and `ProviderSAMLIDPConfirmationConfig`.
+  Before sees a redacted read-only proposal (kind repeat-login, jit-create or
+  link-existing; protocol; provider; organization; existing user ID, empty for
+  JIT; up to 32 proposed role IDs, comma-joined) after the protocol exchange
+  and before Work, never a token, claim or email; enrichment is refused. A
+  rejection is the generation's terminal refusal (`sso.ErrForbidden`) with
+  nothing written; a hook failure or timeout fails closed. After observes a
+  fresh committed or not-committed outcome after the transaction closes.
+  Neither runs on replay or recovery.
+
+- A definitive SAML ACS or unsolicited SAML confirmation refusal now settles
+  through the Kernel refusal terminal instead of an unknown, retryable
+  outcome: the login transaction or pending confirmation custody is erased,
+  the original one-use grant is released and one denial audit commits with
+  the denied receipt. A retry returns `sso.ErrForbidden`. A confirmation that
+  expires before it is refused keeps its previous outcome.
+
 - Breaking: `EnforcementUpdateKeyedService.Update` is now the v1
   `identity.sso.enforcement.update` operation for a browser.
   `EnforcementUpdateKeyedRequest` carries `VerifiedDomains` (1..128) and

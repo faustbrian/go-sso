@@ -65,6 +65,10 @@ type ProviderSAMLLoginCompletionConfig struct {
 	// last-login observation inside each successful signin's own commit. The
 	// policy must allow it.
 	LastLoginMethod *session.LastLoginMethodPolicy
+	// Hooks, when set, runs application login hooks (see LoginHooks) on each
+	// fresh sign-in or link proposal before it is sealed, and observes its
+	// known outcome after the transaction closes.
+	Hooks *LoginHooks
 }
 
 // ProviderSAMLLoginCompletionService owns SP-initiated linked-member SAML ACS
@@ -80,6 +84,7 @@ type ProviderSAMLLoginCompletionService struct {
 	effect              *sessionpg.SSOSAMLSigninEffect
 	roleSync            *samlRoleSyncProfile
 	jitPolicies         map[sso.ProviderID]providerSAMLJITPolicy
+	hooks               *LoginHooks
 }
 
 func (SAMLSigninCallbackRequest) Format(f fmt.State, _ rune) {
@@ -145,7 +150,7 @@ func newProviderSAMLLoginCompletionService(start *ProviderLoginService, c Provid
 	if _, err := session.NewSSOSAMLSessionIssuerWithCSRF(&providerLoginCallbackPhase{}, c.Issuer, c.CSRFKey); err != nil {
 		return nil, sso.ErrInvalidInput
 	}
-	return &ProviderSAMLLoginCompletionService{start: start, policy: policy, issuer: c.Issuer, csrfKey: c.CSRFKey, verify: c.Verify, verifyLogoutSubject: verify, effect: effect}, nil
+	return &ProviderSAMLLoginCompletionService{start: start, policy: policy, issuer: c.Issuer, csrfKey: c.CSRFKey, verify: c.Verify, verifyLogoutSubject: verify, effect: effect, hooks: c.Hooks}, nil
 }
 
 // NewProviderSAMLLoginCompletionServiceWithLogoutSubject explicitly selects
@@ -239,6 +244,7 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallback(ctx context.Context,
 		providerLoginCallbackInvocation: providerLoginCallbackInvocation{service: s.start, found: found, original: admitted.original,
 			authority: admitted.authority, flow: admitted.flow, browser: request.Browser, command: command},
 		grant: admitted.grant, policy: s.policy, saml: &samlLoginCallbackPhase{effect: s.effect, admitted: admitted, logoutSubject: logoutSubject, logoutCustody: s.logoutCustody},
+		loginHooks: s.hooks,
 	}
 	defer func() {
 		if phase.execution != nil {
@@ -266,6 +272,7 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallback(ctx context.Context,
 	}
 	entered = found.Binding.Metadata.CallbackCommand
 	result, err := coordinator.ExecutePreparedFeature(ctx, command, plan)
+	phase.observeLoginHooks(ctx, result)
 	out.Completion = result
 	if err != nil {
 		var unknown identity.UnknownCommitError
@@ -273,6 +280,9 @@ func (s *ProviderSAMLLoginCompletionService) SigninCallback(ctx context.Context,
 			return out, unknown
 		}
 		return out, providerError(ctx, err)
+	}
+	if notCommittedReplay(result, entered) {
+		return out, phase.service.router.storedNotCommittedError(ctx, found.Row.TenantID, entered, false)
 	}
 	if result.Validate() != nil || result.Binding.CommandID != entered || result.Outcome != identity.CommitOutcomeCommitted {
 		return out, sso.ErrUnavailable

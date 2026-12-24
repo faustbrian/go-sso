@@ -10,9 +10,11 @@ import (
 	"errors"
 	"math/big"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/faustbrian/go-audit"
 	"github.com/faustbrian/go-clock"
 	identifier "github.com/faustbrian/go-identifier/v2"
 	identity "github.com/faustbrian/go-identity"
@@ -333,5 +335,83 @@ CREATE TRIGGER reject_saml_jit_outbox BEFORE INSERT ON public.outbox_messages FO
 	}
 	if err == nil || got.Completion.Outcome != identity.CommitOutcomeNotCommitted || nativeSAMLJITCounts(t, x) != before || nativeSAMLCallbackSuccessCounts(t, x.callback) != effects {
 		t.Fatal("late failure retained original SAML JIT/member/factor/authority/session/replay effects", got.Completion.Outcome, err)
+	}
+}
+
+// A rejecting login hook sees one redacted SAML JIT proposal and refuses the
+// first login through the Kernel terminal: the callback custody is erased,
+// the command ends denied with one denial audit and released one-use state,
+// and a retry returns the same forbidden outcome without a second hook call.
+func TestNativeSAMLJITCallbackRejectingLoginHook(t *testing.T) {
+	x := newNativeSAMLJITFixture(t)
+	f := x.callback.start.start.enable.f
+	recorder := &nativeJourneyLoginHook{reject: true}
+	hooks, err := ssopg.NewLoginHooks([]identity.Hook{recorder}, ssopg.LoginHooksConfig{Reasons: []identity.PolicyReason{"blocked"}, MaximumDuration: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := x.callback.completionConfig
+	config.Hooks = hooks
+	plain, err := ssopg.NewProviderSAMLLoginCompletionService(x.callback.start.start.service, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.callback.completion, err = plain.WithJIT(x.config); err != nil {
+		t.Fatal(err)
+	}
+	tenant, entered := x.callback.start.start.config.TenantID, identity.CommandID(x.callback.callback)
+	// A not-committed receipt whose login custody is still pending, as after a
+	// dependency failure or deadline, stays unavailable.
+	if err := ssopg.StoredNotCommittedErrorForTest(f.ctx, x.callback.start.router, tenant, entered, false); !errors.Is(err, sso.ErrUnavailable) {
+		t.Fatal("a pending login transaction's not-committed receipt was not unavailable", err)
+	}
+	before, effects := nativeSAMLJITCounts(t, x), nativeSAMLCallbackSuccessCounts(t, x.callback)
+	got, err := x.callback.completion.SigninCallback(f.ctx, x.callback.request)
+	assertNativeSAMLCallbackWithholdsIssuance(t, got)
+	if !errors.Is(err, sso.ErrForbidden) || got.Completion.Outcome != identity.CommitOutcomeNotCommitted {
+		t.Fatal("a rejecting login hook did not settle the SAML first login as a known refusal", got.Completion.Outcome, err)
+	}
+	if nativeSAMLJITCounts(t, x) != before || nativeSAMLCallbackSuccessCounts(t, x.callback) != effects {
+		t.Fatal("a rejected SAML first login wrote identity, member, session, replay or success effects")
+	}
+	if len(recorder.before) != 1 || len(recorder.after) != 0 || recorder.field(t, "sso_login_kind") != "jit-create" ||
+		recorder.field(t, "sso_login_protocol") != "saml" || recorder.field(t, "sso_login_user") != "" {
+		t.Fatal("the rejecting hook did not see exactly one redacted SAML JIT proposal")
+	}
+	for _, field := range recorder.before[0].Fields {
+		if strings.Contains(field.Value.String, "@") {
+			t.Fatal("a login hook saw the asserted mailbox", field.Name)
+		}
+	}
+	assertNativeSAMLCallbackRefusalSettled(t, x.callback)
+	repeated, err := x.callback.completion.SigninCallback(f.ctx, x.callback.request)
+	assertNativeSAMLCallbackWithholdsIssuance(t, repeated)
+	if !errors.Is(err, sso.ErrForbidden) || repeated.Completion != (identity.CommandResult{}) || len(recorder.before) != 1 {
+		t.Fatal("a second ACS after the refusal reached the Kernel, Generate or the hook", repeated.Completion.Outcome, err)
+	}
+	assertNativeSAMLCallbackRefusalSettled(t, x.callback)
+	// A racing ACS that passed lookup before the refusal replays the stored
+	// not-committed receipt; the erased custody marks it as the denial.
+	if err := ssopg.StoredNotCommittedErrorForTest(f.ctx, x.callback.start.router, tenant, entered, false); !errors.Is(err, sso.ErrForbidden) {
+		t.Fatal("the refused callback's replayed receipt was not forbidden", err)
+	}
+}
+
+func assertNativeSAMLCallbackRefusalSettled(t *testing.T, x *nativeSAMLCallbackFixture) {
+	t.Helper()
+	f := x.start.start.enable.f
+	var completed, erased, terminal bool
+	var denials, released int
+	err := f.pool.Raw().QueryRow(f.ctx, `SELECT
+l.completed_at IS NOT NULL,l.verifier_envelope IS NULL,
+j.state='aborted' AND j.result IS NOT NULL AND j.command_plan IS NULL AND j.preparation_ciphertext IS NULL AND j.preparation_ciphertext_generation IS NULL,
+(SELECT count(*) FROM audit.records WHERE tenant_id=$1 AND action='identity.sso.login' AND correlation_id=$2 AND outcome<>$4),
+(SELECT count(*) FROM public.capability_identity_one_use WHERE tenant_id=$1 AND command_id=$2 AND state='released' AND uses=0)
+FROM sso_providers.login_transactions l
+JOIN identity.commands j ON j.tenant_id=l.tenant_id AND j.command_id=$3 AND j.purpose='identity.sso.saml-acs'
+WHERE l.tenant_id=$1 AND l.callback_command_id=$2`, string(x.start.start.config.TenantID), x.callback, x.binary, int16(audit.OutcomeSucceeded)).
+		Scan(&completed, &erased, &terminal, &denials, &released)
+	if err != nil || !completed || !erased || !terminal || denials != 1 || released != 1 {
+		t.Fatal("SAML refusal did not erase custody, release one-use state and commit one denial terminal", err, completed, erased, terminal, denials, released)
 	}
 }

@@ -7,12 +7,15 @@ import (
 
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
+	envelope "github.com/faustbrian/go-secret-envelope/v2"
 )
 
 const providerLoginRefusalKind = "sso-oidc-callback-refused-v1\x00"
 const providerLoginRefusalPurpose = "oidc-callback-refused-v1"
 const providerOAuth2LoginRefusalKind = "sso-oauth2-callback-refused-v1\x00"
 const providerOAuth2LoginRefusalPurpose = "oauth2-callback-refused-v1"
+const providerSAMLLoginRefusalKind = "sso-saml-callback-refused-v1\x00"
+const providerSAMLLoginRefusalPurpose = "saml-callback-refused-v1"
 
 // Refusal retains only timing and original terminal correlation, never the
 // provider error/body, original proof or verifier, recipient, or token material.
@@ -26,11 +29,8 @@ func (p *providerLoginCallbackPhase) sealProviderLoginCallbackRefusal(ctx contex
 	if err := p.checkOriginal(now); err != nil {
 		return nil, err
 	}
-	kind, purpose := providerLoginRefusalKind, providerLoginRefusalPurpose
-	if p.oauth2 != nil {
-		kind, purpose = providerOAuth2LoginRefusalKind, providerOAuth2LoginRefusalPurpose
-	}
-	aad, err := p.callbackOutputContext(generation, purpose)
+	kind, purpose := p.refusalKind()
+	aad, err := p.refusalContext(generation, purpose)
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +53,25 @@ func (p *providerLoginCallbackPhase) sealProviderLoginCallbackRefusal(ctx contex
 	return append([]byte(kind), wire...), nil
 }
 
+func (p *providerLoginCallbackPhase) refusalKind() (kind, purpose string) {
+	switch {
+	case p.saml != nil:
+		return providerSAMLLoginRefusalKind, providerSAMLLoginRefusalPurpose
+	case p.oauth2 != nil:
+		return providerOAuth2LoginRefusalKind, providerOAuth2LoginRefusalPurpose
+	}
+	return providerLoginRefusalKind, providerLoginRefusalPurpose
+}
+
+func (p *providerLoginCallbackPhase) refusalContext(generation uint64, purpose string) (envelope.Context, error) {
+	if p.saml != nil {
+		return p.samlContext(generation, purpose)
+	}
+	return p.callbackOutputContext(generation, purpose)
+}
+
 func (p *providerLoginCallbackPhase) RestoreSSOOIDCPreparationRefusal(ctx context.Context, original identity.Command, generation uint64, wire []byte) (bool, error) {
-	if p == nil || p.oauth2 != nil {
+	if p == nil || p.oauth2 != nil || p.saml != nil {
 		return false, identity.ForbiddenError{}
 	}
 	return p.restorePreparationRefusal(ctx, original, generation, wire, providerLoginRefusalKind, providerLoginRefusalPurpose)
@@ -67,6 +84,13 @@ func (p *providerLoginCallbackPhase) RestoreSSOOAuth2PreparationRefusal(ctx cont
 	return p.restorePreparationRefusal(ctx, original, generation, wire, providerOAuth2LoginRefusalKind, providerOAuth2LoginRefusalPurpose)
 }
 
+func (p *providerLoginCallbackPhase) RestoreSSOSAMLPreparationRefusal(ctx context.Context, original identity.Command, generation uint64, wire []byte) (bool, error) {
+	if p == nil || p.saml == nil || p.found.Row.Protocol != providerProtocolSAML {
+		return false, identity.ForbiddenError{}
+	}
+	return p.restorePreparationRefusal(ctx, original, generation, wire, providerSAMLLoginRefusalKind, providerSAMLLoginRefusalPurpose)
+}
+
 func (p *providerLoginCallbackPhase) restorePreparationRefusal(ctx context.Context, original identity.Command, generation uint64, wire []byte, kind, purpose string) (bool, error) {
 	// The kind is only a dispatch hint. The dedicated authenticated context
 	// must verify before it can select any irreversible terminal action.
@@ -77,7 +101,7 @@ func (p *providerLoginCallbackPhase) restorePreparationRefusal(ctx context.Conte
 	if p == nil || p.service == nil || p.refusal != nil || p.execution != nil || original != p.command {
 		return false, identity.ForbiddenError{}
 	}
-	aad, err := p.callbackOutputContext(generation, purpose)
+	aad, err := p.refusalContext(generation, purpose)
 	if err != nil {
 		return false, err
 	}
@@ -109,7 +133,7 @@ func (p *providerLoginCallbackPhase) restorePreparationRefusal(ctx context.Conte
 }
 
 func (p *providerLoginCallbackPhase) CleanupSSOOIDCPreparationRefusal(ctx context.Context, w kernel.Work) error {
-	if p == nil || p.oauth2 != nil {
+	if p == nil || p.oauth2 != nil || p.saml != nil {
 		return identity.ForbiddenError{}
 	}
 	return p.cleanupPreparationRefusal(ctx, w)
@@ -117,6 +141,13 @@ func (p *providerLoginCallbackPhase) CleanupSSOOIDCPreparationRefusal(ctx contex
 
 func (p *providerLoginCallbackPhase) CleanupSSOOAuth2PreparationRefusal(ctx context.Context, w kernel.Work) error {
 	if p == nil || p.oauth2 == nil || p.found.Row.Protocol != providerProtocolOAuth2 {
+		return identity.ForbiddenError{}
+	}
+	return p.cleanupPreparationRefusal(ctx, w)
+}
+
+func (p *providerLoginCallbackPhase) CleanupSSOSAMLPreparationRefusal(ctx context.Context, w kernel.Work) error {
+	if p == nil || p.saml == nil || p.found.Row.Protocol != providerProtocolSAML {
 		return identity.ForbiddenError{}
 	}
 	return p.cleanupPreparationRefusal(ctx, w)
@@ -138,3 +169,4 @@ func (p *providerLoginCallbackPhase) cleanupPreparationRefusal(ctx context.Conte
 
 var _ kernel.SSOOIDCPreparationRefusalContributor = (*providerLoginCallbackPhase)(nil)
 var _ kernel.SSOOAuth2PreparationRefusalContributor = (*providerLoginCallbackPhase)(nil)
+var _ kernel.SSOSAMLPreparationRefusalContributor = (*providerLoginCallbackPhase)(nil)

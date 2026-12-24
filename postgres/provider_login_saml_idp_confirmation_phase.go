@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"strconv"
 	"time"
 
@@ -41,6 +43,18 @@ type samlIDPConfirmationPhase struct {
 	canDisclose    bool
 	logoutCustody  *SAMLLogoutSubjectCustody
 	preparedLogout *samlPreparedLogoutSubject
+	loginHooks     *LoginHooks
+	hookProposal   *loginHookProposal
+	refused        bool
+}
+
+const samlIDPConfirmationRefusalKind = "sso-saml-idp-confirmation-refused-v1\x00"
+const samlIDPConfirmationRefusalPurpose = "saml-idp-confirmation-refused-v1"
+
+// samlIDPConfirmationRefusal retains only when the confirmation was refused,
+// never the hook reason, browser custody, session or assertion material.
+type samlIDPConfirmationRefusal struct {
+	RefusedAt time.Time
 }
 
 type samlIDPConfirmationLogoutOutput struct {
@@ -49,6 +63,7 @@ type samlIDPConfirmationLogoutOutput struct {
 }
 
 var _ kernel.SSOSAMLIDPConfirmationContributor = (*samlIDPConfirmationPhase)(nil)
+var _ kernel.SSOSAMLIDPConfirmationPreparationRefusalContributor = (*samlIDPConfirmationPhase)(nil)
 var _ session.IssueExecutor = (*samlIDPConfirmationPhase)(nil)
 
 func samlIDPConfirmationDescriptor() kernel.ContributorDescriptor {
@@ -158,7 +173,7 @@ func (*samlIDPConfirmationPhase) GenerateFeaturePreparation(context.Context, ide
 
 func (a samlIDPConfirmationAdmission) Generate(ctx context.Context, generation uint64) ([]byte, error) {
 	if err := a.Check(ctx); err != nil {
-		return nil, err
+		return a.phase.sealRefusal(ctx, generation, err)
 	}
 	p := a.phase
 	aad, err := p.outputAAD(generation)
@@ -180,6 +195,16 @@ func (a samlIDPConfirmationAdmission) Generate(ctx context.Context, generation u
 	accountFields, err := kernel.SSOSAMLIDPConfirmationAccountFields(p.account())
 	if err != nil {
 		return nil, err
+	}
+	if p.loginHooks != nil {
+		input, _ := p.command.SAMLIDPConfirmationFeature()
+		proposal := loginHookProposal{operation: input.Binding.OperationID, tenant: input.Binding.TenantID, command: input.Binding.CommandID,
+			kind: LoginHookKindRepeatLogin, protocol: providerProtocolSAML, provider: p.pending.Provider, organization: p.pending.Organization,
+			user: p.account().Account.UserID}
+		if err := p.loginHooks.before(ctx, proposal); err != nil {
+			return p.sealRefusal(ctx, generation, err)
+		}
+		p.hookProposal = &proposal
 	}
 	fields := append(sessionFields, accountFields...)
 	var output any = fields
@@ -210,12 +235,93 @@ func (a samlIDPConfirmationAdmission) Generate(ctx context.Context, generation u
 }
 
 func (p *samlIDPConfirmationPhase) outputAAD(generation uint64) (envelope.Context, error) {
+	return p.outputContext(generation, "saml-idp-session-output-v1")
+}
+
+// sealRefusal seals a definitive refusal as this generation's output, so the
+// Kernel settles the confirmation as denied instead of leaving it unknown and
+// retryable. Only a ForbiddenError inside the confirmation window is
+// definitive; an expired confirmation cannot complete its pending row, and
+// any other error stays an error.
+func (p *samlIDPConfirmationPhase) sealRefusal(ctx context.Context, generation uint64, err error) ([]byte, error) {
+	if !errors.As(err, new(identity.ForbiddenError)) || ctx.Err() != nil {
+		return nil, err
+	}
+	now := p.arrival.admission.router.config.Clock.Now().UTC().Truncate(time.Microsecond)
+	if now.Before(p.pending.IssuedAt) || !now.Before(p.grant.ExpiresAt) {
+		return nil, err
+	}
+	aad, contextErr := p.outputContext(generation, samlIDPConfirmationRefusalPurpose)
+	if contextErr != nil {
+		return nil, contextErr
+	}
+	plain, encodeErr := providerLoginPayloadEncode(samlIDPConfirmationRefusal{RefusedAt: now})
+	defer clear(plain)
+	if encodeErr != nil {
+		return nil, identity.UnavailableError{}
+	}
+	wire, sealErr := p.arrival.payload.seal(ctx, aad, plain, providerLoginCallbackCipherLimit)
+	defer clear(wire)
+	if sealErr != nil {
+		return nil, sealErr
+	}
+	return append([]byte(samlIDPConfirmationRefusalKind), wire...), nil
+}
+
+// RestoreSSOSAMLIDPConfirmationPreparationRefusal authenticates this
+// generation's sealed refusal for the original paired custody. Any other
+// output returns false; the kind prefix alone selects nothing.
+func (p *samlIDPConfirmationPhase) RestoreSSOSAMLIDPConfirmationPreparationRefusal(ctx context.Context, c identity.Command, generation uint64, wire []byte) (bool, error) {
+	sealed, marked := bytes.CutPrefix(wire, []byte(samlIDPConfirmationRefusalKind))
+	if !marked {
+		return false, nil
+	}
+	if p == nil || p.arrival == nil || p.refused || p.execution != (identity.Command{}) || c == (identity.Command{}) || c != p.command {
+		return false, identity.ForbiddenError{}
+	}
+	aad, err := p.outputContext(generation, samlIDPConfirmationRefusalPurpose)
+	if err != nil {
+		return false, err
+	}
+	plain, err := p.arrival.payload.open(ctx, aad, sealed, providerLoginCallbackCipherLimit, providerLoginCallbackPlainLimit)
+	if err != nil {
+		return false, err
+	}
+	defer clear(plain)
+	var refused samlIDPConfirmationRefusal
+	if err := providerLoginPayloadDecode(plain, &refused); err != nil {
+		return false, err
+	}
+	now := p.arrival.admission.router.config.Clock.Now().UTC()
+	if refused.RefusedAt.Before(p.pending.IssuedAt) || !refused.RefusedAt.Before(p.grant.ExpiresAt) || refused.RefusedAt.After(now) {
+		return false, identity.ForbiddenError{}
+	}
+	p.refused = true
+	return true, nil
+}
+
+// CleanupSSOSAMLIDPConfirmationPreparationRefusal erases the pending
+// confirmation's browser and form custody under the refused command, so the
+// same pending arrival can never be confirmed later. It issues no session.
+func (p *samlIDPConfirmationPhase) CleanupSSOSAMLIDPConfirmationPreparationRefusal(ctx context.Context, w kernel.Work) error {
+	if p == nil || !p.refused || p.execution != (identity.Command{}) || ctx == nil {
+		return identity.ForbiddenError{}
+	}
+	binding, feature, lifecycle, err := w.FeatureScope(p)
+	original, ok := p.command.SAMLIDPConfirmationFeature()
+	if err != nil || !ok || binding != original.Binding || !exactSAMLIDPPendingConfirmationScope(feature, lifecycle) {
+		return identity.ForbiddenError{}
+	}
+	return writeSAMLIDPPendingConfirmation(ctx, w.Exec, binding, p.pending)
+}
+
+func (p *samlIDPConfirmationPhase) outputContext(generation uint64, purpose string) (envelope.Context, error) {
 	original, ok := p.command.SAMLIDPConfirmationFeature()
 	if !ok || generation == 0 {
 		return envelope.Context{}, identity.ForbiddenError{}
 	}
 	digest := sha256.Sum256(p.pending.Envelope)
-	return envelope.NewContext(map[string]string{"owner": "sso/postgres", "purpose": "saml-idp-session-output-v1",
+	return envelope.NewContext(map[string]string{"owner": "sso/postgres", "purpose": purpose,
 		"tenant": string(original.Binding.TenantID), "completion": string(original.Binding.CommandID), "pending": original.Binding.RecordID,
 		"origin": hex.EncodeToString(digest[:]), "generation": strconv.FormatUint(generation, 10), "audience": p.audience,
 		"remember": samlIDPConfirmationRemember(p.remember)})
@@ -234,7 +340,7 @@ func (p *samlIDPConfirmationPhase) RestoreFeaturePreparation(ctx context.Context
 		return identity.Command{}, kernel.CommandPlan{}, identity.ForbiddenError{}
 	}
 	original, ok := c.SAMLIDPConfirmationFeature()
-	if !ok || c != p.command {
+	if !ok || c != p.command || p.refused || bytes.HasPrefix(wire, []byte(samlIDPConfirmationRefusalKind)) {
 		return deny()
 	}
 	digest := sha256.Sum256(wire)

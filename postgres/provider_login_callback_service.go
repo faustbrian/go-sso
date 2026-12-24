@@ -47,6 +47,10 @@ type ProviderLoginCompletionConfig struct {
 	// last-login observation inside each successful signin's own commit. The
 	// policy must allow it.
 	LastLoginMethod *session.LastLoginMethodPolicy
+	// Hooks, when set, runs application login hooks (see LoginHooks) on each
+	// fresh sign-in or link proposal before it is sealed, and observes its
+	// known outcome after the transaction closes.
+	Hooks *LoginHooks
 }
 
 // ProviderLoginCallbackRequest is for an owned query transport after parsing
@@ -112,6 +116,7 @@ type ProviderLoginCompletionService struct {
 	issuer              session.IssuerConfig
 	csrfKey             session.CSRFKey
 	oidcCallbackFactory OIDCCallbackAdapterFactory
+	hooks               *LoginHooks
 }
 
 // NewProviderLoginCompletionService validates trusted composition without
@@ -163,7 +168,7 @@ func NewProviderLoginCompletionService(start *ProviderLoginService, config Provi
 		validator.Close()
 		owners[key] = transport
 	}
-	return &ProviderLoginCompletionService{start: start, profiles: owners, protocolProfiles: protocolProfiles, policy: policy, effect: effect, issuer: config.Issuer, csrfKey: config.CSRFKey}, nil
+	return &ProviderLoginCompletionService{start: start, profiles: owners, protocolProfiles: protocolProfiles, policy: policy, effect: effect, issuer: config.Issuer, csrfKey: config.CSRFKey, hooks: config.Hooks}, nil
 }
 
 // NewProviderLoginCompletionServiceWithRoleSync explicitly selects repeat-login
@@ -280,6 +285,7 @@ func (s *ProviderLoginCompletionService) signinCallback(ctx context.Context, req
 	phase := &providerLoginCallbackPhase{
 		providerLoginCallbackInvocation: providerLoginCallbackInvocation{service: s.start, found: found, original: original, authority: authority, flow: flow, browser: request.Browser, command: command},
 		grant:                           grant, transport: transport, oidc: selection, input: request.Input, effect: s.effect, policy: s.policy, roleMapping: assignedRoles, jitPolicy: assignedJIT,
+		loginHooks: s.hooks,
 	}
 	defer func() {
 		if phase.refusal != nil {
@@ -308,6 +314,7 @@ func (s *ProviderLoginCompletionService) signinCallback(ctx context.Context, req
 	}
 	entered = found.Binding.Metadata.CallbackCommand
 	result, err := coordinator.ExecutePreparedFeature(ctx, command, plan)
+	phase.observeLoginHooks(ctx, result)
 	out.Completion = result
 	if err != nil {
 		// An occupied mailbox, occupied subject or admission conflict must
@@ -318,6 +325,9 @@ func (s *ProviderLoginCompletionService) signinCallback(ctx context.Context, req
 			return out, sso.ErrForbidden
 		}
 		return out, providerError(ctx, err)
+	}
+	if notCommittedReplay(result, entered) {
+		return out, s.start.router.storedNotCommittedError(ctx, found.Row.TenantID, entered, false)
 	}
 	if result.Validate() != nil || result.Binding.CommandID != entered || result.Outcome != identity.CommitOutcomeCommitted {
 		return out, sso.ErrUnavailable

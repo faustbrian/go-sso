@@ -33,6 +33,9 @@ type ProviderSAMLIDPConfirmationConfig struct {
 	// last-login observation inside each successful signin's own commit. The
 	// policy must allow it.
 	LastLoginMethod *session.LastLoginMethodPolicy
+	// Hooks, when set, runs application login hooks (see LoginHooks) on each
+	// fresh confirmation before it is sealed and observes its known outcome.
+	Hooks *LoginHooks
 }
 
 func (ProviderSAMLIDPConfirmationConfig) Format(f fmt.State, _ rune) {
@@ -123,7 +126,7 @@ func (s *ProviderSAMLIDPConfirmationService) Confirm(ctx context.Context, reques
 	}
 	defer clear(pending.Envelope)
 	defer clear(original.Proof)
-	phase := &samlIDPConfirmationPhase{arrival: s.arrival, effect: s.effect, pending: pending, original: original, audience: s.config.Audience, remember: s.config.Remember, logoutCustody: s.logoutCustody}
+	phase := &samlIDPConfirmationPhase{arrival: s.arrival, effect: s.effect, pending: pending, original: original, audience: s.config.Audience, remember: s.config.Remember, logoutCustody: s.logoutCustody, loginHooks: s.config.Hooks}
 	defer func() {
 		if phase.preparedLogout != nil {
 			clear(phase.preparedLogout.Envelope)
@@ -155,6 +158,9 @@ func (s *ProviderSAMLIDPConfirmationService) Confirm(ctx context.Context, reques
 		return out, providerError(ctx, err)
 	}
 	result, err := coordinator.ExecutePreparedFeature(ctx, command, phase.declaration)
+	if phase.loginHooks != nil && phase.hookProposal != nil {
+		phase.loginHooks.after(ctx, *phase.hookProposal, result)
+	}
 	out.Completion = result
 	if err != nil {
 		var unknown identity.UnknownCommitError
@@ -162,6 +168,9 @@ func (s *ProviderSAMLIDPConfirmationService) Confirm(ctx context.Context, reques
 			return out, unknown
 		}
 		return out, providerError(ctx, err)
+	}
+	if result.Binding == b && notCommittedReplay(result, b.CommandID) {
+		return out, s.arrival.admission.router.storedNotCommittedError(ctx, b.TenantID, b.CommandID, true)
 	}
 	if result.Validate() != nil || result.Binding != b || result.Outcome != identity.CommitOutcomeCommitted {
 		return out, sso.ErrUnavailable

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	organization "github.com/faustbrian/go-organization"
 	"reflect"
 	"time"
 
@@ -96,6 +97,12 @@ func clearSAMLCallbackOutput(saved samlCallbackOutput) {
 var _ kernel.SSOSAMLSigninContributor = (*providerLoginCallbackPhase)(nil)
 
 func (p *providerLoginCallbackPhase) samlOutputContext(generation uint64) (envelope.Context, error) {
+	return p.samlContext(generation, "saml-acs-output-v1")
+}
+
+// samlContext binds one generation's sealed output, accepted or refused, to
+// the original ACS command and this provider's SAML policy.
+func (p *providerLoginCallbackPhase) samlContext(generation uint64, purpose string) (envelope.Context, error) {
 	f, ok := p.command.Feature()
 	if !ok || generation == 0 || p.service == nil || p.service.saml == nil {
 		return envelope.Context{}, identity.ForbiddenError{}
@@ -111,7 +118,7 @@ func (p *providerLoginCallbackPhase) samlOutputContext(generation uint64) (envel
 		return envelope.Context{}, identity.ForbiddenError{}
 	}
 	digest := sha256.Sum256(encoded)
-	return envelope.NewContext(map[string]string{"owner": "sso/postgres", "purpose": "saml-acs-output-v1", "binding": base64.RawURLEncoding.EncodeToString(digest[:])})
+	return envelope.NewContext(map[string]string{"owner": "sso/postgres", "purpose": purpose, "binding": base64.RawURLEncoding.EncodeToString(digest[:])})
 }
 
 func (p *providerLoginCallbackPhase) generateSAMLAccepted(ctx context.Context, generation uint64, admission risk.AuthenticationAdmission, aad envelope.Context) ([]byte, error) {
@@ -161,6 +168,15 @@ func (p *providerLoginCallbackPhase) generateSAMLAccepted(ctx context.Context, g
 			return nil, err
 		}
 		effectFields, organizationVersion = []identity.FeatureField{field}, update.ExpectedOrganizationVersion()
+	}
+	kind, user, roles := LoginHookKindRepeatLogin, recipient.account.Account.UserID, []organization.ID(nil)
+	if jitWire != nil {
+		kind, user = LoginHookKindJITCreate, ""
+	} else if wireRole != nil {
+		roles = wireRole.Grants.RoleIDs
+	}
+	if err := p.runLoginHooks(ctx, kind, user, roles); err != nil {
+		return p.sealLoginHookRefusal(ctx, generation, err)
 	}
 	fields, command, err := p.prepareCallbackSession(recipient, now, until, organizationVersion, effectFields)
 	if err != nil {

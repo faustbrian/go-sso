@@ -21,6 +21,11 @@ import (
 
 type providerLoginCallbackPhase struct {
 	providerLoginCallbackInvocation
+	// loginHooks, when selected, sees each fresh generation's redacted
+	// proposal before it is sealed; hookProposal is set once Before admitted
+	// it, so After observes only fresh generations, never replay or recovery.
+	loginHooks        *LoginHooks
+	hookProposal      *loginHookProposal
 	refusal           *providerLoginCallbackRefusal
 	registry          *kernel.ContributorRegistry
 	grant             kernel.CapabilityPlan

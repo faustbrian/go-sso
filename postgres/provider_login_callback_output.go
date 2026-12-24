@@ -217,6 +217,10 @@ func (p *providerLoginCallbackPhase) sealAcceptedOutput(ctx context.Context, gen
 			organizationVersion, effectFields = roleUpdate.ExpectedOrganizationVersion, []identity.FeatureField{*roleField}
 		}
 	}
+	kind, user, roles := signinHookProposal(recipient.account.Account.UserID, jitWire, oauthRoleSnapshot, roleUpdate)
+	if err := p.runLoginHooks(ctx, kind, user, roles); err != nil {
+		return p.sealLoginHookRefusal(ctx, generation, err)
+	}
 	fields, command, err := p.prepareCallbackSession(recipient, now, until, organizationVersion, effectFields)
 	if err != nil {
 		return nil, err
@@ -241,6 +245,9 @@ func (p *providerLoginCallbackPhase) sealAcceptedOutput(ctx context.Context, gen
 }
 
 func (p *providerLoginCallbackPhase) sealCallbackTerminal(ctx context.Context) ([]byte, error) {
+	if p.saml != nil {
+		return p.service.payload.sealProviderLoginProtocolCallbackTerminal(ctx, p.found, providerProtocolSAML)
+	}
 	if p.oauth2 != nil {
 		return p.service.payload.sealProviderOAuth2LoginCallbackTerminal(ctx, p.found)
 	}
@@ -248,6 +255,9 @@ func (p *providerLoginCallbackPhase) sealCallbackTerminal(ctx context.Context) (
 }
 
 func (p *providerLoginCallbackPhase) openCallbackTerminal(ctx context.Context, wire []byte) (providerLoginStoredBinding, error) {
+	if p.saml != nil {
+		return p.service.payload.openProviderLoginProtocolCallbackTerminal(ctx, p.found.Row, wire, providerProtocolSAML)
+	}
 	if p.oauth2 != nil {
 		return p.service.payload.openProviderOAuth2LoginCallbackTerminal(ctx, p.found.Row, wire)
 	}
