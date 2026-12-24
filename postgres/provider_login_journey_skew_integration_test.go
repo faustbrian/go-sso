@@ -13,8 +13,9 @@ import (
 // TestNativeProviderLoginJourneyCompletesWhenDatabaseClockTrails runs a
 // sign-in journey with every application clock 100ms ahead of the database.
 // Its steps are a new browser pre-auth flow, sign-in start and the callback
-// that issues the session, each composed on the application clock; the
-// fixture's original browser and start are setup on the system clock. Pre-auth
+// that issues the session, each composed on the application clock. The
+// fixture's original browser is setup issued on the system clock, so its
+// original start judges nothing stamped ahead of database time. Pre-auth
 // issuance judges the flow's application-clock stamp inside Work on database
 // time, and so does the session issued at the callback.
 func TestNativeProviderLoginJourneyCompletesWhenDatabaseClockTrails(t *testing.T) {

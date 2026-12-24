@@ -101,15 +101,12 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		app = appClockTrailing{lag: 100 * time.Millisecond}
 	}
 	// A mode ending in app-clock-leading runs every application clock 100ms
-	// ahead of the database. Its original start is fixture setup and runs on
-	// the system clock; the test runs the journey itself on app.
-	leading := strings.HasSuffix(mode, "app-clock-leading")
-	if leading {
+	// ahead of the database. Its original browser flow and member session are
+	// stamped on the system clock, so its original start, which is fixture
+	// setup, judges nothing stamped ahead of database time; the test runs the
+	// journey itself.
+	if strings.HasSuffix(mode, "app-clock-leading") {
 		app = appClockAhead{lag: 100 * time.Millisecond}
-	}
-	setup := app
-	if leading {
-		setup = clock.System{}
 	}
 	x := newProviderLoginStartFixtureOnClock(t, app)
 	const roleGrant = "native-enterprise-reader"
@@ -135,27 +132,20 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 	policy := kernel.CommandQueryPolicy{Authorization: nativeCallbackJourneyPolicy{}, Clock: app, PolicyVersion: 1}
 	x.config.Coordinator.AdmissionPolicy, x.config.Coordinator.QueryPolicy = &policy, &policy
 	var err error
-	x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, setup), x.config)
+	x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, app), x.config)
 	if err != nil {
 		t.Fatal("compose native start with the exact callback service actor", err)
 	}
 	var linkBrowser ssopg.ProviderLinkBrowser
 	var started sso.SigninStartResult
 	if memberFixture {
-		linkBrowser = prepareNativeMemberJourneyStart(t, &x, setup)
+		linkBrowser = prepareNativeMemberJourneyStart(t, &x, app)
 		started, err = x.service.LinkStart(x.enable.f.ctx, x.request, linkBrowser)
 	} else {
 		started, err = x.service.SigninStart(x.enable.f.ctx, x.request, x.browser)
 	}
 	if err != nil || started.Completion.Outcome != identity.CommitOutcomeCommitted {
 		t.Fatal("native start did not commit the original browser-bound transaction", err)
-	}
-	if leading && !memberFixture {
-		// Later sign-in attempts and the completion run on app.
-		x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, app), x.config)
-		if err != nil {
-			t.Fatal("compose native start on the leading application clock", err)
-		}
 	}
 	query := started.RedirectURI.Query()
 	if query.Get("state") == "" || query.Get("nonce") == "" || query.Get("code_challenge_method") != "S256" {
