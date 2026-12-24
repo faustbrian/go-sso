@@ -129,7 +129,7 @@ func TestHTTPSVerifiedTLSExactPublicationAndNoAmbientProxy(t *testing.T) {
 
 func TestHTTPSRejectsTLSRedirectAndUnboundedOrAmbiguousBodies(t *testing.T) {
 	digest := strings.Repeat("a", 64)
-	for _, name := range []string{"untrusted", "wrong-host", "redirect", "oversized-header", "oversized-body", "encoding", "media", "newline", "status"} {
+	for _, name := range []string{"untrusted", "wrong-host", "redirect", "oversized-header", "oversized-body", "encoding", "media", "newline", "status", "server-error", "no-content", "same-host-redirect"} {
 		t.Run(name, func(t *testing.T) {
 			f := newHTTPSFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/plain")
@@ -153,6 +153,17 @@ func TestHTTPSRejectsTLSRedirectAndUnboundedOrAmbiguousBodies(t *testing.T) {
 				case "status":
 					w.WriteHeader(http.StatusNotFound)
 					return
+				case "server-error":
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte("golib-sso=" + digest))
+					return
+				case "no-content":
+					w.WriteHeader(http.StatusNoContent)
+					return
+				case "same-host-redirect":
+					w.Header().Set("Location", "https://example.com/.well-known/golib-sso-moved")
+					w.WriteHeader(http.StatusFound)
+					return
 				}
 				_, _ = w.Write([]byte("golib-sso=" + digest))
 			})
@@ -167,9 +178,21 @@ func TestHTTPSRejectsTLSRedirectAndUnboundedOrAmbiguousBodies(t *testing.T) {
 			if name == "wrong-host" {
 				domain = "other.example.com"
 			}
-			class, _ := fetcher.fetch(t.Context(), domain, digest)
+			class, err := fetcher.fetch(t.Context(), domain, digest)
 			if class == sso.DomainObservedMatch {
 				t.Fatal("hostile response admitted")
+			}
+			// A 404 is a definite absence; every other non-200 status and every
+			// redirect, same host or not, is unavailable evidence.
+			switch name {
+			case "status":
+				if class != sso.DomainObservedNoData || err != nil {
+					t.Fatal("404 was not no-data evidence", class, err)
+				}
+			case "server-error", "no-content", "same-host-redirect", "redirect":
+				if class != sso.DomainObservedMalformed || !errors.Is(err, ErrUnavailable) {
+					t.Fatal("non-200 status or redirect was not unavailable malformed evidence", class, err)
+				}
 			}
 			if f.requests.Load() > 1 {
 				t.Fatal("redirect or retry issued another request")
