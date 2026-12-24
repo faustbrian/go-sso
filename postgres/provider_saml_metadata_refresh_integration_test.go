@@ -93,7 +93,14 @@ func TestNativeSAMLMetadataRefreshPreservesActiveProviderAndProof(t *testing.T) 
 	installSAMLIDPStorage(t, x.f, ssopg.SAMLIDPConfirmationMigrationSource{Version: 394})
 	arrival := samlIDPMigrationCommandBytes(t, x.f, x.proof.TenantID, "identity.sso.saml-idp-prepare")
 	completion := samlIDPMigrationCommandBytes(t, x.f, x.proof.TenantID, "identity.sso.saml-idp-init")
-	issued := time.Now().UTC().Truncate(time.Microsecond)
+	// The pending row's SQL compares issued_at with the database clock, so
+	// stamp it from that clock: a host stamp fails whenever the database
+	// clock trails the host's by more than the insert's latency.
+	var issued time.Time
+	if err := x.f.pool.Raw().QueryRow(x.f.ctx, `SELECT clock_timestamp()`).Scan(&issued); err != nil {
+		t.Fatal(err)
+	}
+	issued = issued.UTC().Truncate(time.Microsecond)
 	browser, form := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
 	idpArgs := []any{string(x.proof.TenantID), arrival, string(x.proof.OrganizationID), x.request.ProviderID, "owner", []byte("synthetic-pending-ciphertext"), int64(1), browser, form, issued, issued.Add(time.Minute), completion}
 	if tag, err := x.f.pool.Raw().Exec(x.f.ctx, ssopg.SAMLIDPInsertPendingForTest, idpArgs[:11]...); err != nil || tag.RowsAffected() != 1 {
