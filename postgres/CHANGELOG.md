@@ -85,7 +85,7 @@
   session's stamps and the factor's verification time. It refused them
   while the application clock was behind those stamps. The TOTP age limit
   is now judged at that instant instead of at the application clock, so a
-  factor older than the limit on database time is refused.
+  factor older than the limit at the session's latest stamp is refused.
 
 - Provider enablement, disablement and deletion, the browser registration,
   credential, update and read services, the directory sync generation
