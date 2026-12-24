@@ -167,6 +167,9 @@ func (h *LoginHooks) after(ctx context.Context, p loginHookProposal, result iden
 		outcome = identity.AttemptedCommitOutcomeCommitted
 	case identity.CommitOutcomeNotCommitted:
 		outcome = identity.AttemptedCommitOutcomeNotCommitted
+	case identity.CommitOutcomeInvalid, identity.CommitOutcomeUnknown, identity.CommitOutcomeConflict, identity.CommitOutcomeInProgress:
+		// Only a fresh known outcome is observed.
+		return
 	default:
 		return
 	}
