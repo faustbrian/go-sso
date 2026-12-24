@@ -62,7 +62,7 @@ func enforcementPolicyWork(t *testing.T, f *orgFixture, intent passwordpg.Passwo
 	if err != nil {
 		t.Fatal(err)
 	}
-	command, counters, err := f.configuration.Risk.PrepareCommandCounters(command, risk.Subject{Actor: "owner", Resource: "policy-work", Network: "127.0.0.1"}, time.Now().UTC())
+	command, counters, err := f.configuration.Risk.PrepareCommandCounters(command, risk.Subject{Actor: "owner", Resource: "policy-work", Network: "127.0.0.1"}, time.Now().UTC().Truncate(time.Microsecond))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func enforcementPolicyWork(t *testing.T, f *orgFixture, intent passwordpg.Passwo
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := builder.Build(audit.RecordInput{OccurredAt: time.Now().UTC(), Action: "identity.organization.create", Outcome: audit.OutcomeSucceeded, Actor: audit.ActorInput{Kind: audit.ActorHuman, ID: string(b.ActorID)}, Subject: audit.SubjectInput{Type: "organization", ID: b.RecordID}, Context: audit.ContextInput{TenantID: string(b.TenantID), CorrelationID: b.CorrelationID}, Policy: audit.PolicyMetadata{PolicyID: b.PolicyID, Version: "1"}, Changes: audit.ChangeSetInput{Redacted: true}, Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": "organization", "aggregate.id": b.RecordID, "aggregate.before_version": "0", "aggregate.after_version": "1", "retention.class": "protected"}})
+	record, err := builder.Build(audit.RecordInput{OccurredAt: time.Now().UTC().Truncate(time.Microsecond), Action: "identity.organization.create", Outcome: audit.OutcomeSucceeded, Actor: audit.ActorInput{Kind: audit.ActorHuman, ID: string(b.ActorID)}, Subject: audit.SubjectInput{Type: "organization", ID: b.RecordID}, Context: audit.ContextInput{TenantID: string(b.TenantID), CorrelationID: b.CorrelationID}, Policy: audit.PolicyMetadata{PolicyID: b.PolicyID, Version: "1"}, Changes: audit.ChangeSetInput{Redacted: true}, Attributes: map[string]string{"command.id": string(b.CommandID), "aggregate.type": "organization", "aggregate.id": b.RecordID, "aggregate.before_version": "0", "aggregate.after_version": "1", "retention.class": "protected"}})
 	if err != nil {
 		t.Fatal(err)
 	}
