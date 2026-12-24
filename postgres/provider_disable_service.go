@@ -39,7 +39,7 @@ func (s *ProviderService) WithProviderDisableAuthorization(owner ProviderDisable
 	if v.Kind() == reflect.Pointer && v.IsNil() {
 		return nil, sso.ErrInvalidInput
 	}
-	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration})
+	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration, Clock: s.config.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}

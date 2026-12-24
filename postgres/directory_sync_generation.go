@@ -101,7 +101,7 @@ func (s *ProviderService) DirectorySync(connection string, authority DirectorySy
 	if s == nil || s.pool == nil || !providerID(s.updateOrganization) || !providerID(connection) || authority == nil {
 		return nil, sso.ErrInvalidInput
 	}
-	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration})
+	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration, Clock: s.config.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}

@@ -68,7 +68,7 @@ func (s *ProviderService) WithProviderDeletion(c ProviderDeletionConfig) (*Provi
 		}
 		contracts[consumer] = contract
 	}
-	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration})
+	primary, err := organizationpg.NewRepository(s.pool, organizationpg.Config{MaximumDuration: s.config.MaximumDuration, Clock: s.config.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}

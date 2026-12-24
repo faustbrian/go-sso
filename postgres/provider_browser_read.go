@@ -72,7 +72,7 @@ func NewProviderBrowserReadService(pool *database.Pool, c ProviderServiceConfig,
 	if err != nil {
 		return nil, err
 	}
-	primary, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: c.MaximumDuration})
+	primary, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: c.MaximumDuration, Clock: c.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}

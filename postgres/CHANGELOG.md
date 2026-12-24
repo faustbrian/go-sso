@@ -79,11 +79,14 @@
   through `Session.LifetimeAcross` and `DeadlineInstant`. It refused them
   while the application clock was behind those stamps.
 
-- `WithProviderEnableAuthorization` observes the organization on the
-  service's `Clock`, on which admission validates that observation. It used
-  the system clock, so enablement refused whenever `Clock` trailed it.
-  Enforcement administrator admission likewise observes the organization on
-  its session validation clock instead of the system clock.
+- Provider enablement, disablement and deletion, the browser registration,
+  credential, update and read services, directory sync generation and group
+  services, role-source adoption and the domain challenge browser service
+  observe the organization on the service's `Clock`, on which admission
+  validates that observation. They used the system clock, so a fresh session
+  was refused whenever `Clock` trailed it. Enforcement administrator
+  admission likewise observes the organization on its session validation
+  clock.
 
 - Break-glass consume config, service, begin and consume requests, and the
   consume result now log only a redacted label through `slog` instead of a

@@ -156,7 +156,7 @@ func NewDirectoryGroupSyncService(pool *database.Pool, scope DirectoryGroupSyncC
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
-	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: scope.MaximumDuration})
+	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: scope.MaximumDuration, Clock: scope.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}

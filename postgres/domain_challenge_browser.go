@@ -110,7 +110,7 @@ func NewDomainChallengeBrowserService(ctx context.Context, pool *database.Pool, 
 	if err != nil {
 		return nil, err
 	}
-	provider.config.Organizations, err = organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: c.MaximumDuration})
+	provider.config.Organizations, err = organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: c.MaximumDuration, Clock: c.Clock})
 	if err != nil {
 		return nil, err
 	}

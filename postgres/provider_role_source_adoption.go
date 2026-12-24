@@ -59,7 +59,7 @@ func NewProviderRoleSourceAdoptionService(provider *ProviderService, owner Provi
 	if value.Kind() == reflect.Pointer && value.IsNil() {
 		return nil, sso.ErrInvalidInput
 	}
-	primary, err := organizationpg.NewRepository(provider.pool, organizationpg.Config{MaximumDuration: provider.config.MaximumDuration})
+	primary, err := organizationpg.NewRepository(provider.pool, organizationpg.Config{MaximumDuration: provider.config.MaximumDuration, Clock: provider.config.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
