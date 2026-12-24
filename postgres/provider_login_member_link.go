@@ -144,9 +144,11 @@ func (c *ProviderLinkConfig) possesses(bearer authentication.BearerCredential, o
 		return false
 	}
 	// This runs before the session's kind is checked. Only password sessions,
-	// stamped on the application clock like now, can complete a link
+	// stamped on an application clock, can complete a link
 	// (OriginalSessionAdmission with the password profile, and the payload),
 	// so a database-stamped session refused here is refused there anyway.
+	// Exact Lifetime is right only when this host's clock stamped the
+	// session; skew between application hosts is not handled here.
 	life, err := original.Lifetime(now)
 	if err != nil || !life.Fresh {
 		return false
@@ -234,7 +236,9 @@ func (p *providerLoginPhase) freezeMember(ctx context.Context, input *providerLo
 		return identity.ForbiddenError{}
 	}
 	// OriginalSessionAdmission above admitted only a password session, which
-	// the application clock stamps, so it is judged on that clock.
+	// an application clock stamps. Exact Lifetime is right only when this
+	// host's clock stamped it; skew between application hosts is not handled
+	// here.
 	life, err := record.Lifetime(current)
 	policy, policyErr := bound.Remember.Bindings()
 	if err != nil || policyErr != nil || !life.Fresh {
