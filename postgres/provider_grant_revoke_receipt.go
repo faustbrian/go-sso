@@ -100,27 +100,35 @@ func (r providerGrantRevocationReceipt) valid() bool {
 // Lock the exact original custody and fence before either retaining or erasing
 // ciphertext. The receipt is inserted only if an acknowledged erasure affected
 // exactly one row. A receipt conflict aborts the statement, including erasure.
+//
+// A grant crypto-erased while the revocation was in flight (an anonymization or
+// provider-deletion tombstone of the same original ciphertext) counts as local
+// removal already satisfied: the tombstone stays, nothing is deleted, and the
+// receipt settles. The disposition columns are read through to_jsonb so hosts
+// without the erasure history keep the original statement's behavior.
 const settleProviderGrantRevocationSQL = `WITH original AS MATERIALIZED (
- SELECT v.tenant_id,v.callback_command_id,v.token_version
+ SELECT v.tenant_id,v.callback_command_id,v.token_version,v.token_ciphertext IS NULL AS tombstone
  FROM sso_providers.provider_login_token_sets v
  JOIN sso_providers.provider_grant_fences f
   ON f.tenant_id=v.tenant_id AND f.grant_command_id=v.origin_command_id AND f.token_version=v.token_version
  WHERE v.tenant_id=$1 AND v.user_id=$2 AND v.origin_command_id=$3 AND v.callback_command_id=$4
   AND v.token_version=$5::text::identity.version AND v.origin_operation='identity.sso.oauth-callback'
-  AND sha256(v.token_ciphertext)=$8 AND f.grant_purpose='identity.sso.oauth-callback'
+  AND (sha256(v.token_ciphertext)=$8 OR (v.token_ciphertext IS NULL AND to_jsonb(v)->>'local_disposition'='erased'
+   AND to_jsonb(v)->>'erasure_ciphertext_digest'='\x'||encode($8,'hex')))
+  AND f.grant_purpose='identity.sso.oauth-callback'
   AND f.attempt_command_id=$6 AND f.attempt_purpose='identity.sso.provider-token.revoke'
   AND f.attempt_generation=$7::text::identity.version
  FOR UPDATE OF v FOR SHARE OF f
 ), erased AS (
  DELETE FROM sso_providers.provider_login_token_sets v USING original o
  WHERE v.tenant_id=o.tenant_id AND v.callback_command_id=o.callback_command_id AND v.token_version=o.token_version
-  AND $11::boolean
+  AND $11::boolean AND NOT o.tombstone
  RETURNING v.tenant_id
 )
 INSERT INTO sso_providers.provider_grant_revocation_receipts
  (tenant_id,user_id,callback_command_id,token_version,attempt_command_id,attempt_generation,intent_digest,outcome,local_erased)
 SELECT o.tenant_id,$2,$3,o.token_version,$6,$7::text::identity.version,$9,$10,$11
-FROM original o WHERE NOT $11::boolean OR (SELECT count(*) FROM erased)=1`
+FROM original o WHERE NOT $11::boolean OR o.tombstone OR (SELECT count(*) FROM erased)=1`
 
 // settleProviderGrantRevocation stages only an SSO-owned outcome projection in
 // the caller's Work. The caller owns current/final authorization, correlation

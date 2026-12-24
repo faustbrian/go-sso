@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- An enterprise OAuth 2.0 grant that is crypto-erased while its revocation
+  is in flight now settles that revocation: the provider acknowledgement
+  counts as local removal already satisfied, the erased tombstone stays and
+  the receipt records the outcome once. A refresh of an erased grant fails
+  closed before contacting the provider. Hosts without
+  `ProviderTokenErasureMigrationSource` keep the previous settlement.
+
 - Add `ProviderTokenErasureMigrationSource`, which lets any retained
   enterprise token set, OIDC or OAuth 2.0 and any token version or credential
   generation, become a terminal crypto-erased tombstone: the ciphertext is

@@ -101,6 +101,9 @@ type nativeOAuth2JourneyFixture struct {
 	newAttempt func(*testing.T) ssopg.ProviderOAuth2LoginCallbackRequest
 }
 
+// nativeOAuth2RevokeErasedMode erases the grant while its revocation is in flight.
+const nativeOAuth2RevokeErasedMode = "restorable-vault-revoke-erased"
+
 func newNativeOAuth2JourneyFixture(t *testing.T, mode string, traces ...*providerTrace) nativeOAuth2JourneyFixture {
 	t.Helper()
 	return newNativeOAuth2JourneyFixtureWithAdapter(t, mode, nil, traces...)
@@ -345,6 +348,16 @@ sha256(convert_to(octet_length(provider)::text||':'||provider||octet_length(issu
 				return
 			}
 			switch mode {
+			case nativeOAuth2RevokeErasedMode:
+				// The user is anonymized while the provider call is in flight:
+				// the fence is held, the settlement has not run.
+				n, err := ssopg.EraseProviderTokenSetsForTest(r.Context(), x.enable.f.pool, "user-anonymized", bytes.Repeat([]byte{0x6e}, 16), x.config.TenantID, "owner", "", "", "")
+				if err != nil || n != 1 {
+					t.Error("fixture could not erase the grant during revocation", n, err)
+					http.Error(w, "fixture failed", http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
 			case "restorable-vault-revoke-unknown":
 				w.WriteHeader(http.StatusServiceUnavailable)
 			case "restorable-vault-revoke-refused":
