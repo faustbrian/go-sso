@@ -94,3 +94,34 @@ var v1OperationErrorVariants = []struct {
 	{SigninStartAuthorizationDeniedError{}, "identity.sso.signin-start.authorization_denied", "authorization_denied"},
 	{SigninStartUnavailableError{}, "identity.sso.signin-start.unavailable", "unavailable"},
 }
+
+// v1OperationErrorMappers lists each operation's mapping function with its
+// variants; nil marks a kind the operation has no variant for.
+var v1OperationErrorMappers = []struct {
+	operation                        string
+	mapError                         func(error) error
+	invalid, denied, replay, unknown error
+	unavailable                      error
+}{
+	{"identity.sso.break-glass.consume", BreakGlassConsumeV1Error, BreakGlassConsumeInvalidRequestError{}, BreakGlassConsumeAuthorizationDeniedError{}, BreakGlassConsumeReplayError{}, BreakGlassConsumeUnknownCompletionError{}, BreakGlassConsumeUnavailableError{}},
+	{"identity.sso.break-glass.issue", BreakGlassIssueV1Error, BreakGlassIssueInvalidRequestError{}, BreakGlassIssueAuthorizationDeniedError{}, BreakGlassIssueReplayError{}, BreakGlassIssueUnknownCompletionError{}, BreakGlassIssueUnavailableError{}},
+	{"identity.sso.directory-sync-apply", DirectorySyncApplyV1Error, DirectorySyncApplyInvalidRequestError{}, DirectorySyncApplyAuthorizationDeniedError{}, nil, DirectorySyncApplyUnknownCompletionError{}, DirectorySyncApplyUnavailableError{}},
+	{"identity.sso.directory-sync-cancel", DirectorySyncCancelV1Error, DirectorySyncCancelInvalidRequestError{}, DirectorySyncCancelAuthorizationDeniedError{}, nil, DirectorySyncCancelUnknownCompletionError{}, DirectorySyncCancelUnavailableError{}},
+	{"identity.sso.directory-sync-start", DirectorySyncStartV1Error, DirectorySyncStartInvalidRequestError{}, DirectorySyncStartAuthorizationDeniedError{}, nil, nil, DirectorySyncStartUnavailableError{}},
+	{"identity.sso.directory-sync-status", DirectorySyncStatusV1Error, DirectorySyncStatusInvalidRequestError{}, DirectorySyncStatusAuthorizationDeniedError{}, nil, DirectorySyncStatusUnknownCompletionError{}, DirectorySyncStatusUnavailableError{}},
+	{"identity.sso.discover", DiscoverV1Error, DiscoverInvalidRequestError{}, DiscoverAuthorizationDeniedError{}, nil, DiscoverUnknownCompletionError{}, DiscoverUnavailableError{}},
+	{"identity.sso.domain-challenge", DomainChallengeV1Error, DomainChallengeInvalidRequestError{}, DomainChallengeAuthorizationDeniedError{}, DomainChallengeReplayError{}, DomainChallengeUnknownCompletionError{}, DomainChallengeUnavailableError{}},
+	{"identity.sso.domain-verify", DomainVerifyV1Error, DomainVerifyInvalidRequestError{}, DomainVerifyAuthorizationDeniedError{}, nil, DomainVerifyUnknownCompletionError{}, DomainVerifyUnavailableError{}},
+	{"identity.sso.enforcement.update", EnforcementUpdateV1Error, EnforcementUpdateInvalidRequestError{}, EnforcementUpdateAuthorizationDeniedError{}, nil, EnforcementUpdateUnknownCompletionError{}, EnforcementUpdateUnavailableError{}},
+	{"identity.sso.provider.credentials-rotate", ProviderCredentialsRotateV1Error, ProviderCredentialsRotateInvalidRequestError{}, ProviderCredentialsRotateAuthorizationDeniedError{}, nil, ProviderCredentialsRotateUnknownCompletionError{}, ProviderCredentialsRotateUnavailableError{}},
+	{"identity.sso.provider.delete", ProviderDeleteV1Error, ProviderDeleteInvalidRequestError{}, ProviderDeleteAuthorizationDeniedError{}, nil, ProviderDeleteUnknownCompletionError{}, ProviderDeleteUnavailableError{}},
+	{"identity.sso.provider.disable", ProviderDisableV1Error, ProviderDisableInvalidRequestError{}, ProviderDisableAuthorizationDeniedError{}, nil, ProviderDisableUnknownCompletionError{}, ProviderDisableUnavailableError{}},
+	{"identity.sso.provider.enable", ProviderEnableV1Error, ProviderEnableInvalidRequestError{}, ProviderEnableAuthorizationDeniedError{}, nil, ProviderEnableUnknownCompletionError{}, ProviderEnableUnavailableError{}},
+	{"identity.sso.provider.get", ProviderGetV1Error, ProviderGetInvalidRequestError{}, ProviderGetAuthorizationDeniedError{}, nil, ProviderGetUnknownCompletionError{}, ProviderGetUnavailableError{}},
+	{"identity.sso.provider.list", ProviderListV1Error, ProviderListInvalidRequestError{}, ProviderListAuthorizationDeniedError{}, nil, nil, ProviderListUnavailableError{}},
+	{"identity.sso.provider.register-oauth", ProviderRegisterOauthV1Error, ProviderRegisterOauthInvalidRequestError{}, ProviderRegisterOauthAuthorizationDeniedError{}, nil, ProviderRegisterOauthUnknownCompletionError{}, ProviderRegisterOauthUnavailableError{}},
+	{"identity.sso.provider.register-oidc", ProviderRegisterOidcV1Error, ProviderRegisterOidcInvalidRequestError{}, ProviderRegisterOidcAuthorizationDeniedError{}, nil, ProviderRegisterOidcUnknownCompletionError{}, ProviderRegisterOidcUnavailableError{}},
+	{"identity.sso.provider.register-saml", ProviderRegisterSamlV1Error, ProviderRegisterSamlInvalidRequestError{}, ProviderRegisterSamlAuthorizationDeniedError{}, nil, ProviderRegisterSamlUnknownCompletionError{}, ProviderRegisterSamlUnavailableError{}},
+	{"identity.sso.provider.update", ProviderUpdateV1Error, ProviderUpdateInvalidRequestError{}, ProviderUpdateAuthorizationDeniedError{}, nil, ProviderUpdateUnknownCompletionError{}, ProviderUpdateUnavailableError{}},
+	{"identity.sso.signin-start", SigninStartV1Error, SigninStartInvalidRequestError{}, SigninStartAuthorizationDeniedError{}, nil, nil, SigninStartUnavailableError{}},
+}

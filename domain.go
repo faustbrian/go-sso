@@ -605,7 +605,13 @@ func (s *Service) claim(ctx context.Context, key DomainChallengeKey, correlation
 
 // ChallengeDomain issues only after current organization and SSO-write policy
 // admission. An issuance retry cannot change or renew the immutable challenge.
-func (s *Service) ChallengeDomain(ctx context.Context, r DomainChallengeRequest) (out DomainChallengeResult, err error) {
+func (s *Service) ChallengeDomain(ctx context.Context, r DomainChallengeRequest) (DomainChallengeResult, error) {
+	out, err := s.challengeDomainNative(ctx, r)
+	return out, DomainChallengeV1Error(err)
+}
+
+// challengeDomainNative is ChallengeDomain before its error is mapped onto the v1 variant.
+func (s *Service) challengeDomainNative(ctx context.Context, r DomainChallengeRequest) (out DomainChallengeResult, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = DomainChallengeResult{}, ErrUnavailable
@@ -689,7 +695,13 @@ func (s *Service) LoadDomainRequest(ctx context.Context, key DomainChallengeKey)
 // Apply, so every retry/restart after an attempted mutation queries the sole
 // organization coordinator and never repeats network observation. Historical recovery is not a
 // current routing authorization; always use GetDomainProof for current trust.
-func (s *Service) VerifyDomain(ctx context.Context, r DomainProofRequest) (out organization.DomainEvidenceResult, err error) {
+func (s *Service) VerifyDomain(ctx context.Context, r DomainProofRequest) (organization.DomainEvidenceResult, error) {
+	out, err := s.verifyDomainNative(ctx, r)
+	return out, DomainVerifyV1Error(err)
+}
+
+// verifyDomainNative is VerifyDomain before its error is mapped onto the v1 variant.
+func (s *Service) verifyDomainNative(ctx context.Context, r DomainProofRequest) (out organization.DomainEvidenceResult, err error) {
 	defer func() {
 		if recover() != nil {
 			out, err = organization.DomainEvidenceResult{}, ErrUnavailable

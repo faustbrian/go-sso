@@ -34,7 +34,13 @@ func NewDiscoveryService(timeout time.Duration, owner DiscoveryOwner) (*Service,
 // local part. Its public result grants no authentication or sign-in authority.
 // Unsupported workflows, canceled operations and unsafe owner output yield no
 // partial result. A successful no-match has no provider or organization data.
-func (s *Service) Discover(ctx context.Context, request DiscoverRequest) (out DiscoverResult, err error) {
+func (s *Service) Discover(ctx context.Context, request DiscoverRequest) (DiscoverResult, error) {
+	out, err := s.discoverNative(ctx, request)
+	return out, DiscoverV1Error(err)
+}
+
+// discoverNative is Discover before its error is mapped onto the v1 variant.
+func (s *Service) discoverNative(ctx context.Context, request DiscoverRequest) (out DiscoverResult, err error) {
 	if ctx == nil {
 		return DiscoverResult{}, ErrInvalidInput
 	}

@@ -1552,3 +1552,275 @@ func (SigninStartUnavailableError) Is(target error) bool {
 	_, same := target.(SigninStartUnavailableError)
 	return same || matchesErrorClass(ErrUnavailable, target)
 }
+
+// BreakGlassConsumeV1Error maps a native error returned by the
+// identity.sso.break-glass.consume owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func BreakGlassConsumeV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     BreakGlassConsumeInvalidRequestError{},
+		denied:      BreakGlassConsumeAuthorizationDeniedError{},
+		replay:      BreakGlassConsumeReplayError{},
+		unknown:     BreakGlassConsumeUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return BreakGlassConsumeUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// BreakGlassIssueV1Error maps a native error returned by the
+// identity.sso.break-glass.issue owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func BreakGlassIssueV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     BreakGlassIssueInvalidRequestError{},
+		denied:      BreakGlassIssueAuthorizationDeniedError{},
+		replay:      BreakGlassIssueReplayError{},
+		unknown:     BreakGlassIssueUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return BreakGlassIssueUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// DirectorySyncApplyV1Error maps a native error returned by the
+// identity.sso.directory-sync-apply owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func DirectorySyncApplyV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     DirectorySyncApplyInvalidRequestError{},
+		denied:      DirectorySyncApplyAuthorizationDeniedError{},
+		unknown:     DirectorySyncApplyUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return DirectorySyncApplyUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// DirectorySyncCancelV1Error maps a native error returned by the
+// identity.sso.directory-sync-cancel owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func DirectorySyncCancelV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     DirectorySyncCancelInvalidRequestError{},
+		denied:      DirectorySyncCancelAuthorizationDeniedError{},
+		unknown:     DirectorySyncCancelUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return DirectorySyncCancelUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// DirectorySyncStartV1Error maps a native error returned by the
+// identity.sso.directory-sync-start owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func DirectorySyncStartV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     DirectorySyncStartInvalidRequestError{},
+		denied:      DirectorySyncStartAuthorizationDeniedError{},
+		unavailable: func(retry time.Duration) error { return DirectorySyncStartUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// DirectorySyncStatusV1Error maps a native error returned by the
+// identity.sso.directory-sync-status owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func DirectorySyncStatusV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     DirectorySyncStatusInvalidRequestError{},
+		denied:      DirectorySyncStatusAuthorizationDeniedError{},
+		unknown:     DirectorySyncStatusUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return DirectorySyncStatusUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// DiscoverV1Error maps a native error returned by the identity.sso.discover
+// owner onto that operation's v1 variant, keeping the native cause
+// reachable. A kind the operation has no variant for is returned unchanged.
+func DiscoverV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     DiscoverInvalidRequestError{},
+		denied:      DiscoverAuthorizationDeniedError{},
+		unknown:     DiscoverUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return DiscoverUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// DomainChallengeV1Error maps a native error returned by the
+// identity.sso.domain-challenge owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func DomainChallengeV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     DomainChallengeInvalidRequestError{},
+		denied:      DomainChallengeAuthorizationDeniedError{},
+		replay:      DomainChallengeReplayError{},
+		unknown:     DomainChallengeUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return DomainChallengeUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// DomainVerifyV1Error maps a native error returned by the
+// identity.sso.domain-verify owner onto that operation's v1 variant, keeping
+// the native cause reachable. A kind the operation has no variant for is
+// returned unchanged.
+func DomainVerifyV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     DomainVerifyInvalidRequestError{},
+		denied:      DomainVerifyAuthorizationDeniedError{},
+		unknown:     DomainVerifyUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return DomainVerifyUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// EnforcementUpdateV1Error maps a native error returned by the
+// identity.sso.enforcement.update owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func EnforcementUpdateV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     EnforcementUpdateInvalidRequestError{},
+		denied:      EnforcementUpdateAuthorizationDeniedError{},
+		unknown:     EnforcementUpdateUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return EnforcementUpdateUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderCredentialsRotateV1Error maps a native error returned by the
+// identity.sso.provider.credentials-rotate owner onto that operation's v1
+// variant, keeping the native cause reachable. A kind the operation has no
+// variant for is returned unchanged.
+func ProviderCredentialsRotateV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderCredentialsRotateInvalidRequestError{},
+		denied:      ProviderCredentialsRotateAuthorizationDeniedError{},
+		unknown:     ProviderCredentialsRotateUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderCredentialsRotateUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderDeleteV1Error maps a native error returned by the
+// identity.sso.provider.delete owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func ProviderDeleteV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderDeleteInvalidRequestError{},
+		denied:      ProviderDeleteAuthorizationDeniedError{},
+		unknown:     ProviderDeleteUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderDeleteUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderDisableV1Error maps a native error returned by the
+// identity.sso.provider.disable owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func ProviderDisableV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderDisableInvalidRequestError{},
+		denied:      ProviderDisableAuthorizationDeniedError{},
+		unknown:     ProviderDisableUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderDisableUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderEnableV1Error maps a native error returned by the
+// identity.sso.provider.enable owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func ProviderEnableV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderEnableInvalidRequestError{},
+		denied:      ProviderEnableAuthorizationDeniedError{},
+		unknown:     ProviderEnableUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderEnableUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderGetV1Error maps a native error returned by the
+// identity.sso.provider.get owner onto that operation's v1 variant, keeping
+// the native cause reachable. A kind the operation has no variant for is
+// returned unchanged.
+func ProviderGetV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderGetInvalidRequestError{},
+		denied:      ProviderGetAuthorizationDeniedError{},
+		unknown:     ProviderGetUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderGetUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderListV1Error maps a native error returned by the
+// identity.sso.provider.list owner onto that operation's v1 variant, keeping
+// the native cause reachable. A kind the operation has no variant for is
+// returned unchanged.
+func ProviderListV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderListInvalidRequestError{},
+		denied:      ProviderListAuthorizationDeniedError{},
+		unavailable: func(retry time.Duration) error { return ProviderListUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderRegisterOauthV1Error maps a native error returned by the
+// identity.sso.provider.register-oauth owner onto that operation's v1
+// variant, keeping the native cause reachable. A kind the operation has no
+// variant for is returned unchanged.
+func ProviderRegisterOauthV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderRegisterOauthInvalidRequestError{},
+		denied:      ProviderRegisterOauthAuthorizationDeniedError{},
+		unknown:     ProviderRegisterOauthUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderRegisterOauthUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderRegisterOidcV1Error maps a native error returned by the
+// identity.sso.provider.register-oidc owner onto that operation's v1
+// variant, keeping the native cause reachable. A kind the operation has no
+// variant for is returned unchanged.
+func ProviderRegisterOidcV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderRegisterOidcInvalidRequestError{},
+		denied:      ProviderRegisterOidcAuthorizationDeniedError{},
+		unknown:     ProviderRegisterOidcUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderRegisterOidcUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderRegisterSamlV1Error maps a native error returned by the
+// identity.sso.provider.register-saml owner onto that operation's v1
+// variant, keeping the native cause reachable. A kind the operation has no
+// variant for is returned unchanged.
+func ProviderRegisterSamlV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderRegisterSamlInvalidRequestError{},
+		denied:      ProviderRegisterSamlAuthorizationDeniedError{},
+		unknown:     ProviderRegisterSamlUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderRegisterSamlUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// ProviderUpdateV1Error maps a native error returned by the
+// identity.sso.provider.update owner onto that operation's v1 variant,
+// keeping the native cause reachable. A kind the operation has no variant
+// for is returned unchanged.
+func ProviderUpdateV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     ProviderUpdateInvalidRequestError{},
+		denied:      ProviderUpdateAuthorizationDeniedError{},
+		unknown:     ProviderUpdateUnknownCompletionError{},
+		unavailable: func(retry time.Duration) error { return ProviderUpdateUnavailableError{RetryAfter: retry} },
+	})
+}
+
+// SigninStartV1Error maps a native error returned by the
+// identity.sso.signin-start owner onto that operation's v1 variant, keeping
+// the native cause reachable. A kind the operation has no variant for is
+// returned unchanged.
+func SigninStartV1Error(err error) error {
+	return mapV1OperationError(err, v1OperationVariants{
+		invalid:     SigninStartInvalidRequestError{},
+		denied:      SigninStartAuthorizationDeniedError{},
+		unavailable: func(retry time.Duration) error { return SigninStartUnavailableError{RetryAfter: retry} },
+	})
+}

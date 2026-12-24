@@ -3,6 +3,7 @@ package sso
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,12 +63,12 @@ func TestDiscoverWithholdsInvalidOrFailedOwnerResponses(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := s.Discover(context.Background(), DiscoverRequest{"example.test"})
-			if got != (DiscoverResult{}) || err != item.wantErr {
+			if got != (DiscoverResult{}) || !errors.Is(err, item.wantErr) || item.wantErr != nil && !strings.HasPrefix(err.Error(), "identity.sso.discover.") {
 				t.Fatal("owner returned a partial response or private failure", err)
 			}
 		})
 	}
-	if _, err := new(Service).Discover(context.Background(), DiscoverRequest{"example.test"}); err != ErrUnavailable {
+	if _, err := new(Service).Discover(context.Background(), DiscoverRequest{"example.test"}); !errors.Is(err, DiscoverUnavailableError{}) {
 		t.Fatal("unconfigured discovery did not fail closed", err)
 	}
 	if _, err := NewDiscoveryService(0, nil); err != ErrInvalidInput {

@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Each v1 operation has a generated `<Operation>V1Error` that maps a native
+  error onto that operation's own variant (invalid request, authorization
+  denied, unavailable with any Retry-After, unknown completion, replay). The
+  native cause stays reachable, so an `identity.UnknownCommitError`'s
+  CommandID survives. A kind the operation has no variant for, such as a
+  conflict on an operation without a replay variant, is returned unchanged.
+  `Service.ChallengeDomain`, `VerifyDomain` and `Discover` return their
+  mapped errors; compare with `errors.Is`, not `==`.
+  Native kinds map as follows: invalid input (sso, identity
+  `InvalidInputError`, organization) to invalid request; forbidden,
+  `identity.UnauthenticatedError` and `identity.FinalAccessError` to
+  authorization denied; conflict, `identity.ConflictError` and
+  `identity.InProgressError` to replayed where the operation has a replay
+  variant; unavailable, throttled and organization limit to unavailable;
+  `identity.UnknownCommitError` to unknown completion. The mapped error keeps
+  the native cause tree without bare legacy sentinels (a join or `%w` wrap is
+  rebuilt from its typed leaves), so it never matches a sibling operation's
+  variant; `errors.Is(err, ErrThrottled)` still reports throttling. A typed
+  wrapper, such as a busy refusal, stays reachable through `errors.As` without
+  exposing the sentinel it wraps. Another operation's mapped error is remapped
+  onto this operation; when this operation has no variant of its kind, its
+  native cause, or else the class's typed error, is returned instead.
+
 - `NativeDomainChallengeRequest`, `NativeDomainVerificationRequest` and
   `NativeDomainChallengePublication` carry the proof `Method`
   (`DomainProofDNS` or `DomainProofHTTPS`). For HTTPS the publication's
