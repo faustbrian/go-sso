@@ -84,6 +84,9 @@ type nativeCallbackJourneyFixture struct {
 	idToken          string
 	newAttempt       func(*testing.T, string, *bool, time.Time) ssopg.ProviderLoginCallbackRequest
 	linkBrowser      ssopg.ProviderLinkBrowser
+	// newLinkAttempt starts a link on service for browser and returns its
+	// callback request, or the start's error.
+	newLinkAttempt func(*testing.T, string, *ssopg.ProviderLoginService, ssopg.ProviderLinkBrowser) (ssopg.ProviderLinkCallbackRequest, error)
 	// acceptSecret replaces the only client secret the provider accepts.
 	acceptSecret func([]byte)
 	// reselect recomposes start and plain completion on another trusted
@@ -98,9 +101,15 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		app = appClockTrailing{lag: 100 * time.Millisecond}
 	}
 	// A mode ending in app-clock-leading runs every application clock 100ms
-	// ahead of the database.
-	if strings.HasSuffix(mode, "app-clock-leading") {
+	// ahead of the database. Its original start is fixture setup and runs on
+	// the system clock; the test runs the journey itself on app.
+	leading := strings.HasSuffix(mode, "app-clock-leading")
+	if leading {
 		app = appClockAhead{lag: 100 * time.Millisecond}
+	}
+	setup := app
+	if leading {
+		setup = clock.System{}
 	}
 	x := newProviderLoginStartFixtureOnClock(t, app)
 	const roleGrant = "native-enterprise-reader"
@@ -126,20 +135,27 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 	policy := kernel.CommandQueryPolicy{Authorization: nativeCallbackJourneyPolicy{}, Clock: app, PolicyVersion: 1}
 	x.config.Coordinator.AdmissionPolicy, x.config.Coordinator.QueryPolicy = &policy, &policy
 	var err error
-	x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, app), x.config)
+	x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, setup), x.config)
 	if err != nil {
 		t.Fatal("compose native start with the exact callback service actor", err)
 	}
 	var linkBrowser ssopg.ProviderLinkBrowser
 	var started sso.SigninStartResult
 	if memberFixture {
-		linkBrowser = prepareNativeMemberJourneyStart(t, &x)
+		linkBrowser = prepareNativeMemberJourneyStart(t, &x, setup)
 		started, err = x.service.LinkStart(x.enable.f.ctx, x.request, linkBrowser)
 	} else {
 		started, err = x.service.SigninStart(x.enable.f.ctx, x.request, x.browser)
 	}
 	if err != nil || started.Completion.Outcome != identity.CommitOutcomeCommitted {
 		t.Fatal("native start did not commit the original browser-bound transaction", err)
+	}
+	if leading && !memberFixture {
+		// Later sign-in attempts and the completion run on app.
+		x.service, err = ssopg.NewProviderLoginService(newProviderRouterWithClock(t, x.enable, app), x.config)
+		if err != nil {
+			t.Fatal("compose native start on the leading application clock", err)
+		}
 	}
 	query := started.RedirectURI.Query()
 	if query.Get("state") == "" || query.Get("nonce") == "" || query.Get("code_challenge_method") != "S256" {
@@ -342,6 +358,30 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		t.Cleanup(input.Destroy)
 		return ssopg.ProviderLoginCallbackRequest{Input: input, Browser: browser, ReceivedRedirectURI: profile.ProtocolRedirectURI}
 	}
+	newLinkAttempt := func(t *testing.T, code string, service *ssopg.ProviderLoginService, browser ssopg.ProviderLinkBrowser) (ssopg.ProviderLinkCallbackRequest, error) {
+		t.Helper()
+		request := x.request
+		request.CommandID = commandID(t)
+		var err error
+		if request.IdempotencyKey, err = identity.NewIdempotencyKey([]byte(code)); err != nil {
+			t.Fatal(err)
+		}
+		attempt, err := service.LinkStart(x.enable.f.ctx, request, browser)
+		if err != nil {
+			return ssopg.ProviderLinkCallbackRequest{}, err
+		}
+		authorize := attempt.RedirectURI.Query()
+		repliesMu.Lock()
+		replies[code] = providerReply{challenge: authorize.Get("code_challenge"), token: nativeCallbackJourneyIDToken(t, key, authorize.Get("nonce"), nil, time.Now().UTC(), attributes)}
+		repliesMu.Unlock()
+		input, err := identity.NewOAuthCallbackInput([]byte(code), authorize.Get("state"), identity.OAuthCallbackLimits{MaxCodeBytes: 4096, StateBytes: 32})
+		if err != nil {
+			t.Fatal("bind the link callback", err)
+		}
+		t.Cleanup(input.Destroy)
+		return ssopg.ProviderLinkCallbackRequest{Session: browser.Session, Input: input, ReceivedRedirectURI: profile.ProtocolRedirectURI,
+			Origin: browser.Origin, Network: browser.Network, Device: browser.Device}, nil
+	}
 	reselect := func(t *testing.T, version, generation uint64) *ssopg.ProviderLoginCompletionService {
 		t.Helper()
 		profiles := slices.Clone(x.config.Profiles)
@@ -358,7 +398,7 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 		}
 		return next
 	}
-	return nativeCallbackJourneyFixture{start: x, completion: completion, hooks: hookRecorder, reselect: reselect, completionConfig: completionConfig, csrf: csrf, lookup: lookup, started: started, posts: posts, idToken: idToken, newAttempt: newAttempt, linkBrowser: linkBrowser, acceptSecret: acceptSecret,
+	return nativeCallbackJourneyFixture{start: x, completion: completion, hooks: hookRecorder, reselect: reselect, completionConfig: completionConfig, csrf: csrf, lookup: lookup, started: started, posts: posts, idToken: idToken, newAttempt: newAttempt, newLinkAttempt: newLinkAttempt, linkBrowser: linkBrowser, acceptSecret: acceptSecret,
 		request: ssopg.ProviderLoginCallbackRequest{Input: input, Browser: x.browser, ReceivedRedirectURI: profile.ProtocolRedirectURI}}
 }
 

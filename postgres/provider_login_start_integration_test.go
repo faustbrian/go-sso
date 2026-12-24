@@ -109,33 +109,40 @@ func newProviderLoginStartFixtureOnClock(t *testing.T, app clock.Clock) provider
 		t.Fatal(err)
 	}
 	sessionConfig := sessionpg.Config{Schema: "organization_sessions", MaximumDuration: time.Second}
-	executor, err := sessionpg.NewPreAuthIssueExecutor(x.f.pool, sessionpg.PreAuthIssueExecutorConfig{
-		Repository: sessionConfig, Coordinator: coordinator, Authorization: providerLoginPolicy{}, Clock: app,
-		ActorID: "native-sso-login", Action: "identity.sso.oidc-callback", Origin: origin, CallbackURL: callback.String(),
-		PolicyID: "native-sso-login", PolicyVersion: 1, AuditRetentionVersion: 1,
-	})
-	if err != nil {
-		t.Fatal("compose original native preauth issuance", err)
-	}
 	cookiePolicy, err := session.NewCookiePolicy(session.CookieConfig{Name: "__Host-identity_flow", SameSite: http.SameSiteLaxMode})
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, err := session.NewPreAuthIssuer(executor, session.PreAuthIssuerConfig{
-		ActorID: "native-sso-login", Action: "identity.sso.oidc-callback", Origin: origin, CallbackURL: callback.String(),
-		PolicyID: "native-sso-login", PolicyVersion: 1, Clock: app, MaximumDuration: 4 * time.Second,
-		FlowTTL: 5 * time.Minute, LookupKey: flowKey, TokenSize: 32, Cookie: cookiePolicy,
-	})
-	if err != nil {
-		t.Fatal("compose commit-gated browser cookie", err)
+	issuerOn := func(on clock.Clock) *session.PreAuthIssuer {
+		executor, err := sessionpg.NewPreAuthIssueExecutor(x.f.pool, sessionpg.PreAuthIssueExecutorConfig{
+			Repository: sessionConfig, Coordinator: coordinator, Authorization: providerLoginPolicy{}, Clock: on,
+			ActorID: "native-sso-login", Action: "identity.sso.oidc-callback", Origin: origin, CallbackURL: callback.String(),
+			PolicyID: "native-sso-login", PolicyVersion: 1, AuditRetentionVersion: 1,
+		})
+		if err != nil {
+			t.Fatal("compose original native preauth issuance", err)
+		}
+		issuer, err := session.NewPreAuthIssuer(executor, session.PreAuthIssuerConfig{
+			ActorID: "native-sso-login", Action: "identity.sso.oidc-callback", Origin: origin, CallbackURL: callback.String(),
+			PolicyID: "native-sso-login", PolicyVersion: 1, Clock: on, MaximumDuration: 4 * time.Second,
+			FlowTTL: 5 * time.Minute, LookupKey: flowKey, TokenSize: 32, Cookie: cookiePolicy,
+		})
+		if err != nil {
+			t.Fatal("compose commit-gated browser cookie", err)
+		}
+		return issuer
 	}
-	prepared, err := issuer.Prepare(session.PreAuthPrepareInput{
+	// Later attempts issue their browser flows on app as a journey step. The
+	// original browser is fixture setup, so it is issued on the system clock.
+	issuer := issuerOn(app)
+	original := issuerOn(clock.System{})
+	prepared, err := original.Prepare(session.PreAuthPrepareInput{
 		CommandID: commandID(t), TenantID: x.proof.TenantID, CorrelationID: "native-sso-original-browser", Remember: remember,
 	})
 	if err != nil {
 		t.Fatal("prepare original browser", err)
 	}
-	issued, err := issuer.Issue(x.f.ctx, prepared)
+	issued, err := original.Issue(x.f.ctx, prepared)
 	if err != nil || issued.CommitOutcome != identity.CommitOutcomeCommitted || issued.Replayed {
 		t.Fatal("issue original browser through native coordinator", err)
 	}

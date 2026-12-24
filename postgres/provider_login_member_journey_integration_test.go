@@ -51,7 +51,9 @@ func prepareNativeMemberJourneyIdentity(t *testing.T, x providerLoginStartFixtur
 	seedNativeCallbackJourneyFactors(t, x, nativeLinkMember)
 }
 
-func prepareNativeMemberJourneyStart(t *testing.T, x *providerLoginStartFixture) ssopg.ProviderLinkBrowser {
+// prepareNativeMemberJourneyStart composes link start on routerClock for the
+// fixture member's existing password cookie.
+func prepareNativeMemberJourneyStart(t *testing.T, x *providerLoginStartFixture, routerClock clock.Clock) ssopg.ProviderLinkBrowser {
 	t.Helper()
 	f, tenant := x.enable.f, x.config.TenantID
 	bearer := f.auth(string(tenant), string(nativeLinkMember)).Bearer
@@ -99,17 +101,16 @@ func prepareNativeMemberJourneyStart(t *testing.T, x *providerLoginStartFixture)
 	if err != nil || !got.Authenticated || got.Session.CSRFState().Check(projection.Binding, csrf, csrfKey) != nil {
 		t.Fatal("the primary reader did not retain the source cookie's exact CSRF state", err)
 	}
-	app := x.app
-	if app == nil {
-		app = clock.System{}
+	if routerClock == nil {
+		t.Fatal("link start needs its router clock")
 	}
-	policy := kernel.CommandQueryPolicy{Authorization: nativeMemberJourneyPolicy{}, Clock: app, PolicyVersion: 1}
+	policy := kernel.CommandQueryPolicy{Authorization: nativeMemberJourneyPolicy{}, Clock: routerClock, PolicyVersion: 1}
 	x.config.Coordinator.AdmissionPolicy, x.config.Coordinator.QueryPolicy = &policy, &policy
 	x.config.RequestKeys, err = kernel.NewRequestKeyConfig("native-sso-login", [32]byte{0xa2}, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x.service, err = ssopg.NewProviderLoginServiceWithLink(newProviderRouterWithClockLimit(t, x.enable, app, 4), x.config, ssopg.ProviderLinkConfig{
+	x.service, err = ssopg.NewProviderLoginServiceWithLink(newProviderRouterWithClockLimit(t, x.enable, routerClock, 4), x.config, ssopg.ProviderLinkConfig{
 		ConfigurationID: "native-member-link-v1", Sessions: *f.sessions, Profile: f.profile,
 		LookupKeys: []session.DigestKey{f.key}, CSRFKeys: []session.CSRFKey{csrfKey},
 	})
