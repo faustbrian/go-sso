@@ -48,6 +48,40 @@ func ImportIDPMetadata(ctx context.Context, document []byte, expectedEntityID st
 	return metadata, err
 }
 
+// ImportSubmittedIDPMetadata imports a document that an authenticated
+// administrator submitted directly, so the submission itself is the approval.
+// It uses the exact bytes' SHA-256 as the approved digest and the entityID the
+// document's root EntityDescriptor declares as the expected entity, then
+// applies every ImportIDPMetadata rule unchanged. It returns that digest so the
+// caller can pin the imported bytes on the stored configuration and see later
+// drift. Use ImportIDPMetadata when the document arrives from anywhere else.
+// Failure returns a zero result and digest with ErrInvalidInput, or the actual
+// context error; errors never contain document data.
+func ImportSubmittedIDPMetadata(ctx context.Context, document []byte, now time.Time) (IDPMetadata, [32]byte, error) {
+	if ctx == nil {
+		return IDPMetadata{}, [32]byte{}, ErrInvalidInput
+	}
+	if err := ctx.Err(); err != nil {
+		return IDPMetadata{}, [32]byte{}, err
+	}
+	if len(document) == 0 || len(document) > maximumSAMLXMLBytes {
+		return IDPMetadata{}, [32]byte{}, ErrInvalidInput
+	}
+	root, err := parseSAMLDocument(ctx, document)
+	if err != nil {
+		return IDPMetadata{}, [32]byte{}, err
+	}
+	if !samlElement(root, samlMetadataNamespace, "EntityDescriptor") {
+		return IDPMetadata{}, [32]byte{}, ErrInvalidInput
+	}
+	digest := sha256.Sum256(document)
+	metadata, _, err := importApprovedIDPMetadata(ctx, document, samlAttr(root, "entityID"), digest, now)
+	if err != nil {
+		return IDPMetadata{}, [32]byte{}, err
+	}
+	return metadata, digest, nil
+}
+
 func importApprovedIDPMetadata(ctx context.Context, document []byte, expectedEntityID string, approvedSHA256 [32]byte, now time.Time) (IDPMetadata, *xdm.Node, error) {
 	if ctx == nil {
 		return IDPMetadata{}, nil, ErrInvalidInput

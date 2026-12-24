@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `ImportSubmittedIDPMetadata` for a document an authenticated administrator
+  submitted directly. It uses the exact bytes' SHA-256 and the entityID the root
+  EntityDescriptor declares, applies every `ImportIDPMetadata` rule, and returns
+  the digest so callers can pin it.
+
 - Include the exact signed authentication-context observation in detached login
   evidence for selected native consumers, with shared bounded URI validation.
 
