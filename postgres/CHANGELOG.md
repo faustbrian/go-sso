@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Provider sign-in and link start, their callbacks and the SAML callback no
+- Provider sign-in start and its OIDC, OAuth 2.0 and SAML callbacks no
   longer refuse a browser's pre-auth flow issued on an application clock
   ahead of the clock that judges it. The flow was judged exactly at database
   time or the router's clock, so a flow issued moments earlier on a host whose

@@ -108,6 +108,11 @@ func newNativeCallbackJourneyFixture(t *testing.T, mode string) nativeCallbackJo
 	if strings.HasSuffix(mode, "app-clock-leading") {
 		app = appClockAhead{lag: 100 * time.Millisecond}
 	}
+	// app-clock-leading-4s leads by 4s, so stamps stay ahead of database
+	// time for the whole journey on any machine.
+	if strings.HasSuffix(mode, "app-clock-leading-4s") {
+		app = appClockAhead{lag: 4 * time.Second}
+	}
 	x := newProviderLoginStartFixtureOnClock(t, app)
 	const roleGrant = "native-enterprise-reader"
 	rolesSelected := mode == "role-grant"
