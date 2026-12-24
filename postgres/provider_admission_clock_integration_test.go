@@ -155,14 +155,6 @@ func TestNativeProviderCredentialsRotateToleratesTrailingDatabaseClock(t *testin
 	}
 }
 
-// organizationWorkRefusal is the refusal go-organization still returns inside
-// Work when the organization observation was stamped on an application clock
-// ahead of the database: requireCredentialAuthority validates its VerifiedAt
-// on database time (go-organization/postgres
-// credentialauthority/credential_authority.go:177). The interim markers that
-// use it become hard assertions with the go-organization fix.
-var organizationWorkRefusal = sso.ErrForbidden
-
 func TestNativeProviderEnableToleratesTrailingDatabaseClock(t *testing.T) {
 	app := appClockAhead{lag: 100 * time.Millisecond}
 	x := newProviderEnableFixtureWith(t, "org-test-basic", func(f *orgFixture, config *ssopg.ProviderServiceConfig) {
@@ -173,11 +165,6 @@ func TestNativeProviderEnableToleratesTrailingDatabaseClock(t *testing.T) {
 		t.Fatal("the credential checkpoint exceeds its observation span", err)
 	}
 	enabled, err := x.service.ProviderEnable(x.f.ctx, x.request)
-	if errors.Is(err, organizationWorkRefusal) {
-		// Interim: the enable service observes the organization on the leading
-		// application clock, which go-organization refuses inside Work.
-		t.Skip("interim: go-organization credential_authority.go:177 refused enablement inside Work:", err)
-	}
 	if err != nil || !enabled.Provider.Enabled {
 		t.Fatal("a database clock trailing the application clock denied provider enablement", err)
 	}
@@ -330,13 +317,7 @@ func requireProvider(t *testing.T, x providerEnableFixture, enabled bool, versio
 // and refused it while database time was still before its issue stamp; a
 // two-second lead keeps the stamp ahead of database time for the whole
 // request on any machine.
-//
-// Interim: while the database trails, go-organization still refuses the
-// organization observation inside Work (organizationWorkRefusal), so a
-// trailing case lets register, rotate and enable refuse with exactly that
-// error. observe, which does not enter Work, must succeed.
 func TestNativeProviderAdminAdmitsAppStampedSessionAcrossClocks(t *testing.T) {
-	inWork := map[string]bool{"register": true, "rotate": true, "enable": true}
 	for _, c := range []struct {
 		name           string
 		app            clock.Clock
@@ -350,20 +331,12 @@ func TestNativeProviderAdminAdmitsAppStampedSessionAcrossClocks(t *testing.T) {
 			x := newProviderEnableFixture(t)
 			requireDatabaseClockSide(t, x.f, c.app, c.databaseTrails)
 			got := runAppStampedAdmin(t, x, c.app, c.name, time.Second)
-			admitted := true
 			for _, step := range appStampedAdminSteps {
-				switch err := got[step]; {
-				case err == nil:
-				case c.databaseTrails && inWork[step] && errors.Is(err, organizationWorkRefusal):
-					admitted = false
-					t.Logf("interim: go-organization credential_authority.go:177 refused %s inside Work: %v", step, err)
-				default:
+				if err := got[step]; err != nil {
 					t.Errorf("%s refused an app-stamped session: %v", step, err)
 				}
 			}
-			if admitted {
-				requireProvider(t, x, true, 4)
-			}
+			requireProvider(t, x, true, 4)
 		})
 	}
 }
