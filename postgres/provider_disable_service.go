@@ -241,6 +241,7 @@ func (s *ProviderService) providerDisable(ctx context.Context, r sso.ProviderDis
 		plan, err = p.plan(false)
 		if err == nil {
 			out.Completion, err = p.coordinator.ExecutePreparedFeature(ctx, p.command, plan)
+			s.config.Hooks.after(ctx, p.hookProposal, out.Completion)
 		}
 	}
 	if err != nil || out.Completion.Outcome != identity.CommitOutcomeCommitted {

@@ -46,6 +46,11 @@ type ProviderServiceConfig struct {
 	Coordinator     kernel.CoordinatorConfig
 	Envelope        *envelope.Service
 	KeyReference    string
+	// Hooks optionally runs application hooks on provider register, enable,
+	// update and credentials-rotate (the kernel prepared-request profile) and
+	// directly on disable and delete. Leave Coordinator's own hook fields
+	// empty: every provider operation derives its coordinator from it.
+	Hooks *ProviderHooks
 }
 
 // ProviderService authenticates each invocation and exposes disabled metadata

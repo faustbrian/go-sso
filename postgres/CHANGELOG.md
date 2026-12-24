@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add `ProviderHooks` (`NewProviderHooks`), provider lifecycle policy over
+  the kernel `identity.HookRunner`, selected by the optional
+  `ProviderServiceConfig.Hooks`. Register (OIDC, OAuth 2.0, SAML), enable,
+  update and credentials-rotate run the kernel prepared-request profile:
+  Before once per new request key, before any durable write, with only
+  operation, tenant, actor and command; After observes the outcome, replays
+  marked. Disable and delete run the same hooks directly at request-key
+  preparation with read-only operation, protocol, provider and organization
+  fields; After observes a fresh committed or not-committed outcome. A
+  rejection is `sso.ErrForbidden` with nothing written; a hook failure or
+  timeout fails closed; replayed keys run no Before.
+
 - Provider sign-in start and its OIDC, OAuth 2.0 and SAML callbacks no
   longer refuse a browser's pre-auth flow issued on an application clock
   ahead of the clock that judges it. The flow was judged exactly at database

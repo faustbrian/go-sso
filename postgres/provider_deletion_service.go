@@ -201,6 +201,7 @@ func (s *ProviderService) providerDelete(ctx context.Context, r sso.ProviderDele
 		plan, err = p.plan(false)
 		if err == nil {
 			completion, err = p.coordinator.ExecutePreparedFeature(ctx, p.command, plan)
+			s.config.Hooks.after(ctx, p.hookProposal, completion)
 		}
 	}
 	if recovering && ctx.Err() == nil && completion.Binding == original && completion.Feature != nil && completion.Feature.Operation == op &&

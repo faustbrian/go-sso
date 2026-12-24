@@ -116,7 +116,8 @@ func (p *ProviderCredentialsContributor) compose() error {
 	if err != nil {
 		return sso.ErrInvalidInput
 	}
-	p.coordinator, err = kernel.NewCoordinatorWithRequestKeys(s.pool, p.registry, s.config.Coordinator, s.config.RequestKeys)
+	config := s.config.Hooks.selectCoordinator(s.config.Coordinator, p.operation().OperationID)
+	p.coordinator, err = kernel.NewCoordinatorWithRequestKeys(s.pool, p.registry, config, s.config.RequestKeys)
 	return providerError(nil, err)
 }
 

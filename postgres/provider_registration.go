@@ -49,6 +49,7 @@ func providerOperation() identity.FeatureOperation {
 // It implements the open native interfaces, not a competing command journal.
 type ProviderContributor struct {
 	service                *ProviderService
+	hookProposal           *providerHookProposal
 	update                 *sso.ProviderUpdateRequest
 	enable                 *providerEnable
 	browserEnable          *ProviderEnableBrowserRequest
@@ -135,7 +136,8 @@ func (s *ProviderService) composeProvider(p *ProviderContributor) error {
 	} else if p.disable != nil {
 		p.coordinator, err = kernel.NewCoordinatorWithCanonicalPostRequestKeys(s.pool, p.registry, s.config.Coordinator, s.disableRequestKeys())
 	} else {
-		p.coordinator, err = kernel.NewCoordinatorWithRequestKeys(s.pool, p.registry, s.config.Coordinator, s.config.RequestKeys)
+		config := s.config.Hooks.selectCoordinator(s.config.Coordinator, p.operation().OperationID)
+		p.coordinator, err = kernel.NewCoordinatorWithRequestKeys(s.pool, p.registry, config, s.config.RequestKeys)
 	}
 	return providerError(nil, err)
 }
@@ -280,9 +282,12 @@ func providerError(ctx context.Context, err error) error {
 	var denied identity.ForbiddenError
 	var conflict identity.ConflictError
 	var invalid identity.InvalidInputError
+	var rejected identity.HookRejectedError
 	switch {
 	case errors.As(err, &unknown):
 		return unknown
+	case errors.As(err, &rejected):
+		return sso.ErrForbidden
 	case errors.Is(err, organization.ErrForbidden):
 		return sso.ErrForbidden
 	case errors.Is(err, organization.ErrInvalidInput):
@@ -419,6 +424,10 @@ func (p *ProviderContributor) PrepareRequestKey(ctx context.Context, b kernel.Re
 	p.bindProviderUpdateBrowserCommand(b)
 	p.bindProviderRegistrationBrowserCommand(b)
 	if err := p.prepare(ctx, b); err != nil {
+		p.failure = err
+		return nil, err
+	}
+	if err := p.runCanonicalHooks(ctx, b); err != nil {
 		p.failure = err
 		return nil, err
 	}
