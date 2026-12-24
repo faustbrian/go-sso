@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `NativeDomainChallengeRequest`, `NativeDomainVerificationRequest` and
+  `NativeDomainChallengePublication` carry the proof `Method`
+  (`DomainProofDNS` or `DomainProofHTTPS`). For HTTPS the publication's
+  Owner is the exact well-known URL and Value the exact response body.
+
 - `ProviderRegisterSamlRequest` accepts `IDPMetadata`, a submitted IdP metadata
   document of at most 1 MiB, instead of explicit `Configuration`; exactly one
   of the two must be set.
