@@ -197,6 +197,12 @@ func TestNativeSSOAnonymizationErasesTokensAndAcknowledgesOnce(t *testing.T) {
 	if err != nil || source.Record() != r {
 		t.Fatal("the completion source did not return the original acknowledgement", err)
 	}
+	// A hold placed after the acknowledgement does not hide it.
+	setHold(true)
+	if held, err := worker.Complete(f.ctx, scope); err != nil || held.State != ssopg.SSOAnonymizationApplied || held.Acknowledgement.Record() != r {
+		t.Fatal("a later hold replaced the recorded acknowledgement", held.State, err)
+	}
+	setHold(false)
 	if _, err := f.pool.Raw().Exec(f.ctx, `DELETE FROM sso_providers.sso_user_anonymize_acknowledgements`); err == nil {
 		t.Fatal("the acknowledgement record was deletable")
 	}

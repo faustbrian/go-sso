@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `SSOAnonymization.Complete` now returns a recorded acknowledgement before
+  checking the legal hold, so a hold placed after the erasure committed no
+  longer reports the scope as held.
+
 - `SSOAnonymization.ReadUserAnonymizeSSOCompletion` implements go-identity's
   `UserAnonymizeSSOCompletionSource`: inside the caller's transaction it
   returns the authenticated acknowledgement already stored for the exact

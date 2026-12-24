@@ -116,7 +116,8 @@ func (*SSOAnonymization) Format(s fmt.State, _ rune) {
 // Complete records the first and only "sso" acknowledgement for an exact
 // admitted generation. The applied variant erases the user's retained token
 // sets in the same transaction; a hold leaves the scope pending and erases
-// nothing. A repeat returns the original acknowledgement.
+// nothing. A repeat returns the original acknowledgement, even when a hold
+// was placed after it was recorded.
 func (s *SSOAnonymization) Complete(ctx context.Context, scope kernel.UserAnonymizeCascadeScope) (SSOAnonymizationResult, error) {
 	var zero SSOAnonymizationResult
 	source, ok := ssoAnonymizationSource(ctx, scope)
@@ -138,13 +139,15 @@ func (s *SSOAnonymization) Complete(ctx context.Context, scope kernel.UserAnonym
 	if err != nil {
 		return zero, providerError(call, err)
 	}
-	if admission.Held {
-		return SSOAnonymizationResult{State: SSOAnonymizationHeld}, call.Err()
-	}
+	// A recorded acknowledgement takes precedence over a later hold: the
+	// erasure already committed, so a repeat returns the original record.
 	if prior, err := s.read(call, tx, scope); err == nil {
 		return s.result(prior), nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return zero, err
+	}
+	if admission.Held {
+		return SSOAnonymizationResult{State: SSOAnonymizationHeld}, call.Err()
 	}
 	if !s.applicable {
 		retained, err := ssoTokenCustodyRetained(call, tx, scope)
