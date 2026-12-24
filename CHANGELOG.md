@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `ProviderRegisterSamlRequest` accepts `IDPMetadata`, a submitted IdP metadata
+  document of at most 1 MiB, instead of explicit `Configuration`; exactly one
+  of the two must be set.
+
 - Admit an enterprise OAuth2 grant revocation or refresh when the database
   clock trails the application clock. Inside Work, the command's start is now
   judged on the application clock that stamped it; its deadline stays on

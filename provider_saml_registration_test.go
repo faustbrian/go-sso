@@ -83,6 +83,10 @@ func TestSAMLRegistrationConfigurationValidatesBeforeCommandAdmission(t *testing
 		"domains":           func(r *sso.ProviderRegisterSamlRequest) { r.Domains = nil },
 		"canonical domains": func(r *sso.ProviderRegisterSamlRequest) { r.Domains = []string{"Example.COM"} },
 		"distinct domains":  func(r *sso.ProviderRegisterSamlRequest) { r.Domains = []string{"example.com", "example.com"} },
+		"both sources":      func(r *sso.ProviderRegisterSamlRequest) { r.IDPMetadata = []byte("<md:EntityDescriptor/>") },
+		"oversized document": func(r *sso.ProviderRegisterSamlRequest) {
+			r.Configuration, r.IDPMetadata = sso.SAMLConfiguration{}, make([]byte, (1<<20)+1)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := r
@@ -227,6 +231,17 @@ func TestSAMLRegistrationIntentRedactsImplicitProjection(t *testing.T) {
 		}
 		if got := slog.AnyValue(value).Resolve().String(); !strings.HasSuffix(got, "(redacted)") {
 			t.Fatal("unredacted structured logging")
+		}
+	}
+}
+
+func TestSAMLRegistrationAcceptsASubmittedMetadataDocumentInsteadOfFields(t *testing.T) {
+	r := samlRegistration(t)
+	r.Configuration = sso.SAMLConfiguration{}
+	for _, size := range []int{1, 1 << 20} {
+		r.IDPMetadata = make([]byte, size)
+		if err := r.Validate(); err != nil {
+			t.Fatal("a bounded submitted metadata document was refused before native import", size, err)
 		}
 	}
 }

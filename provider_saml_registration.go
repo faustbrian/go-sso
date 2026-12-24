@@ -22,6 +22,7 @@ const (
 	maximumSAMLRegistrationEndpointBytes    = 2048
 	maximumSAMLRegistrationCertificates     = 5
 	maximumSAMLRegistrationCertificateBytes = 64 * 1024
+	maximumSAMLMetadataDocumentBytes        = 1 << 20
 )
 
 // SAMLConfigurationSpec is explicit IdP configuration for the selected
@@ -190,16 +191,21 @@ func (SAMLConfiguration) MarshalJSON() ([]byte, error) { return nil, ErrSensitiv
 func (SAMLConfiguration) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
 
 // ProviderRegisterSamlRequest is intent to register a disabled SP-initiated
-// SAML provider with explicit IdP fields. Domains remain pending verification,
+// SAML provider from exactly one of explicit IdP fields (Configuration) or a
+// submitted IdP metadata document (IDPMetadata, 1..1 MiB). The native owner
+// imports a document with the document's own digest and declared entity, since
+// an authenticated administrator's submission is the approval, and pins that
+// digest on the stored configuration. Domains remain pending verification,
 // never ownership proof. No SP/ACS URL, private-key or signing-credential
-// interface, metadata import or activation flag is accepted. Domains are
-// borrowed during use and must not be
-// mutated; keep the original command, key and input unchanged across retries.
-// Only the native owner may authorize and persist the operation.
+// interface, metadata URL or activation flag is accepted. Domains and the
+// document are borrowed during use and must not be mutated; keep the original
+// command, key and input unchanged across retries. Only the native owner may
+// authorize and persist the operation.
 type ProviderRegisterSamlRequest struct {
 	CommandID      identity.CommandID
 	OrganizationID string
 	Configuration  SAMLConfiguration
+	IDPMetadata    []byte
 	Domains        []string
 	Mapping        AttributeMapping
 	IdempotencyKey identity.IdempotencyKey
@@ -224,7 +230,8 @@ func (r ProviderRegisterSamlRequest) Validate() error {
 // or authority. Direct command callers must still use Validate. DER/key/profile
 // validation remains the selected native SAML owner's responsibility; no I/O occurs.
 func (r ProviderRegisterSamlRequest) ValidateConfiguration() error {
-	if r.Configuration.spec.EntityID == "" || len(r.Domains) == 0 || len(r.Domains) > 128 {
+	explicit, document := r.Configuration.spec.EntityID != "", len(r.IDPMetadata) != 0
+	if explicit == document || len(r.IDPMetadata) > maximumSAMLMetadataDocumentBytes || len(r.Domains) == 0 || len(r.Domains) > 128 {
 		return ErrInvalidInput
 	}
 	if _, err := r.Mapping.Spec(); err != nil {
