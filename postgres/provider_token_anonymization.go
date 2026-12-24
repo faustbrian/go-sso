@@ -80,7 +80,9 @@ func NewSSOAnonymization(pool *database.Pool, config SSOAnonymizationConfig) (*S
 }
 
 // NewSSOAnonymizationNotApplicable selects the not_applicable consumer for a
-// host without SSO. Only the acknowledgement table is required.
+// host without SSO. Only the acknowledgement table is required. It refuses
+// with sso.ErrConflict when the host stores SSO token custody and the user
+// still has a retained token set.
 func NewSSOAnonymizationNotApplicable(pool *database.Pool, config SSOAnonymizationConfig) (*SSOAnonymization, error) {
 	return newSSOAnonymization(pool, config, false)
 }
@@ -143,6 +145,16 @@ func (s *SSOAnonymization) Complete(ctx context.Context, scope kernel.UserAnonym
 		return s.result(prior), nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return zero, err
+	}
+	if !s.applicable {
+		retained, err := ssoTokenCustodyRetained(call, tx, scope)
+		if err != nil {
+			return zero, err
+		}
+		if retained {
+			// A host that keeps SSO token custody for this user must erase it.
+			return zero, sso.ErrConflict
+		}
 	}
 	if s.applicable {
 		if _, err := eraseProviderTokenSets(call, func(ctx context.Context, sql string, args ...any) (int64, error) {
@@ -277,4 +289,25 @@ func (s *SSOAnonymization) read(ctx context.Context, reader ssoAnonymizationRow,
 		return zero, sso.ErrUnavailable
 	}
 	return ack, nil
+}
+
+// ssoTokenCustodyRetained reports whether this host stores SSO token custody
+// and the user still has a retained token set. The not_applicable consumer
+// refuses then, so a host with SSO cannot skip erasure. A host without the
+// token vault table has nothing to erase.
+func ssoTokenCustodyRetained(ctx context.Context, tx pgx.Tx, scope kernel.UserAnonymizeCascadeScope) (bool, error) {
+	var installed bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('sso_providers.provider_login_token_sets') IS NOT NULL`).Scan(&installed); err != nil {
+		return false, storeError(ctx, err)
+	}
+	if !installed {
+		return false, nil
+	}
+	var retained bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets
+ WHERE tenant_id=$1 AND user_id=$2 AND token_ciphertext IS NOT NULL)`, string(scope.TenantID), string(scope.UserID)).Scan(&retained)
+	if err != nil {
+		return false, storeError(ctx, err)
+	}
+	return retained, nil
 }

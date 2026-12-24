@@ -136,6 +136,16 @@ func TestNativeSSOAnonymizationErasesTokensAndAcknowledgesOnce(t *testing.T) {
 	if _, err := worker.Status(f.ctx, scope); !errors.Is(err, sso.ErrForbidden) {
 		t.Fatal("an unacknowledged scope reported an acknowledgement", err)
 	}
+	skip, err := ssopg.NewSSOAnonymizationNotApplicable(f.pool, ssoAnonymizationConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := skip.Complete(f.ctx, scope); !errors.Is(err, sso.ErrConflict) || got.Acknowledgement.Valid() {
+		t.Fatal("not_applicable acknowledged a user whose token custody is retained", err)
+	}
+	if row := readProviderTokenRow(t, f, tenant, callback); row.disposition != "retained" {
+		t.Fatal("a refused not_applicable changed custody")
+	}
 	setHold := func(held bool) {
 		t.Helper()
 		if _, err := f.pool.Raw().Exec(f.ctx, `UPDATE identity.users SET legal_hold=$3,legal_hold_version=legal_hold_version+1,privacy_epoch=privacy_epoch+CASE WHEN $3 THEN 1 ELSE 0 END WHERE tenant_id=$1 AND user_id=$2`, tenant, before.user, held); err != nil {
