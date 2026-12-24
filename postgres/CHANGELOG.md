@@ -69,9 +69,10 @@
   `Session.LifetimeAcross`: a session stamped up to `MaximumStampLead` (five
   seconds) ahead of database time counts as issued then, and its expiry and
   freshness are judged no earlier than database time. A session stamped
-  further ahead is still refused. Requires a go-identity with
-  `LifetimeAcross` and the matching `RequireSession`, and a go-organization
-  whose credential authority check inside Work judges across clocks too.
+  further ahead is still refused. Requires go-identity, go-identity/session
+  and go-identity/session/postgres v0.0.0-20261224042005-8e2cdad00f5e,
+  go-organization v0.0.0-20261224022044-0147e32dc8eb and
+  go-organization/postgres v0.0.0-20261224043633-d8d4e1d4a024.
   Account linking judges the member's password session the same way, both
   when it starts and when it checks the link payload's consent instant, so a
   just-issued session is no longer refused while the database trails.
