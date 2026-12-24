@@ -19,9 +19,12 @@ import (
 // callers must not mutate them while the operation runs.
 type ProviderSAMLRegistrationBrowserRequest struct {
 	Configuration sso.SAMLConfiguration
-	Domains       []string
-	Mapping       sso.AttributeMapping
-	Key           identity.IdempotencyKey
+	// IDPMetadata is a submitted IdP metadata document (1..1 MiB) used instead
+	// of Configuration; exactly one of the two is set.
+	IDPMetadata []byte
+	Domains     []string
+	Mapping     sso.AttributeMapping
+	Key         identity.IdempotencyKey
 }
 
 func (ProviderSAMLRegistrationBrowserRequest) Format(w fmt.State, _ rune) {
@@ -74,7 +77,7 @@ func NewProviderSAMLRegistrationBrowserService(pool *database.Pool, config Provi
 }
 
 func (r ProviderSAMLRegistrationBrowserRequest) configurationRequest() sso.ProviderRegisterSamlRequest {
-	return sso.ProviderRegisterSamlRequest{Configuration: r.Configuration, Domains: r.Domains, Mapping: r.Mapping}
+	return sso.ProviderRegisterSamlRequest{Configuration: r.Configuration, IDPMetadata: r.IDPMetadata, Domains: r.Domains, Mapping: r.Mapping}
 }
 
 // ProviderRegisterSaml executes or recovers one original keyed static SAML
@@ -100,10 +103,17 @@ func (s *ProviderSAMLRegistrationBrowserService) ProviderRegisterSaml(ctx contex
 	if err != nil {
 		return sso.ProviderRegisterSamlResult{}, err
 	}
-	spec, _ := r.Configuration.Spec()
+	spec, pin, err := provider.samlRegistrationIdP(ctx, r.configurationRequest())
+	if err != nil {
+		return sso.ProviderRegisterSamlResult{}, err
+	}
 	// Like direct native SAML registration, lend a different detached projection
 	// to the validator so its borrowed slices cannot alter persisted IdP input.
-	validation, _ := r.Configuration.Spec()
+	validation := spec
+	validation.SigningCertificates = make([][]byte, len(spec.SigningCertificates))
+	for i, certificate := range spec.SigningCertificates {
+		validation.SigningCertificates[i] = append([]byte(nil), certificate...)
+	}
 	validationErr := provider.samlValidator(ctx, validation.EntityID, validation.RedirectEndpoint, validation.SigningCertificates)
 	if err := ctx.Err(); err != nil {
 		return sso.ProviderRegisterSamlResult{}, err
@@ -113,7 +123,7 @@ func (s *ProviderSAMLRegistrationBrowserService) ProviderRegisterSaml(ctx contex
 	}
 	mapping, _ := r.Mapping.Spec()
 	domains := slices.Clone(r.Domains)
-	configuration, err := json.Marshal(providerSAMLConfiguration{IdP: spec, Origin: provider.samlOrigin, Mapping: mapping, Domains: domains})
+	configuration, err := json.Marshal(providerSAMLConfiguration{IdP: spec, Origin: provider.samlOrigin, Mapping: mapping, Domains: domains, MetadataSHA256: pin})
 	defer clear(configuration)
 	if err != nil || len(configuration) > providerConfigurationMaximumBytes {
 		return sso.ProviderRegisterSamlResult{}, sso.ErrInvalidInput

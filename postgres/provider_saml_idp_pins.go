@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 
 	envelope "github.com/faustbrian/go-secret-envelope/v2"
 	"github.com/faustbrian/go-sso"
@@ -43,6 +45,10 @@ func (p *ProviderCredentialsContributor) prepareSAMLIDPPins(ctx context.Context,
 	certificates, err := sso.DecodeSAMLIDPSigningCertificates(plain)
 	if err != nil {
 		return sso.ErrInvalidInput
+	}
+	if !slices.EqualFunc(current.IdP.SigningCertificates, certificates, bytes.Equal) {
+		// The IdP fields no longer equal the imported metadata document.
+		current.MetadataSHA256 = ""
 	}
 	current.IdP.SigningCertificates = certificates
 	// Snapshot the authenticated values before lending the slices to the

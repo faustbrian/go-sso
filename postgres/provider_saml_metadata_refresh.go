@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -250,6 +251,7 @@ func importSAMLMetadataRefresh(ctx context.Context, current providerSAMLConfigur
 		return providerSAMLConfiguration{}, sso.ErrForbidden
 	}
 	current.IdP.SigningCertificates = metadata.SigningCertificates
+	current.MetadataSHA256 = hex.EncodeToString(approval.SHA256[:])
 	return current, nil
 }
 

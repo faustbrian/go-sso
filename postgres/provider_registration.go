@@ -149,7 +149,7 @@ func (s *ProviderService) ProviderRegisterOidc(ctx context.Context, r sso.Provid
 		return sso.ProviderRegisterOidcResult{}, sso.ErrInvalidInput
 	}
 	request := providerCommandInput{CommandID: r.CommandID, OrganizationID: r.OrganizationID, Issuer: r.Issuer, Domains: r.Domains, Mapping: r.Mapping}
-	result, err := s.registerDisabledProvider(ctx, request, r.IdempotencyKey, func(context.Context) ([]byte, error) {
+	result, err := s.registerDisabledProvider(ctx, request, r.IdempotencyKey, func(context.Context, *providerCommandInput) ([]byte, error) {
 		metadata, _ := r.StaticMetadata.Spec()
 		mapping, _ := r.Mapping.Spec()
 		return json.Marshal(providerConfiguration{Metadata: metadata, Mapping: mapping, Domains: append([]string(nil), r.Domains...)})
@@ -157,7 +157,10 @@ func (s *ProviderService) ProviderRegisterOidc(ctx context.Context, r sso.Provid
 	return sso.ProviderRegisterOidcResult(result), err
 }
 
-func (s *ProviderService) registerDisabledProvider(ctx context.Context, r providerCommandInput, key identity.IdempotencyKey, encode func(context.Context) ([]byte, error)) (providerRegistrationResult, error) {
+// registerDisabledProvider admits the caller, then encodes the configuration.
+// encode runs after admission and may complete r (the SAML document import
+// sets the issuer) before the intent is bound.
+func (s *ProviderService) registerDisabledProvider(ctx context.Context, r providerCommandInput, key identity.IdempotencyKey, encode func(context.Context, *providerCommandInput) ([]byte, error)) (providerRegistrationResult, error) {
 	var out providerRegistrationResult
 	ctx, cancel := context.WithTimeout(ctx, s.config.MaximumDuration)
 	defer cancel()
@@ -165,7 +168,7 @@ func (s *ProviderService) registerDisabledProvider(ctx context.Context, r provid
 	if err != nil {
 		return out, err
 	}
-	configuration, err := encode(ctx)
+	configuration, err := encode(ctx, &r)
 	defer clear(configuration)
 	if err := ctx.Err(); err != nil {
 		return out, err

@@ -73,7 +73,7 @@ func (s *ProviderService) registerOAuthProvider(ctx context.Context, r sso.Provi
 	}
 	request := providerCommandInput{CommandID: r.CommandID, OrganizationID: r.OrganizationID,
 		Issuer: proof.Issuer, Domains: r.Domains, Mapping: r.Mapping, protocol: providerProtocolOAuth2}
-	result, err := s.registerDisabledProvider(ctx, request, r.IdempotencyKey, func(context.Context) ([]byte, error) {
+	result, err := s.registerDisabledProvider(ctx, request, r.IdempotencyKey, func(context.Context, *providerCommandInput) ([]byte, error) {
 		mapping, _ := r.Mapping.Spec()
 		return json.Marshal(providerOAuthConfiguration{
 			AuthorizationEndpoint: r.AuthorizationEndpoint.String(), TokenEndpoint: r.TokenEndpoint.String(),

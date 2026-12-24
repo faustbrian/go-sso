@@ -20,6 +20,10 @@ func (s *ProviderService) updatedSAMLProviderConfiguration(ctx context.Context, 
 	if current.Mapping.SubjectClaim != mapping.SubjectClaim || current.Mapping.Version == math.MaxUint64 || mapping.Version != current.Mapping.Version+1 {
 		return nil, sso.ErrInvalidInput
 	}
+	if current.IdP.RedirectEndpoint != endpoint.RedirectEndpoint {
+		// The IdP fields no longer equal the imported document.
+		current.MetadataSHA256 = ""
+	}
 	current.IdP.RedirectEndpoint = endpoint.RedirectEndpoint
 	current.Mapping = mapping
 	if _, err := sso.NewSAMLConfiguration(current.IdP); err != nil {

@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"strings"
 
 	identity "github.com/faustbrian/go-identity"
 	"github.com/faustbrian/go-sso"
+	"github.com/faustbrian/go-sso/saml"
 )
 
 const providerSAMLInsertSQL = `INSERT INTO sso_providers.providers(tenant_id,organization_id,provider_id,issuer_digest,configuration_envelope,mapping_version,pending_domains,protocol) VALUES($1,$2,$3,$4,$5,$6::numeric,$7,'saml') ON CONFLICT DO NOTHING`
@@ -48,10 +50,42 @@ type providerSAMLConfiguration struct {
 	Origin  string
 	Mapping sso.AttributeMappingSpec
 	Domains []string
+	// MetadataSHA256 is the lowercase hex SHA-256 of the exact IdP metadata
+	// document the current IdP fields were imported from, or empty when they
+	// were supplied explicitly or have since been changed by an update.
+	MetadataSHA256 string `json:",omitempty"`
 }
 
-// ProviderRegisterSaml validates explicit pinned IdP configuration through the
-// selected native SAML profile and registers only disabled metadata. It uses
+// samlRegistrationIdP returns the IdP fields to persist and the metadata pin.
+// A submitted document is imported with its own digest and declared entity:
+// an authenticated administrator's submission is the approval. Explicit
+// fields carry no pin. The import performs no I/O.
+func (s *ProviderService) samlRegistrationIdP(ctx context.Context, r sso.ProviderRegisterSamlRequest) (sso.SAMLConfigurationSpec, string, error) {
+	if len(r.IDPMetadata) == 0 {
+		spec, err := r.Configuration.Spec()
+		return spec, "", err
+	}
+	metadata, digest, err := saml.ImportSubmittedIDPMetadata(ctx, r.IDPMetadata, s.config.Clock.Now().UTC())
+	if err != nil {
+		if canceled := ctx.Err(); canceled != nil {
+			return sso.SAMLConfigurationSpec{}, "", canceled
+		}
+		return sso.SAMLConfigurationSpec{}, "", sso.ErrInvalidInput
+	}
+	spec := sso.SAMLConfigurationSpec{EntityID: metadata.EntityID, RedirectEndpoint: metadata.RedirectEndpoint, SigningCertificates: metadata.SigningCertificates}
+	if _, err := sso.NewSAMLConfiguration(spec); err != nil {
+		return sso.SAMLConfigurationSpec{}, "", sso.ErrInvalidInput
+	}
+	return spec, hex.EncodeToString(digest[:]), nil
+}
+
+// ProviderRegisterSaml validates explicit pinned IdP configuration, or the
+// fields imported from a submitted IdP metadata document, through the selected
+// native SAML profile and registers only disabled metadata. An imported
+// document's digest is pinned on the stored configuration. The document is
+// imported on every call, so an exact retry after its validUntil is refused as
+// invalid input rather than replaying the original receipt; read that outcome
+// with the original key before the document expires, or through recovery. It uses
 // the ordinary org:sso-write and keyed coordinator, including audit/outbox and
 // original-intent recovery. No metadata fetch, egress, proof or login occurs.
 func (s *ProviderService) ProviderRegisterSaml(ctx context.Context, r sso.ProviderRegisterSamlRequest) (sso.ProviderRegisterSamlResult, error) {
@@ -61,16 +95,27 @@ func (s *ProviderService) ProviderRegisterSaml(ctx context.Context, r sso.Provid
 	if s.samlOrigin == "" || s.samlValidator == nil {
 		return sso.ProviderRegisterSamlResult{}, sso.ErrForbidden
 	}
-	spec, _ := r.Configuration.Spec()
 	mapping, _ := r.Mapping.Spec()
 	request := providerCommandInput{CommandID: r.CommandID, OrganizationID: r.OrganizationID,
-		Issuer: spec.EntityID, Domains: r.Domains, Mapping: r.Mapping, protocol: providerProtocolSAML}
-	result, err := s.registerDisabledProvider(ctx, request, r.IdempotencyKey, func(ctx context.Context) ([]byte, error) {
-		validation, _ := r.Configuration.Spec()
+		Domains: r.Domains, Mapping: r.Mapping, protocol: providerProtocolSAML}
+	result, err := s.registerDisabledProvider(ctx, request, r.IdempotencyKey, func(ctx context.Context, request *providerCommandInput) ([]byte, error) {
+		// Import only after admission, as the browser path does.
+		spec, pin, err := s.samlRegistrationIdP(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		request.Issuer = spec.EntityID
+		// Lend the validator a detached copy so its borrowed slices cannot
+		// alter the persisted IdP input.
+		validation := spec
+		validation.SigningCertificates = make([][]byte, len(spec.SigningCertificates))
+		for i, certificate := range spec.SigningCertificates {
+			validation.SigningCertificates[i] = append([]byte(nil), certificate...)
+		}
 		if err := s.samlValidator(ctx, validation.EntityID, validation.RedirectEndpoint, validation.SigningCertificates); err != nil {
 			return nil, err
 		}
-		return json.Marshal(providerSAMLConfiguration{IdP: spec, Origin: s.samlOrigin, Mapping: mapping, Domains: r.Domains})
+		return json.Marshal(providerSAMLConfiguration{IdP: spec, Origin: s.samlOrigin, Mapping: mapping, Domains: r.Domains, MetadataSHA256: pin})
 	})
 	return sso.ProviderRegisterSamlResult(result), err
 }

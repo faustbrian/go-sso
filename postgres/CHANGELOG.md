@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- SAML registration, native and browser, accepts a submitted IdP metadata
+  document. It is imported with its own digest and declared entity, validated
+  by the selected SAML validator like explicit fields, and its SHA-256 is pinned
+  on the stored configuration. A metadata refresh re-pins the refreshed
+  document; an update that changes the Redirect endpoint, or an IdP pin
+  replacement that changes the certificates, clears the pin. An exact retry
+  after the document's validUntil is refused as invalid input.
+
 - Break-glass consume config, service, begin and consume requests, and the
   consume result now log only a redacted label through `slog` instead of a
   serialization error. `BreakGlassConsume` documents that a used grant is

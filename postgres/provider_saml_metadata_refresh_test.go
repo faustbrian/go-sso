@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,7 @@ func TestSAMLMetadataRefreshImportsOnlyApprovedExactOverlappingMetadata(t *testi
 	}
 	want := current
 	want.IdP.SigningCertificates = [][]byte{old, next}
+	want.MetadataSHA256 = hex.EncodeToString(pin[:])
 	if !reflect.DeepEqual(updated, want) || !bytes.Equal(current.IdP.SigningCertificates[0], old) || len(current.IdP.SigningCertificates) != 1 {
 		t.Fatal("refresh changed installed identity, endpoints, mapping, domains or original snapshot")
 	}

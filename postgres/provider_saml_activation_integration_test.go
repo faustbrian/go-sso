@@ -38,6 +38,13 @@ func newProviderSAMLActivationFixtureWithBundle(t *testing.T, tenant identity.Te
 
 func newProviderSAMLActivationFixtureWithMapping(t *testing.T, tenant identity.TenantID, signingBundle []byte, mapping *sso.AttributeMapping, idpCertificates ...[]byte) providerEnableFixture {
 	t.Helper()
+	return newProviderSAMLActivationFixtureRegisteredWith(t, tenant, signingBundle, mapping, nil, idpCertificates...)
+}
+
+// newProviderSAMLActivationFixtureRegisteredWith lets a test change the
+// registration request, such as submitting the IdP fields as a metadata document.
+func newProviderSAMLActivationFixtureRegisteredWith(t *testing.T, tenant identity.TenantID, signingBundle []byte, mapping *sso.AttributeMapping, change func(*sso.ProviderRegisterSamlRequest), idpCertificates ...[]byte) providerEnableFixture {
+	t.Helper()
 	f, base, config := newProviderFixtureForTenant(t, tenant, false,
 		organizationpg.DomainClaimMigrationSource{Version: 316},
 		organizationpg.DomainEvidenceMigrationSource{Version: 317})
@@ -72,6 +79,9 @@ func newProviderSAMLActivationFixtureWithMapping(t *testing.T, tenant identity.T
 			t.Fatal(err)
 		}
 		registration.Configuration = configuration
+	}
+	if change != nil {
+		change(&registration)
 	}
 	registered, err := base.ProviderRegisterSaml(f.ctx, registration)
 	if err != nil || registered.Completion.Outcome != identity.CommitOutcomeCommitted || registered.Provider.Enabled || registered.Provider.Version != 1 || registered.Provider.Protocol != "saml" {
