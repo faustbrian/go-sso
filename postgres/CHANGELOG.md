@@ -82,6 +82,8 @@
 - `WithProviderEnableAuthorization` observes the organization on the
   service's `Clock`, on which admission validates that observation. It used
   the system clock, so enablement refused whenever `Clock` trailed it.
+  Enforcement administrator admission likewise observes the organization on
+  its session validation clock instead of the system clock.
 
 - Break-glass consume config, service, begin and consume requests, and the
   consume result now log only a redacted label through `slog` instead of a

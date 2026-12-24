@@ -214,7 +214,9 @@ func newEnforcementAdminAdmissionService(pool *database.Pool, c EnforcementAdmin
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
-	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: c.MaximumDuration})
+	// observe validates the organization observation on the session clock, so it
+	// observes on that clock.
+	organizations, err := organizationpg.NewRepository(pool, organizationpg.Config{MaximumDuration: c.MaximumDuration, Clock: c.Session.Validation.Clock})
 	if err != nil {
 		return nil, sso.ErrInvalidInput
 	}
@@ -292,7 +294,7 @@ func (s *EnforcementAdminAdmissionService) observe(ctx context.Context, r Enforc
 	}
 	evaluated := s.clock.Now()
 	action := purpose.action(member.Actor.Role)
-	if !enforcementSessionTimely(record, factor.VerifiedAt, started, evaluated) ||
+	if !enforcementSessionTimely(record, factor, started, evaluated) ||
 		read.ValidateAt(evaluated) != nil || member.Validate(query, evaluated) != nil || action == "" {
 		return out, sso.ErrForbidden
 	}
@@ -352,15 +354,16 @@ func enforcementAdmissionDeadline(anchor time.Time, deadlines ...time.Time) time
 
 // enforcementSessionTimely judges a password and TOTP session on the
 // application clock at evaluated, after the admission started at started on
-// that clock. The session's stamps and the factor's VerifiedAt may come from
-// database time, so each is accepted up to identity.MaximumStampLead ahead of
-// evaluated, and expiry and freshness are judged at evaluated or at the
-// latest stamp when that is later.
-func enforcementSessionTimely(record session.Session, verifiedAt, started, evaluated time.Time) bool {
+// that clock. It takes the whole factor, so its VerifiedAt cannot be passed
+// in place of started. The session's stamps and the factor's VerifiedAt may
+// come from database time, so each is accepted up to
+// identity.MaximumStampLead ahead of evaluated, and expiry and freshness are
+// judged at evaluated or at the latest stamp when that is later.
+func enforcementSessionTimely(record session.Session, factor session.MFAAuthenticationSpec, started, evaluated time.Time) bool {
 	if evaluated.Before(started) {
 		return false
 	}
-	if _, err := identity.DeadlineInstant(evaluated, verifiedAt); err != nil {
+	if _, err := identity.DeadlineInstant(evaluated, factor.VerifiedAt); err != nil {
 		return false
 	}
 	primary, err := record.LifetimeAcross(evaluated)

@@ -116,11 +116,13 @@ func TestEnforcementSessionTimelyAcceptsDatabaseStampsOnTheApplicationClock(t *t
 		{name: "session and factor 80ms ahead", verified: database, started: started, evaluated: evaluated, want: true},
 		{name: "factor beyond the stamp lead", verified: evaluated.Add(identity.MaximumStampLead + time.Microsecond), started: started, evaluated: evaluated, want: false},
 		{name: "evaluated before the admission started", verified: database, started: evaluated.Add(time.Microsecond), evaluated: evaluated, want: false},
-		{name: "session beyond the stamp lead", verified: database, started: database.Add(-identity.MaximumStampLead - time.Second), evaluated: database.Add(-identity.MaximumStampLead - time.Microsecond), want: false},
+		// The factor is verified at evaluated, so only the session's own lead
+		// can refuse.
+		{name: "session beyond the stamp lead", verified: database.Add(-identity.MaximumStampLead - time.Microsecond), started: database.Add(-identity.MaximumStampLead - time.Second), evaluated: database.Add(-identity.MaximumStampLead - time.Microsecond), want: false},
 		{name: "zero factor time", verified: time.Time{}, started: started, evaluated: evaluated, want: false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := enforcementSessionTimely(s, c.verified, c.started, c.evaluated); got != c.want {
+			if got := enforcementSessionTimely(s, session.MFAAuthenticationSpec{VerifiedAt: c.verified}, c.started, c.evaluated); got != c.want {
 				t.Fatalf("got %t, want %t", got, c.want)
 			}
 		})
@@ -129,7 +131,7 @@ func TestEnforcementSessionTimelyAcceptsDatabaseStampsOnTheApplicationClock(t *t
 		stamped(spec)
 		spec.Authentication.Proof.IssuedAt = database.Add(-15 * time.Minute)
 	})
-	if enforcementSessionTimely(stale, database, started, evaluated) {
+	if enforcementSessionTimely(stale, session.MFAAuthenticationSpec{VerifiedAt: database}, started, evaluated) {
 		t.Fatal("a session no longer fresh at its latest stamp was admitted")
 	}
 }

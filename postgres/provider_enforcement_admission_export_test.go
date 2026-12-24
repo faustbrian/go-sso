@@ -3,7 +3,10 @@
 package postgres
 
 import (
+	"context"
 	"time"
+
+	database "github.com/faustbrian/go-postgres"
 
 	"github.com/faustbrian/go-clock"
 	"github.com/faustbrian/go-identity/session"
@@ -42,4 +45,15 @@ func (e EnforcementEvidenceForTest) BreakGlassIssueTimelyForTest(issuedAt, datab
 // does.
 func (e EnforcementEvidenceForTest) EnforcementActivationTimelyForTest(routeClock clock.Clock, route sso.DomainRouteBinding, databaseNow time.Time) bool {
 	return enforcementActivationTimely(e.evidence(observeEnforcementUpdate), e.evidence(observeBreakGlassIssue), routeClock, route, e.Member, databaseNow)
+}
+
+// ObserveEnforcementOrganizationForTest composes enforcement administrator
+// admission from c and observes the organization through the repository that
+// admission validates on its session clock.
+func ObserveEnforcementOrganizationForTest(ctx context.Context, pool *database.Pool, c EnforcementAdminAdmissionConfig, q organization.CredentialAuthorityQuery) (organization.CredentialAuthorityObservation, error) {
+	s, err := newEnforcementAdminAdmissionService(pool, c)
+	if err != nil {
+		return organization.CredentialAuthorityObservation{}, err
+	}
+	return s.organization.ObserveCredentialAuthority(ctx, q)
 }
