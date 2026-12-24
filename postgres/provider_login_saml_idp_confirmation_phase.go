@@ -173,7 +173,9 @@ func (*samlIDPConfirmationPhase) GenerateFeaturePreparation(context.Context, ide
 
 func (a samlIDPConfirmationAdmission) Generate(ctx context.Context, generation uint64) ([]byte, error) {
 	if err := a.Check(ctx); err != nil {
-		return a.phase.sealRefusal(ctx, generation, err)
+		// A window failure may be clock skew, not a definitive refusal, so it
+		// stays an error and the confirmation remains recoverable.
+		return nil, err
 	}
 	p := a.phase
 	aad, err := p.outputAAD(generation)
@@ -238,11 +240,11 @@ func (p *samlIDPConfirmationPhase) outputAAD(generation uint64) (envelope.Contex
 	return p.outputContext(generation, "saml-idp-session-output-v1")
 }
 
-// sealRefusal seals a definitive refusal as this generation's output, so the
-// Kernel settles the confirmation as denied instead of leaving it unknown and
-// retryable. Only a ForbiddenError inside the confirmation window is
-// definitive; an expired confirmation cannot complete its pending row, and
-// any other error stays an error.
+// sealRefusal seals a login hook rejection as this generation's output, so
+// the Kernel settles the confirmation as denied instead of leaving it unknown
+// and retryable. Only a ForbiddenError inside the confirmation window is
+// sealed; an expired confirmation cannot complete its pending row, and any
+// other error stays an error.
 func (p *samlIDPConfirmationPhase) sealRefusal(ctx context.Context, generation uint64, err error) ([]byte, error) {
 	if !errors.As(err, new(identity.ForbiddenError)) || ctx.Err() != nil {
 		return nil, err
