@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Add `SSOAnonymization`, the `sso` consumer of user anonymization, and
+  `UserAnonymizeSSOAcknowledgementMigrationSource` for its signed
+  generation-bound acknowledgements in a host-selected schema.
+  `NewSSOAnonymization` crypto-erases every retained OIDC and OAuth 2.0 token
+  set of the user (reason `user-anonymized`, the cascade as source), keeping
+  each row's linkage, and records the applied acknowledgement in the same
+  transaction; a legal hold leaves the generation pending. Cascades admitted
+  before installation complete once it is installed. A host that composes no
+  SSO uses `NewSSOAnonymizationNotApplicable`, which needs only the
+  acknowledgement table and records `not_applicable`.
+
 - An enterprise OAuth 2.0 grant that is crypto-erased while its revocation
   is in flight now settles that revocation: the provider acknowledgement
   counts as local removal already satisfied, the erased tombstone stays and

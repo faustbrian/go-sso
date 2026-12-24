@@ -62,3 +62,22 @@ func TestEraseProviderTokenSetsSelectsExactlyOneScope(t *testing.T) {
 		t.Fatal("short source accepted")
 	}
 }
+
+func TestSSOAnonymizationRefusesIncompleteConfiguration(t *testing.T) {
+	if _, err := NewSSOAnonymization(nil, SSOAnonymizationConfig{}); err == nil {
+		t.Fatal("a nil pool was accepted")
+	}
+	for _, schema := range []string{"", "Upper", "a;b", strings.Repeat("a", 64)} {
+		if ssoAcknowledgementSchemaPattern.MatchString(schema) {
+			t.Fatal("an unsafe schema name was accepted", schema)
+		}
+	}
+	if _, err := (UserAnonymizeSSOAcknowledgementMigrationSource{Schema: "a;b", Version: 1}).Load(t.Context()); err == nil {
+		t.Fatal("an unsafe acknowledgement schema loaded")
+	}
+	steps, err := UserAnonymizeSSOAcknowledgementMigrationSource{Schema: "sso_providers", Version: 1}.Load(t.Context())
+	if err != nil || len(steps) != 1 || !strings.HasPrefix(steps[0].UpSQL(), "SET LOCAL lock_timeout='5s';") ||
+		!strings.Contains(steps[0].UpSQL(), `"sso_providers".sso_user_anonymize_acknowledgements`) || steps[0].DownSQL() != "" {
+		t.Fatal("the acknowledgement migration lost its schema, timeout or forward-only shape", err)
+	}
+}
