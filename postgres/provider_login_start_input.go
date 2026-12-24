@@ -189,13 +189,27 @@ func (s *ProviderLoginService) requireProviderLoginBrowserForAction(flow session
 	if err != nil {
 		return identity.ForbiddenError{}
 	}
+	at, err := providerLoginFlowInstant(now, b)
+	if err != nil {
+		return identity.ForbiddenError{}
+	}
 	for _, key := range c.FlowKeys {
 		digest, err := token.PreAuthDigest(key, b)
-		if err == nil && flow.Check(now, b, digest) == nil {
+		if err == nil && flow.Check(at, b, digest) == nil {
 			return nil
 		}
 	}
 	return identity.ForbiddenError{}
+}
+
+// providerLoginFlowInstant returns the instant at which a check that read now
+// judges the browser's pre-auth flow. Callers read database time or the
+// router's application clock, while the flow was issued on the application
+// clock of whichever host issued it. A flow stamped up to
+// identity.MaximumStampLead ahead of now counts as issued at its stamp, one
+// further ahead is refused, and its expiry is never judged earlier than now.
+func providerLoginFlowInstant(now time.Time, b session.PreAuthBinding) (time.Time, error) {
+	return identity.DeadlineInstant(now, b.IssuedAt)
 }
 
 func (p *providerLoginPhase) requestIntent() (identity.RequestIntent, error) {

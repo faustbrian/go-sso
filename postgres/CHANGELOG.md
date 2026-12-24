@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Provider sign-in and link start, their callbacks and the SAML callback no
+  longer refuse a browser's pre-auth flow issued on an application clock
+  ahead of the clock that judges it. The flow was judged exactly at database
+  time or the router's clock, so a flow issued moments earlier on a host whose
+  clock led was refused as not yet issued. It is now judged at go-identity's
+  `DeadlineInstant` of that time and the flow's issue stamp: a flow stamped up
+  to `MaximumStampLead` ahead counts as issued then, one further ahead is
+  refused, and its expiry is never judged earlier than the reading.
+
 - Add `LoginHooks` (`NewLoginHooks`), the SSO login policy over the kernel
   `identity.HookRunner`, selected by the optional `Hooks` field of
   `ProviderLoginCompletionConfig` (OIDC, OAuth2 and explicit link),
