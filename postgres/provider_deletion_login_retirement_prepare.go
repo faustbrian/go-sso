@@ -28,7 +28,7 @@ type providerCustodyRetirementBasis uint8
 
 const (
 	providerLoginRetirementUnclaimed providerCustodyRetirementBasis = iota + 1
-	providerLoginRetirementReconciledSAML
+	providerLoginRetirementReconciled
 	providerLoginRetirementUnclaimedSAMLIDP
 	providerRetirementSAMLLogoutSubject
 	providerRetirementSAMLLogoutSubjectRevoked
@@ -115,9 +115,6 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 	if selected, _ := providerLoginCryptoProtocol(row.Protocol); selected == "" || selected != protocol || !login.payload.readyFor(row.Protocol) {
 		return deny()
 	}
-	if basis == providerLoginRetirementReconciledSAML && protocol != providerProtocolSAML {
-		return deny()
-	}
 	if row.TenantID != login.config.TenantID || row.OrganizationID != s.updateOrganization || row.ProviderID != string(provider) ||
 		row.StartCommandID != start || stateKey < 1 || stateKey > 4294967295 || len(stateDigest) != 32 ||
 		found.ObservedAt.IsZero() || found.ObservedAt.Before(row.IssuedAt) {
@@ -183,14 +180,20 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 	observed, err := coordinator.ObserveCommandAdmission(ctx, query, caller)
 	switch basis {
 	case providerLoginRetirementUnclaimed:
+		// A claimed callback with a canonical terminal record can never become
+		// unstarted again: refuse it definitely, whatever error accompanies
+		// the record, so callers do not retry this basis forever.
+		if observed.Validate() == nil && !observed.Absent {
+			return deny()
+		}
 		if err != nil {
 			return providerCustodyRetirement{}, false, providerError(ctx, err)
 		}
-		if observed.Validate() != nil || !observed.Absent {
+		if observed.Validate() != nil {
 			return deny()
 		}
-	case providerLoginRetirementReconciledSAML:
-		if !reconciledSAMLProviderLogin(observed, binding, err) {
+	case providerLoginRetirementReconciled:
+		if !reconciledProviderLogin(observed, binding, protocol, err) {
 			if err != nil && observed.Validate() != nil {
 				return providerCustodyRetirement{}, false, providerError(ctx, err)
 			}
@@ -204,7 +207,7 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 			return deny()
 		}
 		if !(observed.Absent && err == nil) &&
-			!(protocol == providerProtocolSAML && reconciledSAMLProviderLogin(observed, binding, err)) {
+			!reconciledProviderLogin(observed, binding, protocol, err) {
 			return deny()
 		}
 		return providerCustodyRetirement{callback: metadata.CallbackCommand}, true, nil
@@ -224,15 +227,33 @@ func (s *ProviderService) prepareProviderLoginRetirement(ctx context.Context, lo
 	return prepared, false, nil
 }
 
-func reconciledSAMLProviderLogin(observed kernel.CommandAdmission, binding identity.CommandBinding, err error) bool {
+func reconciledProviderLogin(observed kernel.CommandAdmission, binding identity.CommandBinding, protocol string, err error) bool {
 	record := observed.Record
 	var dependencyFailure identity.UnavailableError
 	// The canonical reader returns a valid record with this classified error
-	// only for dependency-failure. The native SAML callback's known-noncommit
-	// receipt commits with terminal release of its exact unused capability.
-	// A backend error, an expired lease, and an unresolved claim have no such
+	// only for dependency-failure: the callback's known-noncommit receipt. A
+	// backend error, an expired lease, and an unresolved claim have no such
 	// valid terminal record and cannot select this retirement path.
-	return observed.Validate() == nil && !observed.Absent && errors.As(err, &dependencyFailure) &&
-		record.Outcome == identity.CommitOutcomeNotCommitted && record.Binding == binding &&
-		record.Feature != nil && *record.Feature == kernel.SSOSAMLSigninOperation()
+	if observed.Validate() != nil || observed.Absent || !errors.As(err, &dependencyFailure) ||
+		record.Outcome != identity.CommitOutcomeNotCommitted || record.Binding != binding || record.Feature == nil {
+		return false
+	}
+	return reconciledCallbackOperation(protocol, *record.Feature)
+}
+
+// reconciledCallbackOperation reports whether op is the protocol's callback
+// operation, as its callback command is built.
+func reconciledCallbackOperation(protocol string, op identity.FeatureOperation) bool {
+	switch protocol {
+	case providerProtocolSAML:
+		return op == kernel.SSOSAMLSigninOperation()
+	case providerProtocolOAuth2:
+		return op == kernel.SSOOAuth2SigninOperation()
+	case providerProtocolOIDC:
+		// The kernel keeps the OIDC callback operation unexported; the
+		// record carries the operation this package's callback command was
+		// built with, so compare against that same builder.
+		return op == providerOIDCCallbackOperation()
+	}
+	return false
 }

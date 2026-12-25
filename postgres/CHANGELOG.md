@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `RetireReconciledProviderLogin` now also retires OIDC and OAuth2 sign-ins
+  whose callback Work failed after its claim (a canonical known-noncommit,
+  dependency-failure receipt), not only SAML ones. Such a login could
+  otherwise never be retired after provider deletion, so the `sso` deletion
+  consumer stayed pending. `RetireUnstartedProviderLogin` now refuses a
+  login with a terminal callback record as ErrForbidden instead of
+  ErrUnavailable, since it can never become unstarted.
 - Add `ProviderService.RetireRevokedSAMLLogoutSubject` and
   `RetireExpiredSAMLLogoutSubject`. A SAML logout subject whose user never
   logged out could never be retired after provider deletion, so the `sso`

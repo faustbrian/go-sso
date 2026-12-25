@@ -31,14 +31,14 @@ func (s *ProviderService) RetireUnstartedProviderLogin(ctx context.Context, logi
 }
 
 // RetireReconciledProviderLogin replaces the executable binding of one
-// SP-initiated SAML sign-in after provider deletion and a canonical terminal
-// dependency-failure rollback for its exact callback. The callback's receipt
+// OIDC, OAuth2 or SP-initiated SAML sign-in after provider deletion and a
+// canonical terminal dependency-failure rollback for its exact callback. The callback's receipt
 // and unused terminal capability are preserved. This operation does not
 // perform reconciliation or accept a live claim, expiry, or unknown outcome
 // as proof. It uses the same deletion authority and hold checks as
 // RetireUnstartedProviderLogin and does not acknowledge provider cleanup.
 func (s *ProviderService) RetireReconciledProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID) error {
-	return s.retireProviderLogin(ctx, login, provider, cascade, start, providerLoginRetirementReconciledSAML)
+	return s.retireProviderLogin(ctx, login, provider, cascade, start, providerLoginRetirementReconciled)
 }
 
 func (s *ProviderService) retireProviderLogin(ctx context.Context, login *ProviderLoginService, provider sso.ProviderID, cascade organization.CascadeID, start identity.CommandID, basis providerCustodyRetirementBasis) error {
@@ -107,7 +107,7 @@ func (p *providerCustodyRetirementPhase) operation() identity.FeatureOperation {
 	switch p.prepared.basis {
 	case providerLoginRetirementUnclaimed:
 		action, schema = "identity.sso.provider-login.retire-unstarted", "sso-provider-login-retirement-v1"
-	case providerLoginRetirementReconciledSAML:
+	case providerLoginRetirementReconciled:
 		action, schema = "identity.sso.provider-login.retire-reconciled", "sso-provider-login-reconciled-retirement-v1"
 	case providerLoginRetirementUnclaimedSAMLIDP:
 		action, schema = "identity.sso.saml-idp-confirmation.retire-unstarted", "sso-saml-idp-confirmation-retirement-v1"
