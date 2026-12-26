@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add `ProviderOIDCLocalDispositionStandaloneMigrationSource`, the local
+  token disposition without its foreign key to provider deletion cascades,
+  so a host that erases tokens for user anonymization needs no
+  provider-deletion schema; `ProviderTokenErasureMigrationSource` accepts
+  either variant. Add `ProviderOIDCLocalDispositionCascadeMigrationSource`,
+  which adds that key forward (NOT VALID, then validated) once such a host
+  installs provider deletion, and changes nothing where the key exists. The
+  landed `ProviderOIDCLocalDispositionMigrationSource` is unchanged.
+- Add `ProviderOIDCLocalDispositionService.CheckReadiness`, which refuses a
+  local token disposition whose cascade foreign key is missing or not yet
+  validated; `Erase` refuses the same state inside its Work, so a skipped
+  cascade step never records a deletion disposition.
 - `RetireReconciledProviderLogin` now also retires OIDC and OAuth2 sign-ins
   whose callback Work failed after its claim (a canonical known-noncommit,
   dependency-failure receipt), not only SAML ones. Such a login could

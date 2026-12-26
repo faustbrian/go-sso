@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
@@ -68,6 +69,13 @@ func (p *oidcLocalDispositionPhase) CheckFeatureCommit(ctx context.Context, w ke
 	// taking provider and vault locks. The source query then checks the exact
 	// current hold version and original database deadline again at commit.
 	if err := requireProviderAdminSession(ctx, w, p, c, p.service.config, p.admission, binding, true); err != nil {
+		return err
+	}
+	// A standalone tombstone without its cascade key must not record a
+	// deletion disposition; readiness checks the same key at startup.
+	if err := requireOIDCLocalDispositionCascadeKey(ctx, workRows{w}); errors.Is(err, sso.ErrUnavailable) {
+		return identity.UnavailableError{}
+	} else if err != nil {
 		return err
 	}
 	if err := p.requireLockedScope(ctx, w); err != nil {

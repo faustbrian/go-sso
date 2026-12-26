@@ -10,6 +10,7 @@ import (
 	"time"
 
 	identity "github.com/faustbrian/go-identity"
+	migrations "github.com/faustbrian/go-migrations/v3"
 	organization "github.com/faustbrian/go-organization"
 	"github.com/faustbrian/go-sso"
 	ssopg "github.com/faustbrian/go-sso/postgres"
@@ -30,6 +31,13 @@ func newNativeOIDCLocalDispositionFixture(t *testing.T) nativeOIDCLocalDispositi
 }
 
 func newNativeOIDCLocalDispositionFixtureWithTakeover(t *testing.T, takeover bool) nativeOIDCLocalDispositionFixture {
+	t.Helper()
+	return newNativeOIDCLocalDispositionFixtureFrom(t, takeover, ssopg.ProviderOIDCLocalDispositionMigrationSource{Version: 2000, ValidationVersion: 2001})
+}
+
+// newNativeOIDCLocalDispositionFixtureFrom installs the given local
+// disposition variant after the provider-deletion history.
+func newNativeOIDCLocalDispositionFixtureFrom(t *testing.T, takeover bool, disposition migrations.Source) nativeOIDCLocalDispositionFixture {
 	t.Helper()
 	x := newNativeCallbackJourneyFixture(t, "linked-member")
 	f := x.start.enable.f
@@ -55,7 +63,7 @@ func newNativeOIDCLocalDispositionFixtureWithTakeover(t *testing.T, takeover boo
 		t.Fatal("commit the genuine v3-to-v4 drain with already completed callback custody", err)
 	}
 	installNativeProviderDeletionHistory(t, f, true)
-	history, err := (ssopg.ProviderOIDCLocalDispositionMigrationSource{Version: 2000, ValidationVersion: 2001}).Load(f.ctx)
+	history, err := disposition.Load(f.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,4 +245,41 @@ func TestNativeOIDCLocalDispositionLostCommitRequiresCanonicalOriginal(t *testin
 		t.Fatal("fresh native owner did not recover its canonical original", err)
 	}
 	x.assertCommitted(t, recovered)
+}
+
+// Local disposition installed without its cascade key is refused at
+// readiness and inside the Work; the cascade step makes it ready.
+func TestNativeOIDCLocalDispositionRequiresCascadeKey(t *testing.T) {
+	x := newNativeOIDCLocalDispositionFixtureFrom(t, false, ssopg.ProviderOIDCLocalDispositionStandaloneMigrationSource{Version: 2000, ValidationVersion: 2001})
+	f := x.x.start.enable.f
+	service := x.service(t)
+	if err := service.CheckReadiness(f.ctx); !errors.Is(err, sso.ErrUnavailable) {
+		t.Fatal("readiness accepted a tombstone without its cascade key", err)
+	}
+	refused, err := service.Erase(f.ctx, x.request)
+	if err == nil || refused.Outcome == identity.CommitOutcomeCommitted || refused.Binding.CommandID == "" {
+		t.Fatal("the Work recorded a deletion disposition without the cascade key", err)
+	}
+	var retained bool
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT local_disposition='retained' AND token_ciphertext IS NOT NULL
+ FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND callback_command_id=$2`,
+		string(x.x.start.config.TenantID), string(x.request.Callback)).Scan(&retained); err != nil || !retained || x.snapshot(t) != x.preserved {
+		t.Fatal("a refused disposition changed custody", err)
+	}
+	if err := applyProviderMigration(t, f, ssopg.ProviderOIDCLocalDispositionCascadeMigrationSource{Version: 2200, ValidationVersion: 2201}); err != nil {
+		t.Fatal("install the cascade key", err)
+	}
+	if err := service.CheckReadiness(f.ctx); err != nil {
+		t.Fatal("readiness refused the validated cascade key", err)
+	}
+	// The refused command is terminal; its named successor commits.
+	if again, err := service.Erase(f.ctx, x.request); err == nil || again.Outcome == identity.CommitOutcomeCommitted {
+		t.Fatal("an exact retry of the refused command committed", err)
+	}
+	x.request.Failed = refused.Binding.CommandID
+	result, err := service.Erase(f.ctx, x.request)
+	if err != nil {
+		t.Fatal("the successor did not commit once the cascade key was validated", err)
+	}
+	x.assertCommitted(t, result)
 }

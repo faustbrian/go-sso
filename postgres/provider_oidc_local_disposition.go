@@ -53,6 +53,40 @@ func NewProviderOIDCLocalDispositionService(provider *ProviderService, login *Pr
 	return &ProviderOIDCLocalDispositionService{provider: &copy, login: login}, nil
 }
 
+// CheckReadiness verifies that the token vault's local tombstone references
+// provider deletion cascades through a validated foreign key. A host that
+// installed ProviderOIDCLocalDispositionStandaloneMigrationSource must apply
+// ProviderOIDCLocalDispositionCascadeMigrationSource first; until then this
+// returns ErrUnavailable. Erase repeats the check inside its Work.
+func (s *ProviderOIDCLocalDispositionService) CheckReadiness(ctx context.Context) error {
+	if ctx == nil || s == nil || s.provider == nil || s.provider.pool == nil {
+		return sso.ErrInvalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.provider.config.MaximumDuration)
+	defer cancel()
+	if err := requireOIDCLocalDispositionCascadeKey(ctx, poolRows{s.provider.pool.Raw()}); err != nil {
+		return providerError(ctx, err)
+	}
+	return nil
+}
+
+// oidcLocalDispositionCascadeKeySQL reports whether the tombstone's cascade
+// foreign key exists and is validated.
+const oidcLocalDispositionCascadeKeySQL = `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+ WHERE conrelid=pg_catalog.to_regclass('sso_providers.provider_login_token_sets')
+ AND conname='provider_login_token_sets_local_disposition_cascade_fk' AND contype='f' AND convalidated)`
+
+func requireOIDCLocalDispositionCascadeKey(ctx context.Context, q ssoDrainQueryer) error {
+	var ready bool
+	if err := q.scanRow(ctx, oidcLocalDispositionCascadeKeySQL, nil, &ready); err != nil {
+		return err
+	}
+	if !ready {
+		return sso.ErrUnavailable
+	}
+	return nil
+}
+
 func (*ProviderOIDCLocalDispositionService) Format(w fmt.State, _ rune) {
 	_, _ = w.Write([]byte("postgres.ProviderOIDCLocalDispositionService(redacted)"))
 }
