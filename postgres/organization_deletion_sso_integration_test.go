@@ -51,6 +51,21 @@ func installSSOOrganizationDeletionForFixture(t *testing.T, f *orgFixture) {
 	}
 }
 
+// installSSOOrganizationDeletionGrantLifecycle installs the grant fence and
+// revocation receipts that a provider opted into revocation requires.
+func installSSOOrganizationDeletionGrantLifecycle(t *testing.T, f *orgFixture) {
+	t.Helper()
+	for _, source := range []migrations.Source{
+		ssopg.ProviderGrantFenceMigrationSource{Version: 2020},
+		ssopg.ProviderGrantRevocationReceiptMigrationSource{Version: 2021},
+		ssopg.SSOOrganizationDeletionGrantRevocationMigrationSource{Version: 2022, ValidationVersion: 2023},
+	} {
+		if err := applyProviderMigration(t, f, source); err != nil {
+			t.Fatal("install the grant lifecycle", err)
+		}
+	}
+}
+
 func ssoOrganizationDeletionService(t *testing.T, f *orgFixture, revocable ...ssopg.ProviderGrantRevocationEndpoint) *ssopg.SSOOrganizationDeletion {
 	t.Helper()
 	return ssoOrganizationDeletionServiceWith(t, f, "", revocable...)
@@ -111,10 +126,10 @@ func settleSSOOrganizationDeletion(t *testing.T, f *orgFixture, s *ssopg.SSOOrga
 	return got
 }
 
-// While the grant's provider supports revocation, the consumer keeps its
-// token set and credential for revocation and stays pending; otherwise it
-// erases the token set, deletes the credential in the caller's transaction
-// and records the unrevoked remote grant as limited.
+// An OIDC token set, which revocation cannot send, is erased even at a
+// provider opted into revocation: the credential is deleted in the caller's
+// transaction and the unrevoked remote grant recorded as limited. OAuth2
+// grants kept for revocation are covered by the revocation rows.
 // A foreign organization's deletion touches nothing; repeats and status
 // return the original acknowledgement.
 func TestNativeSSOOrganizationDeletionErasesAndAcknowledges(t *testing.T) {
@@ -125,6 +140,7 @@ func TestNativeSSOOrganizationDeletionErasesAndAcknowledges(t *testing.T) {
 		t.Fatal("deposit real token custody", err)
 	}
 	installSSOOrganizationDeletionHistory(t, f)
+	installSSOOrganizationDeletionGrantLifecycle(t, f)
 	tenant, organization := x.start.config.TenantID, string(x.start.enable.proof.OrganizationID)
 	callback := string(completed.Completion.Binding.CommandID)
 	credentials := func() (count int) {
@@ -151,21 +167,10 @@ func TestNativeSSOOrganizationDeletionErasesAndAcknowledges(t *testing.T) {
 	provider := string(x.started.ProviderID)
 	revocable := ssoOrganizationDeletionService(t, f, ssopg.ProviderGrantRevocationEndpoint{
 		OrganizationID: x.start.enable.proof.OrganizationID, ProviderID: sso.ProviderID(provider), URL: "https://idp.invalid/revoke"})
-	pending := settleSSOOrganizationDeletion(t, f, revocable, scope)
-	if !slices.Equal(pending.Pending, []ssopg.SSOOrganizationDeletionPendingReason{ssopg.SSOOrganizationDeletionPendingRemoteRevocation}) ||
-		pending.Acknowledgement.Valid() {
-		t.Fatal("a grant at a revocable provider did not keep the deletion pending", pending.Pending)
-	}
-	// Revocation needs the token set and the credential it authenticates
-	// with, so both stay.
-	if row := readProviderTokenRow(t, f, string(tenant), callback); row.disposition != "retained" || row.ciphertext == nil || credentials() == 0 {
-		t.Fatal("pending settlement removed custody revocation needs", row.disposition)
-	}
-	if _, err := revocable.Status(f.ctx, f.pool.Raw(), scope); !errors.Is(err, sso.ErrForbidden) {
-		t.Fatal("a pending scope reported an acknowledgement", err)
-	}
-
-	service := ssoOrganizationDeletionService(t, f)
+	// Revocation sends only OAuth2 grants; an OIDC token set at a provider
+	// opted into revocation can never be revoked, so it is erased at once
+	// instead of keeping the deletion pending forever.
+	service := revocable
 	settled := settleSSOOrganizationDeletion(t, f, service, scope)
 	cascade, err := base64.RawURLEncoding.Strict().DecodeString(string(scope.CascadeID))
 	if err != nil {
@@ -363,6 +368,7 @@ func TestNativeSSOOrganizationDeletionDeletesRevocableCredentialWithoutTokens(t 
 	x := newNativeCallbackJourneyFixture(t, "linked-member")
 	f := x.start.enable.f
 	installSSOOrganizationDeletionHistory(t, f)
+	installSSOOrganizationDeletionGrantLifecycle(t, f)
 	tenant, organization := x.start.config.TenantID, string(x.start.enable.proof.OrganizationID)
 	var sets, credentials int
 	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT (SELECT count(*) FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2),

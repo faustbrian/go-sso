@@ -3,10 +3,12 @@ package postgres
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"strconv"
 	"time"
 
 	identity "github.com/faustbrian/go-identity"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -45,7 +47,8 @@ ON CONFLICT DO NOTHING`
 func claimProviderGrantFence(ctx context.Context, pool *pgxpool.Pool, claim providerGrantFenceClaim) error {
 	if ctx == nil || pool == nil || !providerID(string(claim.Tenant)) || claim.TokenVersion == 0 || claim.Generation == 0 ||
 		claim.Callback == claim.Attempt || claim.CiphertextDigest == ([32]byte{}) ||
-		claim.Operation != providerGrantRevokeOperation && claim.Operation != providerGrantRefreshOperation {
+		claim.Operation != providerGrantRevokeOperation && claim.Operation != providerGrantRefreshOperation &&
+			claim.Operation != ssoOrganizationDeletionRevokeOperation {
 		return identity.ForbiddenError{}
 	}
 	if _, err := identity.ParseCommandID(string(claim.Callback)); err != nil {
@@ -66,6 +69,12 @@ func claimProviderGrantFence(ctx context.Context, pool *pgxpool.Pool, claim prov
 	}
 	tag, err := pool.Exec(ctx, claimProviderGrantFenceSQL, string(claim.Tenant), string(claim.Callback),
 		strconv.FormatUint(claim.TokenVersion, 10), attempt, claim.Operation, strconv.FormatUint(claim.Generation, 10), claim.CiphertextDigest[:])
+	// A violated check or foreign key is a definite refusal: the row could
+	// never be inserted, so no send can follow and nothing is unknown.
+	var violation *pgconn.PgError
+	if errors.As(err, &violation) && (violation.Code == "23514" || violation.Code == "23503") {
+		return identity.ForbiddenError{}
+	}
 	if err != nil || ctx.Err() != nil {
 		return identity.UnknownCommitError{CommandID: claim.Attempt}
 	}

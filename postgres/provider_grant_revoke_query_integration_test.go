@@ -115,7 +115,7 @@ func TestNativeProviderGrantRevocationQueryScale(t *testing.T) {
 			}
 		}
 	}
-	if len(selected) != 6 || len(selected["epoch"].oids) != 7 || len(selected["settlement"].oids) != 11 {
+	if len(selected) != 6 || len(selected["epoch"].oids) != 7 || len(selected["settlement"].oids) != 12 {
 		t.Fatal("native revocation did not capture all storage queries and Work bindings", len(selected))
 	}
 	for sample := range 2 {

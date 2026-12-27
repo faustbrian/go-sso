@@ -116,7 +116,7 @@ const settleProviderGrantRevocationSQL = `WITH original AS MATERIALIZED (
   AND (sha256(v.token_ciphertext)=$8 OR (v.token_ciphertext IS NULL AND to_jsonb(v)->>'local_disposition'='erased'
    AND (to_jsonb(v)->>'erasure_ciphertext_digest')::bytea=$8))
   AND f.grant_purpose='identity.sso.oauth-callback'
-  AND f.attempt_command_id=$6 AND f.attempt_purpose='identity.sso.provider-token.revoke'
+  AND f.attempt_command_id=$6 AND f.attempt_purpose=$12
   AND f.attempt_generation=$7::text::identity.version
  FOR UPDATE OF v FOR SHARE OF f
 ), erased AS (
@@ -126,16 +126,17 @@ const settleProviderGrantRevocationSQL = `WITH original AS MATERIALIZED (
  RETURNING v.tenant_id
 )
 INSERT INTO sso_providers.provider_grant_revocation_receipts
- (tenant_id,user_id,callback_command_id,token_version,attempt_command_id,attempt_generation,intent_digest,outcome,local_erased)
-SELECT o.tenant_id,$2,$3,o.token_version,$6,$7::text::identity.version,$9,$10,$11
+ (tenant_id,user_id,callback_command_id,token_version,attempt_command_id,attempt_generation,intent_digest,outcome,local_erased,attempt_purpose)
+SELECT o.tenant_id,$2,$3,o.token_version,$6,$7::text::identity.version,$9,$10,$11,$12
 FROM original o WHERE NOT $11::boolean OR o.tombstone OR (SELECT count(*) FROM erased)=1`
 
 // settleProviderGrantRevocation stages only an SSO-owned outcome projection in
 // the caller's Work. The caller owns current/final authorization, correlation
 // with the original native request, coordinator completion and transaction
 // lifetime. A provider acknowledgement alone is not proof of a committed erasure.
-func settleProviderGrantRevocation(ctx context.Context, w kernel.Work, receipt providerGrantRevocationReceipt, ciphertextDigest [32]byte) error {
-	if ctx == nil || !receipt.valid() || ciphertextDigest == ([32]byte{}) {
+func settleProviderGrantRevocation(ctx context.Context, w kernel.Work, receipt providerGrantRevocationReceipt, ciphertextDigest [32]byte, purpose string) error {
+	if ctx == nil || !receipt.valid() || ciphertextDigest == ([32]byte{}) ||
+		purpose != providerGrantRevokeOperation && purpose != ssoOrganizationDeletionRevokeOperation {
 		return identity.ForbiddenError{}
 	}
 	if err := ctx.Err(); err != nil {
@@ -151,7 +152,7 @@ func settleProviderGrantRevocation(ctx context.Context, w kernel.Work, receipt p
 	}
 	n, err := w.Exec(ctx, settleProviderGrantRevocationSQL, string(receipt.Tenant), string(receipt.User), callback,
 		string(receipt.Callback), strconv.FormatUint(receipt.Version, 10), attempt, strconv.FormatUint(receipt.Generation, 10),
-		ciphertextDigest[:], receipt.IntentDigest[:], string(receipt.Outcome), receipt.LocalErased)
+		ciphertextDigest[:], receipt.IntentDigest[:], string(receipt.Outcome), receipt.LocalErased, purpose)
 	if err != nil {
 		return err
 	}

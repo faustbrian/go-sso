@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add `SSOOrganizationDeletionRevocation`, which revokes, as a configured
+  service actor, the remote grant of each token set an organization
+  deletion keeps for revocation. Its action
+  `identity.sso.organization-deletion.revoke-grant` is refused for a grant
+  outside an admitted deletion of its own organization, and its audit names
+  the service actor and the deletion. Each grant gets exactly one attempt;
+  a replay returns the committed receipt without a second send.
+  `SSOOrganizationDeletion` then erases what the attempt left: an
+  acknowledged revocation reaches applied, while a refused, unknown or
+  unsent one is erased locally and sealed `outcome-unknown`, with the
+  revocation receipt naming which. Providers opted into revocation now
+  require the grant fence and revocation receipt custody.
 - A completed login retired by organization deletion is now refused
   definitely by every reader instead of failing as unavailable.
 - `SSOOrganizationDeletion` now also retires the organization's expired

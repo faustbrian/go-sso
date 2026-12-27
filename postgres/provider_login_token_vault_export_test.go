@@ -46,7 +46,7 @@ func RevokeProviderGrantFromRowForTest(ctx context.Context, service *ProviderLog
 		return "", err
 	}
 	defer provider.Close()
-	result, err := service.revokeProviderGrant(ctx, b, ciphertext, attempt, 1, provider, endpoint)
+	result, err := service.revokeProviderGrant(ctx, b, ciphertext, attempt, 1, provider, endpoint, nil, providerGrantRevokeOperation)
 	return string(result), err
 }
 

@@ -251,7 +251,7 @@ func (p *providerGrantPhase) Generate(ctx context.Context, generation uint64) ([
 	if p.service.operation == providerGrantRefreshOperation {
 		return p.generateRefreshPreparation(ctx, aad, grant, ciphertext, generation, transport)
 	}
-	outcome, err := start.revokeProviderGrantWithInstalledCredential(ctx, grant, ciphertext, p.binding().CommandID, generation, transport, p.endpoint)
+	outcome, err := start.revokeProviderGrantWithInstalledCredential(ctx, grant, ciphertext, p.binding().CommandID, generation, transport, p.endpoint, nil, providerGrantRevokeOperation)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +340,7 @@ func (p *providerGrantPhase) settleOutcome(ctx context.Context, w kernel.Work, g
 	if err != nil {
 		return err
 	}
-	return settleProviderGrantRevocation(ctx, w, receipt, p.input.CiphertextDigest)
+	return settleProviderGrantRevocation(ctx, w, receipt, p.input.CiphertextDigest, providerGrantRevokeOperation)
 }
 
 func (p *providerGrantPhase) CheckFeatureCommit(ctx context.Context, w kernel.Work, command identity.Command) error {

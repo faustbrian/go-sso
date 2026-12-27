@@ -41,8 +41,14 @@ const (
 // upstream result is not proof of local removal, access-token invalidation or
 // session revocation. The original deadline must enclose this entire call.
 func (s *ProviderLoginService) revokeProviderGrant(ctx context.Context, binding providerLoginStoredTokenBinding, ciphertext []byte,
-	attempt identity.CommandID, generation uint64, provider *oauth.SharedOAuth2UserInfoProvider, endpoint string,
+	attempt identity.CommandID, generation uint64, provider *oauth.SharedOAuth2UserInfoProvider, endpoint string, send providerGrantRevokeSend,
+	operation string,
 ) (providerGrantRevocationOutcome, error) {
+	if send == nil {
+		send = func(ctx context.Context, revoker *oauth.OAuth2RefreshRevocationProvider, custody oauth.RefreshToken) error {
+			return revoker.Revoke(ctx, custody)
+		}
+	}
 	if ctx == nil || s == nil || s.router == nil || s.router.pool == nil || provider == nil || binding.Account.TenantID != s.config.TenantID {
 		return "", identity.ForbiddenError{}
 	}
@@ -72,12 +78,12 @@ func (s *ProviderLoginService) revokeProviderGrant(ctx context.Context, binding 
 		defer custody.Destroy()
 		claim := providerGrantFenceClaim{
 			Tenant: binding.Account.TenantID, Callback: binding.Callback, TokenVersion: binding.Version,
-			CiphertextDigest: sha256.Sum256(ciphertext), Attempt: attempt, Operation: providerGrantRevokeOperation, Generation: generation,
+			CiphertextDigest: sha256.Sum256(ciphertext), Attempt: attempt, Operation: operation, Generation: generation,
 		}
 		if err := claimProviderGrantFence(ctx, s.router.pool.Raw(), claim); err != nil {
 			return err
 		}
-		outcome = providerGrantRevocationResult(revoker.Revoke(ctx, custody))
+		outcome = providerGrantRevocationResult(send(ctx, revoker, custody))
 		return nil
 	})
 	if err != nil {
@@ -85,6 +91,10 @@ func (s *ProviderLoginService) revokeProviderGrant(ctx context.Context, binding 
 	}
 	return outcome, nil
 }
+
+// providerGrantRevokeSend sends one claimed revocation. A nil send uses the
+// provider's own Revoke.
+type providerGrantRevokeSend func(context.Context, *oauth.OAuth2RefreshRevocationProvider, oauth.RefreshToken) error
 
 func providerGrantRevocationResult(err error) providerGrantRevocationOutcome {
 	if err == nil {

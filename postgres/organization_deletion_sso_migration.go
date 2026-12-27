@@ -165,3 +165,46 @@ func loadExpandValidate(ctx context.Context, version, validation migrations.Vers
 	}
 	return []migrations.Migration{expand, validate}, nil
 }
+
+// SSOOrganizationDeletionGrantRevocationMigrationSource lets the grant fence
+// and the revocation receipt record an organization deletion's revocation
+// attempt under its own purpose, identity.sso.organization-deletion.revoke-grant.
+// Install after ProviderGrantRevocationReceiptMigrationSource. The expansion
+// replaces both purpose checks under their names NOT VALID under a 5s
+// lock_timeout; the validation step validates them and must commit
+// separately. Rollback retains this forward history.
+type SSOOrganizationDeletionGrantRevocationMigrationSource struct {
+	Version           migrations.Version
+	ValidationVersion migrations.Version
+}
+
+var _ migrations.Source = SSOOrganizationDeletionGrantRevocationMigrationSource{}
+
+// Load returns the expansion and validation without I/O.
+func (s SSOOrganizationDeletionGrantRevocationMigrationSource) Load(ctx context.Context) ([]migrations.Migration, error) {
+	return loadExpandValidate(ctx, s.Version, s.ValidationVersion, "sso_organization_deletion_grant_revocation",
+		ssoOrganizationDeletionGrantRevocationSQL, ssoOrganizationDeletionGrantRevocationValidationSQL)
+}
+
+const ssoOrganizationDeletionGrantRevocationSQL = `SET LOCAL lock_timeout='5s';
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid='sso_providers.provider_grant_fences'::regclass
+   AND conname='provider_grant_fences_attempt_purpose_check' AND contype='c')
+  OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid='sso_providers.provider_grant_revocation_receipts'::regclass
+   AND conname='provider_grant_revocation_receipts_attempt_purpose_check' AND contype='c') THEN
+  RAISE EXCEPTION 'install ProviderGrantFenceMigrationSource and ProviderGrantRevocationReceiptMigrationSource, whose attempt purpose checks SSOOrganizationDeletionGrantRevocationMigrationSource replaces';
+ END IF;
+END $$;
+ALTER TABLE sso_providers.provider_grant_fences
+ DROP CONSTRAINT provider_grant_fences_attempt_purpose_check,
+ ADD CONSTRAINT provider_grant_fences_attempt_purpose_check CHECK(attempt_purpose IN
+  ('identity.sso.provider-token.revoke','identity.sso.provider-token.refresh','identity.sso.organization-deletion.revoke-grant')) NOT VALID;
+ALTER TABLE sso_providers.provider_grant_revocation_receipts
+ DROP CONSTRAINT provider_grant_revocation_receipts_attempt_purpose_check,
+ ADD CONSTRAINT provider_grant_revocation_receipts_attempt_purpose_check CHECK(attempt_purpose IN
+  ('identity.sso.provider-token.revoke','identity.sso.organization-deletion.revoke-grant')) NOT VALID;`
+
+const ssoOrganizationDeletionGrantRevocationValidationSQL = `SET LOCAL lock_timeout='5s';
+ALTER TABLE sso_providers.provider_grant_fences VALIDATE CONSTRAINT provider_grant_fences_attempt_purpose_check;
+ALTER TABLE sso_providers.provider_grant_revocation_receipts VALIDATE CONSTRAINT provider_grant_revocation_receipts_attempt_purpose_check;`

@@ -43,10 +43,11 @@ func TestNativeProviderGrantRevocationFencesOneTLSAttempt(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// An attempt without its command violates the fence's foreign
+				// key: a definite refusal before any provider attempt.
 				outcome, err := execute(unanchored)
-				var unknown identity.UnknownCommitError
-				if !errors.As(err, &unknown) || unknown.CommandID != unanchored || outcome != "" || x.revokes.Load() != 0 {
-					t.Fatal("a storage error before acknowledgement authorized a provider attempt", outcome, err)
+				if !errors.As(err, new(identity.ForbiddenError)) || outcome != "" || x.revokes.Load() != 0 {
+					t.Fatal("an unanchored attempt was not refused before any provider attempt", outcome, err)
 				}
 			}
 			run := func() (string, error) {

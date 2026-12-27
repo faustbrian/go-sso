@@ -42,7 +42,8 @@ func providerGrantRevocationEpochArgs(binding providerLoginStoredTokenBinding) [
 // exact currently enabled installation can open its credential, and the secret
 // and provider remain inside the synchronous credential owner's closure.
 func (s *ProviderLoginService) revokeProviderGrantWithInstalledCredential(ctx context.Context, binding providerLoginStoredTokenBinding, ciphertext []byte,
-	attempt identity.CommandID, generation uint64, transport StaticOAuth2CompletionProfile, endpoint string,
+	attempt identity.CommandID, generation uint64, transport StaticOAuth2CompletionProfile, endpoint string, send providerGrantRevokeSend,
+	operation string,
 ) (providerGrantRevocationOutcome, error) {
 	if endpoint == "" {
 		return "", identity.ForbiddenError{}
@@ -50,7 +51,7 @@ func (s *ProviderLoginService) revokeProviderGrantWithInstalledCredential(ctx co
 	var outcome providerGrantRevocationOutcome
 	err := s.withInstalledOAuth2GrantProvider(ctx, binding, transport, endpoint, func(ctx context.Context, provider *oauth.SharedOAuth2UserInfoProvider) error {
 		var err error
-		outcome, err = s.revokeProviderGrant(ctx, binding, ciphertext, attempt, generation, provider, endpoint)
+		outcome, err = s.revokeProviderGrant(ctx, binding, ciphertext, attempt, generation, provider, endpoint, send, operation)
 		return err
 	})
 	if err != nil {

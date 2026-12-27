@@ -35,6 +35,20 @@ WHERE tenant_id=$1 AND callback_command_id=$2 AND user_id=$3 AND origin_operatio
 func (p *providerGrantPhase) readGrant(ctx context.Context) (b providerLoginStoredTokenBinding, ciphertext []byte, err error) {
 	start := p.service.completion.start
 	row := start.router.pool.Raw().QueryRow(ctx, providerGrantRevocationReadSQL, string(p.ref.TenantID), string(p.ref.CommandID), string(p.record.UserID))
+	b, ciphertext, err = scanProviderGrantRevocationGrant(ctx, row)
+	if err != nil {
+		return b, nil, err
+	}
+	if !p.matchesGrant(b) {
+		clear(ciphertext)
+		return providerLoginStoredTokenBinding{}, nil, identity.ForbiddenError{}
+	}
+	return b, ciphertext, nil
+}
+
+// scanProviderGrantRevocationGrant reads one providerGrantRevocationReadSQL
+// row. The caller matches the grant against its own authority.
+func scanProviderGrantRevocationGrant(ctx context.Context, row interface{ Scan(...any) error }) (b providerLoginStoredTokenBinding, ciphertext []byte, err error) {
 	var tenant, user, account, startID, callback string
 	var receivedSec, receivedNS, expiresSec, expiresNS int64
 	var generation, accountVersion, linkVersion, version, providerVersion, credVersion, mapping string
@@ -61,7 +75,7 @@ func (p *providerGrantPhase) readGrant(ctx context.Context) (b providerLoginStor
 		}
 		*field.dst = value
 	}
-	if !p.matchesGrant(b) || len(ciphertext) == 0 || len(ciphertext) > 65536 {
+	if len(ciphertext) == 0 || len(ciphertext) > 65536 {
 		clear(ciphertext)
 		return providerLoginStoredTokenBinding{}, nil, identity.ForbiddenError{}
 	}

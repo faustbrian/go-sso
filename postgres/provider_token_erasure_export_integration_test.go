@@ -6,6 +6,7 @@ import (
 	"context"
 
 	identity "github.com/faustbrian/go-identity"
+	"github.com/faustbrian/go-identity/oauth"
 	database "github.com/faustbrian/go-postgres"
 )
 
@@ -26,3 +27,19 @@ func EraseProviderTokenSetsForTest(ctx context.Context, pool *database.Pool, rea
 	}
 	return n, tx.Commit(ctx)
 }
+
+// RefuseSendForTest makes this instance's claimed revocations fail before
+// they are sent, as a transport that refuses before sending would. It counts
+// each attempt in sent.
+func (s *SSOOrganizationDeletionRevocation) RefuseSendForTest(sent *int) {
+	s.send = func(ctx context.Context, revoker *oauth.OAuth2RefreshRevocationProvider, custody oauth.RefreshToken) error {
+		*sent++
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		return revoker.Revoke(cancelled, custody)
+	}
+}
+
+// SettleProviderGrantRevocationSQLForTest exposes the settlement statement so
+// a row can prove its fence binding on attempt purpose and attempt.
+const SettleProviderGrantRevocationSQLForTest = settleProviderGrantRevocationSQL

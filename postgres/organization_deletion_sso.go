@@ -58,8 +58,9 @@ type SSOOrganizationDeletionScope struct {
 // owner's schema, required with composed SAML logout subjects: a subject is
 // retired once that schema's session is finally revoked.
 // RevocableProviders lists the providers the host opted into grant
-// revocation; their token sets and credentials stay for revocation. A token set at
-// any other provider is erased and recorded as an unsupported external
+// revocation; their OAuth2 grants, the only ones revocation can send, and
+// their credentials stay for revocation. Every other token set, at those
+// providers or any other, is erased and recorded as an unsupported external
 // operation.
 type SSOOrganizationDeletionConfig struct {
 	Custody                    ProviderDeletionSSOCustody
@@ -129,6 +130,9 @@ func NewSSOOrganizationDeletion(config SSOOrganizationDeletionConfig) (*SSOOrgan
 		return nil, sso.ErrInvalidInput
 	}
 	config.RetainedKeys = keys
+	if len(config.RevocableProviders) > 0 && !(config.Custody.TokenVault && config.Custody.GrantFences && config.Custody.GrantRevocationReceipts) {
+		return nil, sso.ErrInvalidInput
+	}
 	revocable := make(map[[2]string]bool, len(config.RevocableProviders))
 	for _, p := range config.RevocableProviders {
 		if p.OrganizationID == "" || p.ProviderID == "" {
@@ -206,6 +210,18 @@ func (s *SSOOrganizationDeletion) verify(ctx context.Context, q ssoDrainQueryer)
 		found.generations && !erasable {
 		return found, sso.ErrUnavailable
 	}
+	if len(s.revocable) > 0 {
+		var widened bool
+		if err := q.scanRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
+ WHERE conrelid=pg_catalog.to_regclass('sso_providers.provider_grant_revocation_receipts')
+ AND conname='provider_grant_revocation_receipts_attempt_purpose_check'
+ AND position('identity.sso.organization-deletion.revoke-grant' IN pg_catalog.pg_get_constraintdef(oid))>0)`, nil, &widened); err != nil {
+			return found, err
+		}
+		if !widened {
+			return found, sso.ErrUnavailable
+		}
+	}
 	if s.config.Custody.SAMLLogoutSubjects {
 		var final, basis bool
 		if err := q.scanRow(ctx, ssoSessionRevocationFinalSQL, []any{s.config.SessionSchema}, &final); err != nil {
@@ -251,7 +267,7 @@ func (s *SSOOrganizationDeletion) Settle(ctx context.Context, tx pgx.Tx, scope S
 	if err := s.erase(call, tx, scope, source, storage); err != nil {
 		return zero, storeError(call, err)
 	}
-	pending, limited, err := s.remaining(call, tx, scope, source)
+	pending, grants, err := s.remaining(call, tx, scope, source)
 	if err != nil {
 		return zero, storeError(call, err)
 	}
@@ -262,7 +278,7 @@ func (s *SSOOrganizationDeletion) Settle(ctx context.Context, tx pgx.Tx, scope S
 	if err := tx.QueryRow(call, `SELECT pg_catalog.clock_timestamp()`).Scan(&now); err != nil {
 		return zero, storeError(call, err)
 	}
-	ack, err := s.seal(scope, limited, now.UTC().Truncate(time.Microsecond))
+	ack, err := s.seal(scope, grants, now.UTC().Truncate(time.Microsecond))
 	if err != nil {
 		return zero, err
 	}
@@ -285,11 +301,21 @@ func (s *SSOOrganizationDeletion) Settle(ctx context.Context, tx pgx.Tx, scope S
 func (s *SSOOrganizationDeletion) erase(ctx context.Context, tx pgx.Tx, scope SSOOrganizationDeletionScope, source []byte, storage ssoOrganizationDeletionStorage) error {
 	tenant, org := string(scope.TenantID), scope.OrganizationID
 	c := s.config.Custody
+	// A revocable grant is erased once its one revocation attempt settled
+	// without acknowledgement; an acknowledged one is already removed.
+	attempted := ""
+	if c.GrantRevocationReceipts {
+		attempted = ` OR EXISTS(SELECT 1 FROM sso_providers.provider_grant_revocation_receipts r
+  WHERE r.tenant_id=provider_login_token_sets.tenant_id
+  AND r.callback_command_id=decode(translate(provider_login_token_sets.callback_command_id,'-_','+/')||'==','base64')
+  AND r.token_version=provider_login_token_sets.token_version AND r.outcome<>'acknowledged')`
+	}
 	keepForRevocation, credentialArgs := "", []any{tenant, org}
 	if c.TokenVault {
 		credentialArgs = append(credentialArgs, s.revocableIn(org))
 		keepForRevocation = ` AND NOT (k.provider_id=ANY($3::text[]) AND EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v
- WHERE v.tenant_id=k.tenant_id AND v.organization_id=k.organization_id AND v.provider_id=k.provider_id AND v.token_ciphertext IS NOT NULL))`
+ WHERE v.tenant_id=k.tenant_id AND v.organization_id=k.organization_id AND v.provider_id=k.provider_id AND v.token_ciphertext IS NOT NULL
+ AND v.origin_operation='identity.sso.oauth-callback'))`
 	}
 	statements := []struct {
 		on   bool
@@ -299,7 +325,8 @@ func (s *SSOOrganizationDeletion) erase(ctx context.Context, tx pgx.Tx, scope SS
 		{c.TokenVault, `UPDATE sso_providers.provider_login_token_sets
  SET local_disposition='erased',erasure_ciphertext_digest=sha256(token_ciphertext),token_ciphertext=NULL,
  erasure_reason='organization-deleted',erasure_source=$3,erasure_at=clock_timestamp()
- WHERE tenant_id=$1 AND organization_id=$2 AND local_disposition='retained' AND NOT (provider_id=ANY($4::text[]))`,
+ WHERE tenant_id=$1 AND organization_id=$2 AND local_disposition='retained'
+ AND (NOT (provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback')` + attempted + `)`,
 			[]any{tenant, org, source, s.revocableIn(org)}},
 		// A provider opted into revocation keeps its credential while it has
 		// a retained token set: revocation authenticates with it.
@@ -346,15 +373,30 @@ func (s *SSOOrganizationDeletion) erase(ctx context.Context, tx pgx.Tx, scope SS
 
 // ssoOrganizationDeletionGrantsSQL reports whether a token set at a provider
 // opted into revocation is still retained, which this consumer must leave
-// for revocation, and whether this deletion erased any token set, whose
-// provider then has no revocation.
+// for revocation; whether this deletion erased a token set at a provider
+// without revocation; and whether it erased one whose revocation attempt
+// settled without acknowledgement.
 const ssoOrganizationDeletionGrantsSQL = `SELECT
  EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2
-  AND token_ciphertext IS NOT NULL AND provider_id=ANY($4::text[])),
+  AND token_ciphertext IS NOT NULL AND provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback'),
  EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2
-  AND local_disposition='erased' AND erasure_reason='organization-deleted' AND erasure_source=$3)`
+  AND local_disposition='erased' AND erasure_reason='organization-deleted' AND erasure_source=$3
+  AND NOT (provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback')),
+ EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2
+  AND local_disposition='erased' AND erasure_reason='organization-deleted' AND erasure_source=$3
+  AND provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback')`
 
-func (s *SSOOrganizationDeletion) remaining(ctx context.Context, tx pgx.Tx, scope SSOOrganizationDeletionScope, source []byte) ([]SSOOrganizationDeletionPendingReason, bool, error) {
+// ssoOrganizationDeletionGrantOutcome is what the erased remote grants leave
+// for the acknowledgement.
+type ssoOrganizationDeletionGrantOutcome int
+
+const (
+	ssoOrganizationDeletionGrantsSettled ssoOrganizationDeletionGrantOutcome = iota
+	ssoOrganizationDeletionGrantsUnsupported
+	ssoOrganizationDeletionGrantsUnknown
+)
+
+func (s *SSOOrganizationDeletion) remaining(ctx context.Context, tx pgx.Tx, scope SSOOrganizationDeletionScope, source []byte) ([]SSOOrganizationDeletionPendingReason, ssoOrganizationDeletionGrantOutcome, error) {
 	tenant, org := string(scope.TenantID), scope.OrganizationID
 	c := s.config.Custody
 	checks := []struct {
@@ -373,23 +415,29 @@ func (s *SSOOrganizationDeletion) remaining(ctx context.Context, tx pgx.Tx, scop
 		}
 		var open bool
 		if err := tx.QueryRow(ctx, check.sql, tenant, org).Scan(&open); err != nil {
-			return nil, false, err
+			return nil, 0, err
 		}
 		if open {
 			pending = append(pending, check.reason)
 		}
 	}
 	if !c.TokenVault {
-		return pending, false, nil
+		return pending, ssoOrganizationDeletionGrantsSettled, nil
 	}
-	var revocable, limited bool
-	if err := tx.QueryRow(ctx, ssoOrganizationDeletionGrantsSQL, tenant, org, source, s.revocableIn(org)).Scan(&revocable, &limited); err != nil {
-		return nil, false, err
+	var revocable, unsupported, unknown bool
+	if err := tx.QueryRow(ctx, ssoOrganizationDeletionGrantsSQL, tenant, org, source, s.revocableIn(org)).Scan(&revocable, &unsupported, &unknown); err != nil {
+		return nil, 0, err
 	}
 	if revocable {
 		pending = append(pending, SSOOrganizationDeletionPendingRemoteRevocation)
 	}
-	return pending, limited, nil
+	switch {
+	case unknown:
+		return pending, ssoOrganizationDeletionGrantsUnknown, nil
+	case unsupported:
+		return pending, ssoOrganizationDeletionGrantsUnsupported, nil
+	}
+	return pending, ssoOrganizationDeletionGrantsSettled, nil
 }
 
 // revocableIn lists the organization's providers opted into revocation.
@@ -403,15 +451,23 @@ func (s *SSOOrganizationDeletion) revocableIn(organization string) []string {
 	return providers
 }
 
-func (s *SSOOrganizationDeletion) seal(scope SSOOrganizationDeletionScope, limited bool, now time.Time) (identity.LifecycleAcknowledgementV1, error) {
+// seal records outcome-unknown when a revocation attempt settled without
+// acknowledgement, which a rejection or an unsent request also is: the
+// receipt names which. Otherwise an erased grant at a provider without
+// revocation is an unsupported external operation.
+func (s *SSOOrganizationDeletion) seal(scope SSOOrganizationDeletionScope, grants ssoOrganizationDeletionGrantOutcome, now time.Time) (identity.LifecycleAcknowledgementV1, error) {
 	spec := identity.LifecycleAcknowledgementSpecV1{
 		CascadeID: scope.CascadeID, Generation: scope.Generation, ConsumerID: ssoOrganizationDeletionConsumerID,
 		ContractVersion: ssoOrganizationDeletionContractVersion, EventProfile: scope.EventProfile, EventID: scope.EventID, EventSchemaMajor: 1,
 		CheckpointVersion: 1, MutationVersion: 1, Status: identity.LifecycleAcknowledgementApplied,
 		OccurredAtMicroseconds: now.UnixMicro(),
 	}
-	if limited {
+	switch grants {
+	case ssoOrganizationDeletionGrantsUnknown:
+		spec.Status, spec.LimitationCode = identity.LifecycleAcknowledgementOutcomeUnknown, identity.LifecycleLimitationOutcomeUnknown
+	case ssoOrganizationDeletionGrantsUnsupported:
 		spec.Status, spec.LimitationCode = identity.LifecycleAcknowledgementLimited, identity.LifecycleLimitationExternalOperationUnsupported
+	case ssoOrganizationDeletionGrantsSettled:
 	}
 	ack, err := identity.SealLifecycleAcknowledgementV1(spec, s.config.RetainedKeys[s.config.CurrentKeyVersion])
 	if err != nil || ack.Record().EvidenceKeyVersion != s.config.CurrentKeyVersion {
