@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Add `SSOOrganizationDeletion`, the "sso" consumer of organization
+  deletion. In the caller's transaction it crypto-erases the organization's
+  enterprise token sets at providers without revocation, with the new
+  reason `organization-deleted`, deletes their credentials and its legacy
+  domain challenges, erases each retained domain challenge generation's
+  capability envelope, and retires its open SAML IdP confirmations and
+  logout requests. A provider opted into revocation keeps its retained
+  token sets and its credential for revocation. The consumer stays pending
+  while a login transaction is open, a SAML logout subject is unretired, a
+  directory sync runs, or a token set is retained for revocation; otherwise
+  it seals applied, or limited with `external-operation-unsupported` when
+  it erased a grant whose provider has no revocation. Its acknowledgements
+  carry consumer contract version 1. Enforcement policies
+  stay as inert configuration. Install
+  `SSOOrganizationDeletionTokenErasureMigrationSource`,
+  `SSOOrganizationDeletionDomainChallengeMigrationSource` whenever the
+  domain challenge generation history is installed, and
+  `SSOOrganizationDeletionAcknowledgementMigrationSource`.
 - Add `ProviderOIDCLocalDispositionStandaloneMigrationSource`, the local
   token disposition without its foreign key to provider deletion cascades,
   so a host that erases tokens for user anonymization needs no
