@@ -504,8 +504,17 @@ func ssoOrganizationDeletionSource(ctx context.Context, scope SSOOrganizationDel
 }
 
 // ssoOrganizationDeletionLoginMarker replaces a retired login's sealed
-// binding. It names this deletion and holds no custody; a later callback
-// cannot open it and fails closed.
+// binding. It names this deletion and holds no custody; every reader of a
+// completed login refuses it definitely.
 func ssoOrganizationDeletionLoginMarker(source []byte) []byte {
-	return append([]byte("sso-organization-deleted-v1:"), source...)
+	return append([]byte(ssoOrganizationDeletionLoginMarkerPrefix), source...)
+}
+
+const ssoOrganizationDeletionLoginMarkerPrefix = "sso-organization-deleted-v1:"
+
+// ssoOrganizationDeletionRetiredLogin reports whether wire is the marker of
+// a login retired by organization deletion.
+func ssoOrganizationDeletionRetiredLogin(wire []byte) bool {
+	return len(wire) == len(ssoOrganizationDeletionLoginMarkerPrefix)+16 &&
+		string(wire[:len(ssoOrganizationDeletionLoginMarkerPrefix)]) == ssoOrganizationDeletionLoginMarkerPrefix
 }

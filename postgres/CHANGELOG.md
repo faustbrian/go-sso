@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A completed login retired by organization deletion is now refused
+  definitely by every reader instead of failing as unavailable.
 - `SSOOrganizationDeletion` now also retires the organization's expired
   login transactions, whose callbacks can no longer complete, dropping the
   PKCE verifier and replacing the sealed binding with a deletion marker,

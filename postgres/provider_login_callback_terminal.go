@@ -103,6 +103,11 @@ func (c providerLoginPayloadConfig) openProviderLoginProtocolCallbackTerminal(ct
 	if err := providerLoginPayloadContext(ctx); err != nil {
 		return providerLoginStoredBinding{}, err
 	}
+	// Organization deletion retired this login; its marker holds no binding,
+	// so every reader refuses it definitely rather than as unavailable.
+	if ssoOrganizationDeletionRetiredLogin(wire) {
+		return providerLoginStoredBinding{}, identity.ForbiddenError{}
+	}
 	if !c.readyFor(discriminator) {
 		return providerLoginStoredBinding{}, identity.ForbiddenError{}
 	}

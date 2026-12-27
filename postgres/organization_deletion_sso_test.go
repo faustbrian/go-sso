@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
@@ -31,5 +32,23 @@ func TestSSOOrganizationDeletionScopeChecksEventReference(t *testing.T) {
 		if _, ok := ssoOrganizationDeletionSource(context.Background(), scope); ok {
 			t.Fatal(name, "was accepted")
 		}
+	}
+}
+
+// Every completed-login reader refuses the organization deletion marker
+// definitely, before trying to open it as a sealed binding.
+func TestSSOOrganizationDeletionLoginMarkerIsRefusedDefinitely(t *testing.T) {
+	marker := ssoOrganizationDeletionLoginMarker(make([]byte, 16))
+	if !ssoOrganizationDeletionRetiredLogin(marker) {
+		t.Fatal("the marker was not recognized")
+	}
+	for _, other := range [][]byte{marker[:len(marker)-1], append(append([]byte{}, marker...), 0), []byte("sealed")} {
+		if ssoOrganizationDeletionRetiredLogin(other) {
+			t.Fatal("a non-marker was recognized", other)
+		}
+	}
+	var config providerLoginPayloadConfig
+	if _, err := config.openProviderLoginProtocolCallbackTerminal(context.Background(), providerLoginRowIdentity{}, marker, ""); !errors.As(err, new(identity.ForbiddenError)) {
+		t.Fatal("the marker was not refused definitely", err)
 	}
 }
