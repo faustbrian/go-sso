@@ -66,7 +66,13 @@ func (Store) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSeriali
 func (Store) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
 func (Config) Format(s fmt.State, _ rune)  { _, _ = s.Write([]byte("sso.postgres.Config(redacted)")) }
 
+// storeError maps a storage failure to a public sentinel. A nil err is no
+// failure and stays nil; a failed write without a driver error returns
+// sso.ErrUnavailable itself.
 func storeError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}

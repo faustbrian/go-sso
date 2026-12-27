@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
+	"github.com/faustbrian/go-sso"
 )
 
 // The scope must cite an event reference its profile accepts, so a malformed
@@ -50,5 +51,20 @@ func TestSSOOrganizationDeletionLoginMarkerIsRefusedDefinitely(t *testing.T) {
 	var config providerLoginPayloadConfig
 	if _, err := config.openProviderLoginProtocolCallbackTerminal(context.Background(), providerLoginRowIdentity{}, marker, ""); !errors.As(err, new(identity.ForbiddenError)) {
 		t.Fatal("the marker was not refused definitely", err)
+	}
+}
+
+// A nil storage error is no failure: storeError keeps it nil, even under a
+// cancelled context, and still maps a real failure.
+func TestStoreErrorKeepsNilAndMapsFailures(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, ctx := range []context.Context{context.Background(), cancelled} {
+		if err := storeError(ctx, nil); err != nil {
+			t.Fatal("a nil storage error became a failure", err)
+		}
+	}
+	if err := storeError(context.Background(), errors.New("driver")); !errors.Is(err, sso.ErrUnavailable) {
+		t.Fatal("a driver failure was not unavailable", err)
 	}
 }

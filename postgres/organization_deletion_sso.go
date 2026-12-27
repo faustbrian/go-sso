@@ -273,8 +273,11 @@ func (s *SSOOrganizationDeletion) Settle(ctx context.Context, tx pgx.Tx, scope S
 	tag, err := tx.Exec(call, `INSERT INTO `+s.table+` (tenant_id,organization_id,cascade_id,generation,occurred_at,key_version,acknowledgement)
  VALUES($1,$2,$3,$4::text::numeric,$5,$6,$7)`, string(scope.TenantID), scope.OrganizationID, string(scope.CascadeID),
 		strconv.FormatUint(scope.Generation, 10), time.UnixMicro(ack.Record().OccurredAtMicroseconds).UTC(), int64(s.config.CurrentKeyVersion), wire)
-	if err != nil || tag.RowsAffected() != 1 {
+	if err != nil {
 		return zero, storeError(call, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return zero, sso.ErrUnavailable
 	}
 	return SSOOrganizationDeletionResult{Acknowledgement: ack}, nil
 }
