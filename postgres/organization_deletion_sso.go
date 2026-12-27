@@ -21,10 +21,12 @@ type SSOOrganizationDeletionPendingReason string
 
 const (
 	// SSOOrganizationDeletionPendingLogin means a login transaction of the
-	// organization is still open; its retirement needs the callback proof.
+	// organization is open and unexpired. Once it expires no callback can
+	// complete it, and the next settlement retires it.
 	SSOOrganizationDeletionPendingLogin SSOOrganizationDeletionPendingReason = "login-transaction"
 	// SSOOrganizationDeletionPendingLogoutSubject means a SAML logout subject
-	// is unretired; it still routes an IdP logout to a session.
+	// still routes an IdP logout to a live session. The next settlement after
+	// the session is finally revoked or expires retires it.
 	SSOOrganizationDeletionPendingLogoutSubject SSOOrganizationDeletionPendingReason = "saml-logout-subject"
 	// SSOOrganizationDeletionPendingDirectorySync means a directory sync
 	// generation of the organization is still running.
@@ -52,7 +54,9 @@ type SSOOrganizationDeletionScope struct {
 // acknowledgement schema and the consumer's own evidence keys.
 // ProviderCredentials, DomainChallenges and DomainChallengeGenerations name
 // composed features: their table must exist. A present table is swept
-// whether or not its feature is composed.
+// whether or not its feature is composed. SessionSchema names the session
+// owner's schema, required with composed SAML logout subjects: a subject is
+// retired once that schema's session is finally revoked.
 // RevocableProviders lists the providers the host opted into grant
 // revocation; their token sets and credentials stay for revocation. A token set at
 // any other provider is erased and recorded as an unsupported external
@@ -63,6 +67,7 @@ type SSOOrganizationDeletionConfig struct {
 	DomainChallenges           bool
 	DomainChallengeGenerations bool
 	Schema                     string
+	SessionSchema              string
 	RevocableProviders         []ProviderGrantRevocationEndpoint
 	CurrentKeyVersion          uint32
 	RetainedKeys               map[uint32]identity.LifecycleAcknowledgementEvidenceKey
@@ -88,7 +93,9 @@ func (*SSOOrganizationDeletion) Format(f fmt.State, _ rune) {
 // enterprise token sets and deletes the credentials of its providers without
 // revocation, deletes its legacy domain challenges, erases the
 // capability envelope of every retained domain challenge generation, and
-// retires its open SAML IdP confirmations and logout requests. Enforcement policies stay: they are organization
+// retires its open SAML IdP confirmations and logout requests, its expired
+// login transactions, and the SAML logout subjects of expired or finally
+// revoked sessions. Enforcement policies stay: they are organization
 // configuration without personal data, and archive makes them inert.
 type SSOOrganizationDeletion struct {
 	config    SSOOrganizationDeletionConfig
@@ -107,7 +114,8 @@ const ssoOrganizationDeletionContractVersion = 1
 func NewSSOOrganizationDeletion(config SSOOrganizationDeletionConfig) (*SSOOrganizationDeletion, error) {
 	if !config.Custody.valid() || !ssoAcknowledgementSchemaPattern.MatchString(config.Schema) || config.CurrentKeyVersion == 0 ||
 		len(config.RetainedKeys) == 0 || len(config.RetainedKeys) > 64 || config.MaximumDuration <= 0 || config.MaximumDuration > time.Minute ||
-		config.DomainChallengeGenerations && !config.DomainChallenges {
+		config.DomainChallengeGenerations && !config.DomainChallenges ||
+		config.Custody.SAMLLogoutSubjects != ssoAcknowledgementSchemaPattern.MatchString(config.SessionSchema) {
 		return nil, sso.ErrInvalidInput
 	}
 	keys := make(map[uint32]identity.LifecycleAcknowledgementEvidenceKey, len(config.RetainedKeys))
@@ -197,6 +205,18 @@ func (s *SSOOrganizationDeletion) verify(ctx context.Context, q ssoDrainQueryer)
 		s.config.DomainChallengeGenerations && !found.generations ||
 		found.generations && !erasable {
 		return found, sso.ErrUnavailable
+	}
+	if s.config.Custody.SAMLLogoutSubjects {
+		var final, basis bool
+		if err := q.scanRow(ctx, ssoSessionRevocationFinalSQL, []any{s.config.SessionSchema}, &final); err != nil {
+			return found, err
+		}
+		if err := q.scanRow(ctx, ssoSubjectRetirementBasisReadySQL, nil, &basis); err != nil {
+			return found, err
+		}
+		if !final || !basis {
+			return found, sso.ErrUnavailable
+		}
 	}
 	return found, nil
 }
@@ -289,6 +309,23 @@ func (s *SSOOrganizationDeletion) erase(ctx context.Context, tx pgx.Tx, scope SS
  SET retired_at=clock_timestamp(),retirement_command_id=$3,retirement_cascade_id=$3,request_envelope=NULL
  WHERE tenant_id=$1 AND organization_id=$2 AND retired_at IS NULL`, []any{tenant, org, source}},
 		{storage.challenges, `DELETE FROM sso.domain_challenges WHERE tenant_id=$1 AND organization_id=$2`, []any{tenant, org}},
+		// An expired login can no longer be completed by its callback, whose
+		// commit needs the login unexpired; retiring it drops the PKCE
+		// verifier and replaces the sealed binding with a deletion marker.
+		{c.LoginTransactions, `UPDATE sso_providers.login_transactions
+ SET completed_at=GREATEST(clock_timestamp(),issued_at),verifier_envelope=NULL,binding_envelope=$3
+ WHERE tenant_id=$1 AND organization_id=$2 AND completed_at IS NULL AND expires_at<=clock_timestamp()`,
+			[]any{tenant, org, ssoOrganizationDeletionLoginMarker(source)}},
+		// A subject whose session expired or is finally revoked routes no
+		// logout to a session any more.
+		{c.SAMLLogoutSubjects, `UPDATE sso_providers.saml_logout_subjects s
+ SET retired_at=GREATEST(clock_timestamp(),issued_at),retirement_command_id=$3,retirement_cascade_id=$3,
+ retirement_basis=CASE WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE 'revoked' END,
+ match_key_version=NULL,subject_digest=NULL,session_index_digest=NULL,subject_envelope=NULL
+ WHERE tenant_id=$1 AND organization_id=$2 AND retired_at IS NULL AND (expires_at<=clock_timestamp()
+  OR EXISTS(SELECT 1 FROM ` + pgx.Identifier{s.config.SessionSchema}.Sanitize() + `.sessions x
+   WHERE x.tenant_id=s.tenant_id AND x.user_id=s.user_id AND x.session_id=s.session_id AND x.state='revoked'))`,
+			[]any{tenant, org, source}},
 		{storage.generations, `UPDATE sso.domain_challenge_generation_history
  SET capability_envelope=NULL,capability_erasure_source=$3,capability_erased_at=clock_timestamp()
  WHERE tenant_id=$1 AND organization_id=$2 AND capability_envelope IS NOT NULL`, []any{tenant, org, source}},
@@ -464,4 +501,11 @@ func ssoOrganizationDeletionSource(ctx context.Context, scope SSOOrganizationDel
 		return nil, false
 	}
 	return raw, true
+}
+
+// ssoOrganizationDeletionLoginMarker replaces a retired login's sealed
+// binding. It names this deletion and holds no custody; a later callback
+// cannot open it and fails closed.
+func ssoOrganizationDeletionLoginMarker(source []byte) []byte {
+	return append([]byte("sso-organization-deleted-v1:"), source...)
 }

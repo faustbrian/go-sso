@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `SSOOrganizationDeletion` now also retires the organization's expired
+  login transactions, whose callbacks can no longer complete, dropping the
+  PKCE verifier and replacing the sealed binding with a deletion marker,
+  and the SAML logout subjects of sessions that expired or are finally
+  revoked, with basis `expired` or `revoked`. An unexpired login or a live
+  session's subject keeps it pending until then. The new
+  `SSOOrganizationDeletionConfig.SessionSchema` names the session owner's
+  schema and is required with composed SAML logout subjects; readiness
+  checks its final-revocation trigger and the subject retirement basis.
 - Add `SSOOrganizationDeletion`, the "sso" consumer of organization
   deletion. In the caller's transaction it crypto-erases the organization's
   enterprise token sets at providers without revocation, with the new
