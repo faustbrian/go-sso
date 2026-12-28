@@ -12,6 +12,7 @@ require (
 	github.com/faustbrian/go-organization v0.0.0-20261129043710-ed1c92858607
 	github.com/faustbrian/go-rate-limit/v2 v2.0.1-0.20261015090634-0ebce3975fe1
 	github.com/faustbrian/go-secret-envelope/v2 v2.0.1
+	go.uber.org/goleak v1.3.0
 )
 
 require (

@@ -10,6 +10,7 @@ require (
 	github.com/faustbrian/go-identity/oauth v0.0.0-20261214063458-5fe1e1856c24
 	github.com/faustbrian/go-identity/session v0.0.0-20261122204416-c9eee338b1d2
 	github.com/faustbrian/go-sso v0.0.0-20261220083648-32fd944fcc4a
+	go.uber.org/goleak v1.3.0
 )
 
 require (

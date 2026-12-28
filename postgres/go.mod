@@ -45,6 +45,7 @@ require (
 	github.com/knroy/go-xml/v2 v2.3.1
 	github.com/miekg/dns v1.1.73
 	github.com/valkey-io/valkey-go v1.0.80
+	go.uber.org/goleak v1.3.0
 )
 
 require (
