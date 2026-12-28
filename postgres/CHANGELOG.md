@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `ProviderSAMLLogoutStartResult` and `ProviderSAMLIDPLogoutResult`, which
+  `ProviderSAMLLogoutService.Start` and `ProviderSAMLIDPLogoutService.HandleRequest`
+  return directly, now redact Format and LogValue output and refuse JSON and
+  text encodings. They previously exposed the revoked session IDs and the
+  command binding through `%v`, slog and `json.Marshal`.
+  `ProviderSAMLLogoutRedirectResult` gains a matching LogValue.
+
 - `ProviderSAMLLogoutRedirectResult`, `ProviderSAMLIDPLogoutRelayResult`,
   `Config`, `ProviderOIDCLocalDispositionRequest` and
   `DirectorySyncSCIMDeletionDirectoryWork` now refuse JSON and text

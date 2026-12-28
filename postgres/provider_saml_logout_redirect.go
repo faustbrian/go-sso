@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"time"
 
@@ -64,6 +65,10 @@ func (r ProviderSAMLLogoutRedirectResult) ProviderRedirect() (url.URL, bool) {
 
 func (ProviderSAMLLogoutRedirectResult) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLLogoutRedirectResult(redacted)"))
+}
+
+func (ProviderSAMLLogoutRedirectResult) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderSAMLLogoutRedirectResult(redacted)")
 }
 
 // MarshalJSON refuses implicit serialization of the exported identifiers.

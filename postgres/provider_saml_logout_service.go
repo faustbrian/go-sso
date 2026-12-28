@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -46,6 +47,19 @@ type ProviderSAMLLogoutStartResult struct {
 	LocalRevocation saml.LocalRevocation
 	LocalOnly       bool
 	Completion      identity.CommandResult
+}
+
+func (ProviderSAMLLogoutStartResult) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLLogoutStartResult(redacted)"))
+}
+func (ProviderSAMLLogoutStartResult) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderSAMLLogoutStartResult(redacted)")
+}
+func (ProviderSAMLLogoutStartResult) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderSAMLLogoutStartResult) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderSAMLLogoutService owns the protected local part of SAML logout. It

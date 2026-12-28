@@ -1,5 +1,10 @@
 package saml
 
+import (
+	"fmt"
+	"log/slog"
+)
+
 // LocalRevocation projects the exact locally selected session's revocation
 // outcome independently of remote SAML support or outcome. It is comparable;
 // copies share no mutable state. Its zero value is invalid.
@@ -21,6 +26,15 @@ type LocalRevocation struct {
 	// ReconciliationRequired is true when local completion is unknown.
 	ReconciliationRequired bool
 }
+
+func (LocalRevocation) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("saml.LocalRevocation(redacted)"))
+}
+func (LocalRevocation) LogValue() slog.Value {
+	return slog.StringValue("saml.LocalRevocation(redacted)")
+}
+func (LocalRevocation) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
+func (LocalRevocation) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
 
 // Validate checks the projection without normalizing identity or changing state.
 // Invalid identity, a zero version, or committed-but-unknown state returns only

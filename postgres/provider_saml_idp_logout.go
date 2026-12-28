@@ -69,6 +69,19 @@ type ProviderSAMLIDPLogoutResult struct {
 	response         saml.SignedLogoutPOSTResponse
 }
 
+func (ProviderSAMLIDPLogoutResult) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLIDPLogoutResult(redacted)"))
+}
+func (ProviderSAMLIDPLogoutResult) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderSAMLIDPLogoutResult(redacted)")
+}
+func (ProviderSAMLIDPLogoutResult) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderSAMLIDPLogoutResult) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // Response returns signed POST fields only after a newly acknowledged local
 // commit. Failure and exact replay never produce another response.
 func (r ProviderSAMLIDPLogoutResult) Response() (saml.LogoutPOSTResponseFields, bool) {

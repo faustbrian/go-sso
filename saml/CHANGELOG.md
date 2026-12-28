@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `LocalRevocation` now redacts its Format and LogValue output and refuses
+  JSON and text encodings with `ErrSensitiveSerialization`, because its
+  `SessionID` is a live Identity session ID. Comparison and `Validate` are
+  unchanged.
+
 - Add `ImportSubmittedIDPMetadata` for a document an authenticated administrator
   submitted directly. It uses the exact bytes' SHA-256 and the entityID the root
   EntityDescriptor declares, applies every `ImportIDPMetadata` rule, and returns
