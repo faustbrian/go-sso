@@ -90,6 +90,16 @@ type EnforcementActivationService struct {
 	coordinatorConfig kernel.CoordinatorConfig
 }
 
+func (*EnforcementActivationService) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.EnforcementActivationService(redacted)"))
+}
+func (*EnforcementActivationService) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*EnforcementActivationService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // NewEnforcementActivationService binds the credential, route and recovery
 // owners to one configured primary. It creates no schema or background work.
 func NewEnforcementActivationService(pool *database.Pool, config EnforcementActivationConfig) (*EnforcementActivationService, error) {

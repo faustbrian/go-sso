@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `EnforcementActivationService` and `EnforcementDeactivationService` no
+  longer print their coordinator configuration, whose retained fingerprint
+  keys `%v` wrote out byte by byte, and the OIDC, OAuth 2.0 and SAML login
+  completion services no longer print their identifier admission policy.
+  All five redact Format and refuse JSON and text encodings.
+
 - 21 requests, evidence values, configurations and queries that hold a
   redacted value now redact as a whole: Format and LogValue show only the
   type, and JSON and text encodings return `ErrSensitiveSerialization`.

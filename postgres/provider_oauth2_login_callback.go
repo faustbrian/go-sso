@@ -69,6 +69,16 @@ type ProviderOAuth2LoginCompletionService struct {
 	hooks         *LoginHooks
 }
 
+func (*ProviderOAuth2LoginCompletionService) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderOAuth2LoginCompletionService(redacted)"))
+}
+func (*ProviderOAuth2LoginCompletionService) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*ProviderOAuth2LoginCompletionService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // NewProviderOAuth2LoginCompletionService selects static enterprise OAuth2
 // sign-in without I/O. Install the OAuth callback, vault, session and original
 // preparation migrations before use. OIDC configuration remains separate.

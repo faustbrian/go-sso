@@ -87,6 +87,16 @@ type EnforcementDeactivationService struct {
 	coordinatorConfig kernel.CoordinatorConfig
 }
 
+func (*EnforcementDeactivationService) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.EnforcementDeactivationService(redacted)"))
+}
+func (*EnforcementDeactivationService) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*EnforcementDeactivationService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // NewEnforcementDeactivationService binds ordinary administration and receipt
 // lookup to the same primary. It performs no I/O or schema migration and does
 // not require an available provider, verified route or break-glass grant.

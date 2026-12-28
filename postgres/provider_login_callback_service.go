@@ -133,6 +133,16 @@ type ProviderLoginCompletionService struct {
 	hooks               *LoginHooks
 }
 
+func (*ProviderLoginCompletionService) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderLoginCompletionService(redacted)"))
+}
+func (*ProviderLoginCompletionService) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*ProviderLoginCompletionService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // NewProviderLoginCompletionService validates trusted composition without
 // querying the provider or primary. Install the native SSO/session/account,
 // MFA, capability and prepared-command migrations before calling SigninCallback.

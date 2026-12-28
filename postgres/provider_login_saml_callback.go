@@ -100,6 +100,16 @@ type ProviderSAMLLoginCompletionService struct {
 	hooks               *LoginHooks
 }
 
+func (*ProviderSAMLLoginCompletionService) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLLoginCompletionService(redacted)"))
+}
+func (*ProviderSAMLLoginCompletionService) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*ProviderSAMLLoginCompletionService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 func (SAMLSigninCallbackRequest) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprint(f, "sso.postgres.SAMLSigninCallbackRequest(redacted)")
 }
