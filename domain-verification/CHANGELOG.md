@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A DNS lookup that times out or fails now yields its classified
+  observation (timeout or malformed) with ErrUnavailable. Previously a
+  failed lookup's zero class read as an answer with no TTL, which collapsed
+  the observation window and dropped the classification.
 - Add an explicitly selected verified-TLS HTTPS well-known engine with exact
   host/path/body binding, vetted public destination pinning, no proxies or
   redirects, bounded network resources and active cancellation. DNS stays the

@@ -80,8 +80,11 @@ func NewDNSResolver(address string, timeout time.Duration, maximumBytes uint16, 
 
 type dnsClass uint8
 
+// dnsNone is the zero value: no answer was classified, as after a failed
+// exchange. Only dnsAnswer carries records and a TTL.
 const (
-	dnsAnswer dnsClass = iota
+	dnsNone dnsClass = iota
+	dnsAnswer
 	dnsNoData
 	dnsNXDOMAIN
 	dnsServerFailure
@@ -319,7 +322,8 @@ func (e *Engine) Observe(ctx context.Context, request sso.DomainProofRequest) (s
 		}
 	}
 	until := started.Add(e.profile.config.ObservationTTL)
-	if answer.class == dnsAnswer && started.Add(answer.ttl).Before(until) {
+	// Only a real answer's TTL bounds freshness; a failed lookup has none.
+	if err == nil && answer.class == dnsAnswer && started.Add(answer.ttl).Before(until) {
 		until = started.Add(answer.ttl)
 	}
 	if request.ExpiresAt().Before(until) {
