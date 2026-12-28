@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Add `OrganizationDeletionSCIMAcknowledgement`, which produces SSO's signed
+  retirement proof for a deleted organization's SCIM connection deletion as
+  the organization deletion service actor, authorized for
+  `OrganizationDeletionSCIMAcknowledgeAction`. A connection with a
+  directory source has it permanently retired exactly as the
+  administrator's acknowledgement does; a connection without one, such as a
+  bootstrap connection, has that absence recorded permanently. Both proofs
+  use the administrator's producer keys and format. A proof already stored
+  for the connection deletion, by either path, is returned as stored. Install
+  `OrganizationDeletionSCIMAcknowledgementMigrationSource`, which also stops
+  a provider or a directory sync generation from ever being created for a
+  source whose absence was acknowledged.
+
 - Add `SSOOrganizationDeletionRevocation`, which revokes, as a configured
   service actor, the remote grant of each token set an organization
   deletion keeps for revocation. Its action
