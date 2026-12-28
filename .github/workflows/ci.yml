@@ -146,18 +146,26 @@ jobs:
           pattern: cover-*
           path: ${{ runner.temp }}/cover
           merge-multiple: true
-      # The expected count matches the shard matrix, so a lost profile fails
-      # here instead of lowering coverage. shell: bash runs with -eo
-      # pipefail, so a covmerge failure fails the step through the tee; the
-      # explicit set keeps that if the shell changes.
+      # Each shard profile is named postgres-integration-I-of-N.out from the
+      # matrix, so the shard count lives only there: the profiles must agree
+      # on N and cover every shard 0..N-1, and a lost profile fails here
+      # instead of lowering coverage. shell: bash runs with -eo pipefail, so
+      # a covmerge failure fails the step through the tee; the explicit set
+      # keeps that if the shell changes.
       - name: Coverage floors
         shell: bash
         env:
           COVER_DIR: ${{ runner.temp }}/cover
         run: |
           set -o pipefail
-          shards=("$COVER_DIR"/postgres-integration-*.out)
-          [[ -e "${shards[0]}" && ${#shards[@]} -eq 4 ]] || { echo "expected 4 postgres-integration profiles, found: ${shards[*]}" >&2; exit 1; }
+          shopt -s nullglob
+          shards=("$COVER_DIR"/postgres-integration-*-of-*.out)
+          (( ${#shards[@]} )) || { echo "no postgres-integration profiles were uploaded" >&2; exit 1; }
+          total="${shards[0]##*-of-}"; total="${total%.out}"
+          for (( i = 0; i < total; i++ )); do
+            [[ -f "$COVER_DIR/postgres-integration-$i-of-$total.out" ]] || { echo "missing shard $i of $total; found: ${shards[*]}" >&2; exit 1; }
+          done
+          (( ${#shards[@]} == total )) || { echo "profiles disagree on the shard count: ${shards[*]}" >&2; exit 1; }
           (cd tools && GOWORK=off go build -o "$RUNNER_TEMP/covmerge" ./cmd/covmerge)
           { echo "### Statement coverage"; "$RUNNER_TEMP/covmerge" -root . -floors .coverage-floors -exclusions .coverage-exclusions -enforce "$COVER_DIR"/*.out; } | tee -a "$GITHUB_STEP_SUMMARY"
 

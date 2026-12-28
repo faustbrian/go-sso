@@ -8,7 +8,9 @@
 # name, as in go-identity's reference CI. Discovery fails closed: a failed or
 # empty listing is an error, never zero tests. COVER_DIR, when set, receives
 # this shard's statement-coverage profile over every workspace module, so
-# code reached only through PostgreSQL counts toward the floors.
+# code reached only through PostgreSQL counts toward the floors. The profile
+# name carries the shard count, so the coverage job can check it has every
+# shard without its own copy of the count.
 set -euo pipefail
 
 shard="${1:?shard index required}"; count="${2:?shard count required}"
@@ -35,5 +37,5 @@ done <"$work/tests"
 echo "shard $shard of $count: ${#selected[@]} of $total tests"
 pattern="^($(IFS='|'; echo "${selected[*]}"))\$"
 cover=()
-[[ -n "${COVER_DIR:-}" ]] && mkdir -p "$COVER_DIR" && cover=(-covermode=atomic -coverpkg='github.com/faustbrian/go-sso/...' -coverprofile="$COVER_DIR/postgres-integration-$shard.out")
+[[ -n "${COVER_DIR:-}" ]] && mkdir -p "$COVER_DIR" && cover=(-covermode=atomic -coverpkg='github.com/faustbrian/go-sso/...' -coverprofile="$COVER_DIR/postgres-integration-$shard-of-$count.out")
 go test -tags=integration -count=1 -timeout=30m ${cover[@]+"${cover[@]}"} -run "$pattern" .
