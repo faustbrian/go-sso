@@ -43,6 +43,8 @@ type adapterFixture struct {
 	posts, identities, borrows, handoffs atomic.Int32
 	borrowed                             oauth.TokenSet
 	evidence                             oauth2.CallbackEvidence
+	// identityBody, when set, replaces the identity endpoint's document.
+	identityBody string
 }
 
 func newAdapterFixture(t *testing.T) *adapterFixture {
@@ -83,7 +85,9 @@ func newAdapterFixtureForAuthentication(t *testing.T, encoding oauth.OAuth2Subje
 			if req.Method != http.MethodGet || req.Header.Get("Authorization") != "Bearer test-access-only" {
 				t.Error("identity endpoint did not receive the exchanged bearer")
 			}
-			if encoding == oauth.OAuth2PositiveIntegerSubject {
+			if f.identityBody != "" {
+				_, _ = io.WriteString(w, f.identityBody)
+			} else if encoding == oauth.OAuth2PositiveIntegerSubject {
 				_, _ = io.WriteString(w, `{"stable_id":9007199254740993,"mail":"person@example.com","mail_verified":false}`)
 			} else {
 				_, _ = io.WriteString(w, `{"stable_id":"subject-9","mail":"person@example.com","mail_verified":true,"nickname":null}`)
