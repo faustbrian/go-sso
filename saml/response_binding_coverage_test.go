@@ -182,3 +182,24 @@ func TestPOSTResponseCancellationAtEveryCheck(t *testing.T) {
 		}
 	}
 }
+
+// Exclusive canonicalization drops comments, so a comment inserted into the
+// signed NameID after signing still verifies. The subject must then be
+// refused rather than read as the text before or after the comment
+// (CVE-2017-11427).
+func TestPOSTResponseRefusesACommentSplitNameID(t *testing.T) {
+	profile, key, input := bindingFixtureProfile(t)
+	signed := bindingFixtureResponse(t, key, func(s string) string { return s })
+	split := strings.Replace(signed, `>member-042<`, `>member-<!--x-->042<`, 1)
+	if split == signed {
+		t.Fatal("the fixture lacks the signed NameID")
+	}
+	input.SAMLResponse = base64.StdEncoding.EncodeToString([]byte(split))
+	result, err := profile.Validate(t.Context(), input)
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatal("a comment-split NameID was not refused as invalid input", err)
+	}
+	if _, err := result.Evidence(); err == nil {
+		t.Fatal("a comment-split NameID returned evidence")
+	}
+}
