@@ -11,7 +11,8 @@ import (
 // ASCII email address. Addresses use a 1..64-byte unquoted dot-atom local part;
 // only the domain is used for discovery, never an account lookup. DNS handling
 // follows organization.CanonicalDomain without trimming or implicit IDNA.
-// Formatting is redacted; explicit JSON serialization contains the input.
+// Formatting is redacted, and JSON and text encodings are refused, since the
+// input can be a user's email address.
 type DiscoverRequest struct {
 	EmailOrDomain string
 }
@@ -19,6 +20,12 @@ type DiscoverRequest struct {
 func (DiscoverRequest) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.DiscoverRequest(redacted)"))
 }
+
+// MarshalJSON refuses implicit serialization of the email or domain.
+func (DiscoverRequest) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
+
+// MarshalText refuses implicit serialization of the email or domain.
+func (DiscoverRequest) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
 
 // DiscoverResult is a safe provider choice, not organization metadata, native
 // routing evidence, authentication or login authority. The zero value is a

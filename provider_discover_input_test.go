@@ -89,16 +89,15 @@ func TestDiscoveryDomainPreservesOwnerDNSBounds(t *testing.T) {
 	}
 }
 
-func TestDiscoverRequestRedactsFormattingAndPreservesExplicitJSONInput(t *testing.T) {
+func TestDiscoverRequestRedactsFormattingAndRefusesJSON(t *testing.T) {
 	request := DiscoverRequest{EmailOrDomain: "private.local+tag@example.test"}
 	for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 		if got := fmt.Sprintf(format, request); got != "sso.DiscoverRequest(redacted)" {
 			t.Fatalf("request formatting is not redacted for %s", format)
 		}
 	}
-	wire, err := json.Marshal(request)
-	if err != nil || string(wire) != `{"EmailOrDomain":"private.local+tag@example.test"}` {
-		t.Fatalf("explicit discovery input JSON = %s, error = %v", wire, err)
+	if wire, err := json.Marshal(request); !errors.Is(err, ErrSensitiveSerialization) || wire != nil {
+		t.Fatalf("discovery input JSON = %s, error = %v", wire, err)
 	}
 }
 

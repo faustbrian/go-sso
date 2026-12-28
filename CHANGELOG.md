@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `DiscoverRequest` now refuses JSON and text encodings with
+  `ErrSensitiveSerialization`, like every other request type. It can carry a
+  user's email address, which `json.Marshal` previously wrote out in full.
+  Decoding is unchanged.
+
 - Each v1 operation has a generated `<Operation>V1Error` that maps a native
   error onto that operation's own variant (invalid request, authorization
   denied, unavailable with any Retry-After, unknown completion, replay). The

@@ -31,7 +31,7 @@ func TestSensitiveValuesAreRedacted(t *testing.T) {
 		noLog(zeroOf[DomainRoute]()), full(zeroOf[ProtocolAssertion]()), full(zeroOf[BreakGlassIssueResult]()), full(zeroOf[SigninStartResult]()),
 		full(zeroOf[EnforcementUpdateRequest]()), full(zeroOf[OAuthRoleSnapshotEvidence]()), full(zeroOf[LoginTransaction]()), full(zeroOf[OAuthRoleSnapshotEvidenceSpec]()),
 		full(zeroOf[ProtocolStartResult]()), full(zeroOf[EnforcementUpdateResult]()), noLog(zeroOf[ProviderEnableRequest]()), full(zeroOf[ProtocolCallback]()),
-		full(zeroOf[SAMLConfiguration]()), {value: zeroOf[DiscoverRequest]()}, noLog(zeroOf[EncryptedCredentialReference]()), noLog(zeroOf[DomainProofRequest]()),
+		full(zeroOf[SAMLConfiguration]()), noLog(zeroOf[DiscoverRequest]()), noLog(zeroOf[EncryptedCredentialReference]()), noLog(zeroOf[DomainProofRequest]()),
 		noLog(zeroOf[DomainProofCheckpoint]()), full(zeroOf[AttributeProvenance]()), noLog(zeroOf[DomainProofObservation]()), full(zeroOf[VerifiedAttributeSpec]()),
 		full(zeroOf[ProviderRegisterOauthRequest]()), noLog(zeroOf[CredentialOverlapPolicy]()), full(zeroOf[VerifiedAttribute]()), full(zeroOf[ProviderRegisterSamlRequest]()),
 		noLog(zeroOf[IssuedDomainProofSpec]()), noLog(zeroOf[ProviderCredentialsRotateRequest]()), noLog(zeroOf[DomainConfig]()), full(zeroOf[DirectoryDelta]()),
