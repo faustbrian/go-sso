@@ -29,20 +29,13 @@ jobs:
       - run: scripts/check.sh
         env:
           COVER_DIR: ${{ runner.temp }}/cover
-      # Statement coverage per module from check.sh's unit profiles, enforced
-      # against .coverage-floors with the named .coverage-exclusions. The
-      # postgres module has no floor: most of its code runs only in the
-      # postgres-integration shards, whose tests are not profiled here.
-      # shell: bash runs with -eo pipefail, so a covmerge failure fails the
-      # step through the tee; the explicit set keeps that if the shell changes.
-      - name: Coverage floors
-        shell: bash
-        env:
-          COVER_DIR: ${{ runner.temp }}/cover
-        run: |
-          set -o pipefail
-          (cd tools && GOWORK=off go build -o "$RUNNER_TEMP/covmerge" ./cmd/covmerge)
-          { echo "### Statement coverage"; "$RUNNER_TEMP/covmerge" -root . -floors .coverage-floors -exclusions .coverage-exclusions -enforce "$COVER_DIR"/*.out; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cover-unit
+          path: ${{ runner.temp }}/cover
+          if-no-files-found: ignore
+          retention-days: 14
       # tools/ is not a checked module, so the covmerge tests run here.
       - name: CI tool tests
         run: (cd tools && GOWORK=off go test ./cmd/covmerge)
@@ -122,7 +115,51 @@ jobs:
       - env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
+          COVER_DIR: ${{ runner.temp }}/cover
         run: scripts/postgres-integration-shard.sh "$SHARD" "$SHARDS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cover-postgres-integration-${{ matrix.shard }}
+          path: ${{ runner.temp }}/cover
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Statement coverage per module, merged from check.sh's unit profiles and
+  # every postgres-integration shard's profile, enforced against
+  # .coverage-floors with the named .coverage-exclusions. It waits for all
+  # of them, so code reached only through PostgreSQL counts, and an
+  # exclusion that integration covers is refused as stale.
+  coverage:
+    needs: [check, postgres-integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cover-*
+          path: ${{ runner.temp }}/cover
+          merge-multiple: true
+      # The expected count matches the shard matrix, so a lost profile fails
+      # here instead of lowering coverage. shell: bash runs with -eo
+      # pipefail, so a covmerge failure fails the step through the tee; the
+      # explicit set keeps that if the shell changes.
+      - name: Coverage floors
+        shell: bash
+        env:
+          COVER_DIR: ${{ runner.temp }}/cover
+        run: |
+          set -o pipefail
+          shards=("$COVER_DIR"/postgres-integration-*.out)
+          [[ -e "${shards[0]}" && ${#shards[@]} -eq 4 ]] || { echo "expected 4 postgres-integration profiles, found: ${shards[*]}" >&2; exit 1; }
+          (cd tools && GOWORK=off go build -o "$RUNNER_TEMP/covmerge" ./cmd/covmerge)
+          { echo "### Statement coverage"; "$RUNNER_TEMP/covmerge" -root . -floors .coverage-floors -exclusions .coverage-exclusions -enforce "$COVER_DIR"/*.out; } | tee -a "$GITHUB_STEP_SUMMARY"
 
   secrets:
     runs-on: ubuntu-24.04
@@ -215,7 +252,7 @@ jobs:
   required:
     name: Required
     if: always()
-    needs: [check, postgres-integration, secrets, api, dependency-review, codeql]
+    needs: [check, postgres-integration, coverage, secrets, api, dependency-review, codeql]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
