@@ -100,3 +100,13 @@ func FuzzChallengeDigest(f *testing.F) {
 		}
 	})
 }
+
+func TestDNSChallengePublishesNoHTTPSWellKnown(t *testing.T) {
+	r := testProofRequest()
+	if r.Method() != DomainProofDNS {
+		t.Fatal("the default proof request is not DNS")
+	}
+	if url, body := (DomainChallengeResult{request: r}).HTTPSWellKnown(); url != "" || body != "" {
+		t.Fatal("DNS issuance exposed an HTTPS publication", url, body)
+	}
+}

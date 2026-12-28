@@ -85,3 +85,6 @@ saml/response_xml.go:preflightSAMLXML@590804f5+2#83d9d603.4  text cannot exceed 
 saml/response_xml.go:preflightSAMLXML@590804f5+1#11bcc5af.6  the lexical guard refuses every <! directive first
 saml/sp_protocol_adapter.go:SPProtocolAdapter.Start@9a17818a+2#22bbaad5.3  a redirect that signed always carries a host
 saml/sp_signing_credential.go:parseSPSigningCredential@367d8bdb+2#cd4cdf1e.4  the shape check and ParsePKCS8PrivateKey already enforce two primes, the modulus bounds, an odd exponent of at least three and a valid key
+directory_sync.go:directorySuccessor@348ace13+2#60a6fe28.1  both batch constructors bound the outcome count, and an empty batch fails its commitment first
+directory_sync.go:directorySuccessor@348ace13+1#f7866a08.3  Completion.Validate refuses an outcome outside the known commit set before this switch
+provider_oauth_role_snapshot_registration.go:ProviderRegisterOauthRequest.ValidateConfigurationWithRoleSnapshot@92edf548+2#83d9d603.2  the policy's Spec fails only when snapshots are disabled, refused just before
