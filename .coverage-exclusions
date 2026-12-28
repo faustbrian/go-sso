@@ -4,9 +4,9 @@
 # entry fails the check job. An entry for a module with no profile in the run
 # is skipped with a note. List only dead defensive checks no test can reach,
 # never race guards reachable by chance.
-domain-verification/dns.go:243-244  idna.Lookup.ToASCII already enforces STD3 [a-z0-9-] labels before this byte check runs
-domain-verification/dns.go:254-255  EffectiveTLDPlusOne fails only for a bare suffix, an empty label or a trailing dot, all refused by the checks above it
-domain-verification/dns.go:292-293  the native issued request refuses a DNS claim whose TXT owner exceeds 254 octets, and Observe validates the request first
+domain-verification/dns.go:248-249  idna.Lookup.ToASCII already enforces STD3 [a-z0-9-] labels before this byte check runs
+domain-verification/dns.go:259-260  EffectiveTLDPlusOne fails only for a bare suffix, an empty label or a trailing dot, all refused by the checks above it
+domain-verification/dns.go:297-298  the native issued request refuses a DNS claim whose TXT owner exceeds 254 octets, and Observe validates the request first
 domain-verification/https.go:145-146  net/http dials only "tcp" to the fixed request URL's domain on port 443, and no proxy is consulted
 domain-verification/https.go:168-169  http.NewRequestWithContext with a fixed GET method, a canonical domain and a fixed path cannot fail
 domain-verification/https.go:179-180  TLS verification is never skipped, so a returned HTTPS response always carries verified chains

@@ -112,10 +112,13 @@ func (r *DNSResolver) lookup(ctx context.Context, owner string) (dnsObservation,
 	client := dns.Client{Net: "udp", UDPSize: r.maximumBytes, Timeout: r.timeout}
 	connection, e := client.DialContext(bounded, r.address)
 	if e != nil {
-		if ctx.Err() != nil {
-			return dnsObservation{}, ctx.Err()
+		// Read the deadline before the caller: a parent is cancelled before
+		// its children, so a cancellation seen in bounded is also seen in ctx.
+		deadline := lookupDeadline(bounded, e)
+		if err := ctx.Err(); err != nil {
+			return dnsObservation{}, err
 		}
-		if lookupDeadline(bounded, e) {
+		if deadline {
 			return dnsObservation{}, context.DeadlineExceeded
 		}
 		return dnsObservation{}, ErrUnavailable
@@ -133,10 +136,11 @@ func (r *DNSResolver) lookup(ctx context.Context, owner string) (dnsObservation,
 	}()
 	answer, _, e := client.ExchangeWithConnContext(bounded, query, connection)
 	if e != nil {
-		if ctx.Err() != nil {
-			return dnsObservation{}, ctx.Err()
+		deadline := lookupDeadline(bounded, e)
+		if err := ctx.Err(); err != nil {
+			return dnsObservation{}, err
 		}
-		if lookupDeadline(bounded, e) {
+		if deadline {
 			return dnsObservation{}, context.DeadlineExceeded
 		}
 		return dnsObservation{class: dnsMalformed}, ErrUnavailable
@@ -147,8 +151,9 @@ func (r *DNSResolver) lookup(ctx context.Context, owner string) (dnsObservation,
 // lookupDeadline reports a failure caused by the lookup's own deadline. The
 // socket's deadline and the lookup timer share one instant, so whichever
 // fires first, the outcome is the same: an expired timer, or a network
-// timeout the timer has not yet reported. With the caller's context live,
-// the timer can only have expired, never been cancelled.
+// timeout the timer has not yet reported. Callers check the caller's context
+// after this, so a bounded context cancelled through its parent is reported
+// as that cancellation.
 func lookupDeadline(bounded context.Context, cause error) bool {
 	var timeout net.Error
 	return bounded.Err() != nil || errors.As(cause, &timeout) && timeout.Timeout()
