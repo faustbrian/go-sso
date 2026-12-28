@@ -263,6 +263,9 @@ func (DirectoryRetainedRoleInventoryDriftRequest) Format(s fmt.State, _ rune) {
 func (DirectoryRetainedRoleInventoryDriftRequest) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryRetainedRoleInventoryDriftRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectoryRetainedRoleInventoryDriftEntry) Format(s fmt.State, _ rune) {
 	_, _ = fmt.Fprint(s, "sso.postgres.DirectoryRetainedRoleInventoryDriftEntry(redacted)")
@@ -271,11 +274,17 @@ func (DirectoryRetainedRoleInventoryDriftEntry) Format(s fmt.State, _ rune) {
 func (DirectoryRetainedRoleInventoryDriftEntry) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryRetainedRoleInventoryDriftEntry) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectoryRetainedRoleInventoryDrift) Format(s fmt.State, _ rune) {
 	_, _ = fmt.Fprint(s, "sso.postgres.DirectoryRetainedRoleInventoryDrift(redacted)")
 }
 
 func (DirectoryRetainedRoleInventoryDrift) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryRetainedRoleInventoryDrift) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }

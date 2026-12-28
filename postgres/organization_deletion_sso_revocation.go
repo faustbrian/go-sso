@@ -56,6 +56,12 @@ type SSOOrganizationDeletionRevocation struct {
 func (*SSOOrganizationDeletionRevocation) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte("sso.postgres.SSOOrganizationDeletionRevocation(redacted)"))
 }
+func (*SSOOrganizationDeletionRevocation) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*SSOOrganizationDeletionRevocation) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // NewSSOOrganizationDeletionRevocation validates the configuration without
 // I/O. Every endpoint must name an installed OAuth2 login profile.

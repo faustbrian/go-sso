@@ -87,6 +87,12 @@ type SSOOrganizationDeletionResult struct {
 func (*SSOOrganizationDeletion) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte("sso.postgres.SSOOrganizationDeletion(redacted)"))
 }
+func (*SSOOrganizationDeletion) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*SSOOrganizationDeletion) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // SSOOrganizationDeletion is the "sso" consumer of organization deletion. It
 // runs as the system, without an administrator: archive has already denied

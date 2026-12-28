@@ -39,7 +39,12 @@ func (ProviderLoginJITConfig) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("postgres.ProviderLoginJITConfig(redacted)"))
 }
 
-func (ProviderLoginJITConfig) MarshalJSON() ([]byte, error) { return nil, sso.ErrInvalidInput }
+func (ProviderLoginJITConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderLoginJITConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 type providerLoginJITPolicy struct {
 	StaticOIDCJITPolicy

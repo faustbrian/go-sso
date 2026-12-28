@@ -304,11 +304,20 @@ func (DirectoryRetainedMemberInventoryDrift) Format(s fmt.State, _ rune) {
 func (DirectoryRetainedMemberInventoryDriftRequest) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryRetainedMemberInventoryDriftRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectoryRetainedMemberInventoryDriftEntry) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryRetainedMemberInventoryDriftEntry) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectoryRetainedMemberInventoryDrift) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryRetainedMemberInventoryDrift) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }

@@ -38,6 +38,9 @@ func (ProviderOAuth2LoginJITConfig) Format(s fmt.State, _ rune) {
 func (ProviderOAuth2LoginJITConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderOAuth2LoginJITConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 type providerOAuth2JITPolicy struct {
 	StaticOAuth2JITPolicy

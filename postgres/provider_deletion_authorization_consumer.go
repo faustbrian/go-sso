@@ -36,6 +36,9 @@ func (ProviderDeletionAuthorizationAcknowledgementConfig) Format(state fmt.State
 func (ProviderDeletionAuthorizationAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderDeletionAuthorizationAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // WithProviderDeletionAuthorizationConsumerApplication enables only the
 // native authorization acknowledgement writer. First select the organization

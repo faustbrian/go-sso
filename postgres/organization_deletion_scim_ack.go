@@ -63,6 +63,12 @@ type OrganizationDeletionSCIMAcknowledgement struct {
 func (*OrganizationDeletionSCIMAcknowledgement) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte("sso.postgres.OrganizationDeletionSCIMAcknowledgement(redacted)"))
 }
+func (*OrganizationDeletionSCIMAcknowledgement) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*OrganizationDeletionSCIMAcknowledgement) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // NewOrganizationDeletionSCIMAcknowledgement validates the configuration
 // without I/O. Install OrganizationDeletionSCIMAcknowledgementMigrationSource

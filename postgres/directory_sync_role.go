@@ -162,12 +162,24 @@ func (DirectoryGroupRoleApplyRequest) Format(s fmt.State, _ rune) {
 func (DirectoryGroupRoleSyncConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryGroupRoleSyncConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 func (DirectorySyncGroupRolesConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectorySyncGroupRolesConfig) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 func (DirectoryGroupRoleSyncService) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryGroupRoleSyncService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 func (DirectoryGroupRoleApplyRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryGroupRoleApplyRequest) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }

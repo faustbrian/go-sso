@@ -29,6 +29,9 @@ func (DirectorySyncSCIMDeletionAcknowledgementConfig) Format(s fmt.State, _ rune
 func (DirectorySyncSCIMDeletionAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectorySyncSCIMDeletionAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // DirectorySyncSCIMDeletionAcknowledgement is an SSO-owned durable retirement
 // proof, not evidence that SCIM closed its connection or other consumers ran.

@@ -117,6 +117,8 @@ func newSSOAnonymization(pool *database.Pool, config SSOAnonymizationConfig, app
 func (*SSOAnonymization) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.postgres.SSOAnonymization(redacted)"))
 }
+func (*SSOAnonymization) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+func (*SSOAnonymization) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
 
 // Complete records the first and only "sso" acknowledgement for an exact
 // admitted generation. The applied variant erases the user's retained token

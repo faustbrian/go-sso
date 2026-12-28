@@ -65,6 +65,12 @@ type OrganizationDeletionDirectoryClose struct {
 func (*OrganizationDeletionDirectoryClose) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte("sso.postgres.OrganizationDeletionDirectoryClose(redacted)"))
 }
+func (*OrganizationDeletionDirectoryClose) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*OrganizationDeletionDirectoryClose) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // NewOrganizationDeletionDirectoryClose validates the configuration without
 // I/O.

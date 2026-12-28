@@ -408,9 +408,18 @@ func (DirectoryMixedApplyRequest) Format(s fmt.State, _ rune) {
 func (DirectorySyncMixedConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectorySyncMixedConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 func (DirectoryMixedSyncService) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryMixedSyncService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 func (DirectoryMixedApplyRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryMixedApplyRequest) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }

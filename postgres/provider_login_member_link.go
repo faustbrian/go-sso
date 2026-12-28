@@ -40,6 +40,7 @@ func (ProviderLinkConfig) Format(s fmt.State, _ rune) {
 
 // MarshalJSON rejects export of native authority configuration.
 func (ProviderLinkConfig) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+func (ProviderLinkConfig) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
 
 // ProviderLinkBrowser carries the authenticated local cookie and explicit
 // same-origin consent for link initiation. Browser origin/network/device come
@@ -59,6 +60,7 @@ func (ProviderLinkBrowser) Format(s fmt.State, _ rune) {
 
 // MarshalJSON rejects export of private browser inputs.
 func (ProviderLinkBrowser) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+func (ProviderLinkBrowser) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
 
 // NewProviderLoginServiceWithLink adds opt-in authenticated member linking
 // without changing the existing anonymous constructor or its durable intent.

@@ -25,6 +25,9 @@ func (ProviderDeletionAuditAcknowledgementConfig) Format(state fmt.State, _ rune
 func (ProviderDeletionAuditAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderDeletionAuditAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // WithProviderDeletionAuditAcknowledgement selects the exact retained audit
 // source and an independent keyring. Install audit/postgres's receipt history

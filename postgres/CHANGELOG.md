@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Every exported type that redacts Format now refuses both JSON and text
+  encodings with `ErrSensitiveSerialization`; 49 types gained a refusing
+  `MarshalText`, and nine of them a refusing `MarshalJSON` as well.
+  `ProviderLoginJITConfig.MarshalJSON` now returns
+  `ErrSensitiveSerialization` instead of `ErrInvalidInput`.
+
 - `ProviderSAMLLogoutStartResult` and `ProviderSAMLIDPLogoutResult`, which
   `ProviderSAMLLogoutService.Start` and `ProviderSAMLIDPLogoutService.HandleRequest`
   return directly, now redact Format and LogValue output and refuse JSON and

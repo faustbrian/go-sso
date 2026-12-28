@@ -31,6 +31,9 @@ func (ProviderDeletionSCIMAcknowledgementConfig) Format(state fmt.State, _ rune)
 func (ProviderDeletionSCIMAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderDeletionSCIMAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // WithProviderDeletionSCIMConsumerApplication selects bounded SCIM settlement
 // and signing on the existing retirement adapter. Install both phases of the

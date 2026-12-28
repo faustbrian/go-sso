@@ -39,6 +39,9 @@ func (StaticOAuth2RoleSnapshotMapping) Format(s fmt.State, _ rune) {
 func (StaticOAuth2RoleSnapshotMapping) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (StaticOAuth2RoleSnapshotMapping) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 type providerOAuth2RoleSnapshotMapping struct {
 	organizationID  organization.ID

@@ -33,6 +33,12 @@ type DirectorySyncSCIMDeletionGroupRequest struct {
 func (DirectorySyncSCIMDeletionGroupRequest) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.postgres.DirectorySyncSCIMDeletionGroupRequest(redacted)"))
 }
+func (DirectorySyncSCIMDeletionGroupRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectorySyncSCIMDeletionGroupRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // DirectorySyncSCIMDeletionGroupResult reports the canceled generation and
 // administrator's original committed reconciliation. It contains no original

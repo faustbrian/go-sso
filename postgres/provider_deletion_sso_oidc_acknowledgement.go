@@ -36,6 +36,9 @@ func (ProviderDeletionSSOAcknowledgementConfig) Format(state fmt.State, _ rune) 
 func (ProviderDeletionSSOAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderDeletionSSOAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // WithProviderDeletionSSOOIDCAcknowledgement selects only the never-enabled
 // OIDC SSO acknowledgement writer. Install both migration phases first. The

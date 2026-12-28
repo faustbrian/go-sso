@@ -270,6 +270,9 @@ func (DirectoryGroupInventoryDriftRequest) Format(s fmt.State, _ rune) {
 func (DirectoryGroupInventoryDriftRequest) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryGroupInventoryDriftRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectoryGroupInventoryDriftEntry) Format(s fmt.State, _ rune) {
 	_, _ = fmt.Fprint(s, "sso.postgres.DirectoryGroupInventoryDriftEntry(redacted)")
@@ -278,11 +281,17 @@ func (DirectoryGroupInventoryDriftEntry) Format(s fmt.State, _ rune) {
 func (DirectoryGroupInventoryDriftEntry) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryGroupInventoryDriftEntry) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectoryGroupInventoryDrift) Format(s fmt.State, _ rune) {
 	_, _ = fmt.Fprint(s, "sso.postgres.DirectoryGroupInventoryDrift(redacted)")
 }
 
 func (DirectoryGroupInventoryDrift) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryGroupInventoryDrift) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }

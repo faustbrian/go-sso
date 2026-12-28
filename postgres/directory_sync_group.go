@@ -178,6 +178,9 @@ func (DirectoryGroupSyncConfig) Format(s fmt.State, _ rune) {
 func (DirectoryGroupSyncConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryGroupSyncConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectorySyncGroupEdgesConfig) Format(s fmt.State, _ rune) {
 	_, _ = fmt.Fprint(s, "sso.postgres.DirectorySyncGroupEdgesConfig(redacted)")
@@ -190,8 +193,14 @@ func (DirectoryGroupSyncService) Format(s fmt.State, _ rune) {
 func (DirectorySyncGroupEdgesConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectorySyncGroupEdgesConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 func (DirectoryGroupSyncService) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryGroupSyncService) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 
@@ -212,6 +221,9 @@ func (DirectoryGroupApplyRequest) Format(s fmt.State, _ rune) {
 }
 
 func (DirectoryGroupApplyRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryGroupApplyRequest) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 

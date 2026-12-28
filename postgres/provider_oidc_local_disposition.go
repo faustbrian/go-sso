@@ -100,6 +100,12 @@ func requireOIDCLocalDispositionCascadeKey(ctx context.Context, q ssoDrainQuerye
 func (*ProviderOIDCLocalDispositionService) Format(w fmt.State, _ rune) {
 	_, _ = w.Write([]byte("postgres.ProviderOIDCLocalDispositionService(redacted)"))
 }
+func (*ProviderOIDCLocalDispositionService) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (*ProviderOIDCLocalDispositionService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // Erase requests one native command over the exact retained grant. A committed
 // native receipt proves only local disposition; ciphertext absence is never a

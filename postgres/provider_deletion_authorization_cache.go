@@ -36,6 +36,9 @@ func (ProviderDeletionAuthorizationCacheAcknowledgementConfig) Format(state fmt.
 func (ProviderDeletionAuthorizationCacheAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderDeletionAuthorizationCacheAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // WithProviderDeletionAuthorizationCacheApplication selects the authorization
 // cache consumer, using only the role projection configured on Organizations.

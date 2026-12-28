@@ -54,6 +54,12 @@ type DirectorySyncStartRequest struct {
 func (DirectorySyncStartRequest) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.postgres.DirectorySyncStartRequest(redacted)"))
 }
+func (DirectorySyncStartRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectorySyncStartRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // DirectorySyncGeneration is a safe status projection. The checkpoint is a
 // commitment, not a raw source cursor, and does not confer apply authority.

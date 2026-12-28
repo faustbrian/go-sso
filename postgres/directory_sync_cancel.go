@@ -29,6 +29,12 @@ type DirectorySyncCancelRequest struct {
 func (DirectorySyncCancelRequest) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.postgres.DirectorySyncCancelRequest(redacted)"))
 }
+func (DirectorySyncCancelRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectorySyncCancelRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // DirectorySyncCancelResult pairs the immutable cancellation Completion with
 // current, authorized Generation status. A subsequent settlement of an

@@ -35,6 +35,9 @@ func (ProviderDeletionOrganizationAcknowledgementConfig) Format(state fmt.State,
 func (ProviderDeletionOrganizationAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderDeletionOrganizationAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // WithProviderDeletionOrganizationConsumerApplication enables only the
 // organization acknowledgement writer. Install both organization retirement

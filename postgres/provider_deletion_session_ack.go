@@ -28,6 +28,9 @@ func (ProviderDeletionSessionAcknowledgementConfig) Format(state fmt.State, _ ru
 func (ProviderDeletionSessionAcknowledgementConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (ProviderDeletionSessionAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 
 // WithProviderDeletionSessionAcknowledgement opts into native acknowledgement
 // after the source manifest, settlement and session-owner migrations have

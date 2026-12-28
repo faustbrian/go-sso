@@ -201,12 +201,24 @@ func (DirectoryUserApplyRequest) Format(s fmt.State, _ rune) {
 func (DirectoryUserSyncConfig) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryUserSyncConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 func (DirectorySyncUsersConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectorySyncUsersConfig) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
 func (DirectoryUserSyncService) MarshalJSON() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
+func (DirectoryUserSyncService) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
 func (DirectoryUserApplyRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (DirectoryUserApplyRequest) MarshalText() ([]byte, error) {
 	return nil, sso.ErrSensitiveSerialization
 }
