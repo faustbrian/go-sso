@@ -34,6 +34,7 @@ func TestRunReportsEveryRule(t *testing.T) {
 	want := []string{
 		"allowlist entry " + fixture + ".Plain exempts nothing",
 		fixture + ".Aliased holds a redacted value at Leaf (" + fixture + "/inner.Secret) but does not redact Format",
+		fixture + ".Hidden holds a redacted value at leaf (" + fixture + "/inner.Secret) printed raw by fmt but does not redact Format",
 		fixture + ".Holder holds a redacted value at Items (" + fixture + "/inner.Secret) but does not redact Format",
 		fixture + ".Nested holds a redacted value at Wrapper.Leaf (" + fixture + "/inner.Secret) but does not redact Format",
 		fixture + ".NoEncoders redacts Format but has no MarshalJSON refusal",
@@ -41,9 +42,15 @@ func TestRunReportsEveryRule(t *testing.T) {
 		fixture + ".PointerEncoders.MarshalJSON has a pointer receiver, so a value still encodes its fields",
 		fixture + ".PointerEncoders.MarshalText has a pointer receiver, so a value still encodes its fields",
 		fixture + ".PointerFormat: a pointer-receiver Format is skipped when a value is printed",
+		fixture + ".ForeignSentinel.MarshalJSON does more than return nil, sso.ErrSensitiveSerialization",
+		fixture + ".RawService holds a redacted value at secret (" + fixture + "/inner.Secret) printed raw by fmt but does not redact Format",
 		fixture + ".Token redacts Format but has no MarshalJSON refusal",
 		fixture + ".Token redacts Format but has no MarshalText refusal",
+		fixture + ".Wrapped holds a redacted value at Value.secret (" + fixture + "/inner.Secret) printed raw by fmt but does not redact Format",
+		fixture + ".WrongBody.MarshalJSON does more than return nil, sso.ErrSensitiveSerialization",
+		fixture + ".WrongBody.MarshalText does more than return nil, sso.ErrSensitiveSerialization",
 	}
+	slices.Sort(want)
 	if !slices.Equal(findings, want) {
 		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(findings, "\n"), strings.Join(want, "\n"))
 	}
