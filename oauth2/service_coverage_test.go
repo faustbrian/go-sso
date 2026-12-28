@@ -315,6 +315,18 @@ func TestExchangeHonorsTheSecretBorrowerContract(t *testing.T) {
 	}
 }
 
+// The wire provider fixes its clock skew at one minute. A configured profile
+// with any other skew no longer matches the provider built from it, so the
+// completion is refused before any token request.
+func TestCompleteRefusesAProfileTheWireProviderRebuildsDifferently(t *testing.T) {
+	f := newAdapterFixture(t)
+	f.config.Profile.Profile.ClockSkew = 0
+	assertion, err := complete(t, f)
+	if !errors.Is(err, sso.ErrForbidden) || assertion.ProviderSubject != "" || f.posts.Load() != 0 || f.handoffs.Load() != 0 {
+		t.Fatal("a profile the wire provider rebuilds differently was exchanged", err)
+	}
+}
+
 // An exchange whose custody lapses before the handoff is unsettled.
 func TestCompleteRefusesAfterCustodyLapses(t *testing.T) {
 	f := newAdapterFixture(t)
@@ -446,6 +458,28 @@ func TestRoleSnapshotAgingOutBeforeTheHandoffIsUnsettled(t *testing.T) {
 	}
 	if assertion, err := completeWith(t, f, svc); !errors.Is(err, oauth2.ErrExchangeUnsettled) || assertion.ProviderSubject != "" || f.posts.Load() != 1 || f.handoffs.Load() != 0 {
 		t.Fatal("an aged-out role snapshot reached the token sink", err)
+	}
+}
+
+// The wire owner stamps the snapshot observation with the wall clock. A clock
+// that steps back below that stamp, though still inside the callback window,
+// makes the snapshot not yet valid at the handoff, which is unsettled.
+func TestRoleSnapshotRefusedAfterABackwardClockStep(t *testing.T) {
+	f := roleSnapshotFixture(t, 2*time.Second)
+	clock := &lapsingClock{at: fixtureNow(f), after: fixtureNow(f).Add(-500 * time.Millisecond)}
+	f.config.Clock = clock
+	original := f.config.Callback.UseSecrets
+	f.config.Callback.UseSecrets = func(ctx context.Context, use func([]byte, []byte) error) error {
+		err := original(ctx, use)
+		clock.lapse(0)
+		return err
+	}
+	svc, err := oauth2.NewWithRoleSnapshot(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assertion, err := completeWith(t, f, svc); !errors.Is(err, oauth2.ErrExchangeUnsettled) || assertion.ProviderSubject != "" || f.posts.Load() != 1 || f.handoffs.Load() != 0 {
+		t.Fatal("a snapshot observed after the handoff time reached the token sink", err)
 	}
 }
 
