@@ -33,10 +33,14 @@ jobs:
       # against .coverage-floors with the named .coverage-exclusions. The
       # postgres module has no floor: most of its code runs only in the
       # postgres-integration shards, whose tests are not profiled here.
+      # shell: bash runs with -eo pipefail, so a covmerge failure fails the
+      # step through the tee; the explicit set keeps that if the shell changes.
       - name: Coverage floors
+        shell: bash
         env:
           COVER_DIR: ${{ runner.temp }}/cover
         run: |
+          set -o pipefail
           (cd tools && GOWORK=off go build -o "$RUNNER_TEMP/covmerge" ./cmd/covmerge)
           { echo "### Statement coverage"; "$RUNNER_TEMP/covmerge" -root . -floors .coverage-floors -exclusions .coverage-exclusions -enforce "$COVER_DIR"/*.out; } | tee -a "$GITHUB_STEP_SUMMARY"
       # tools/ is not a checked module, so the covmerge tests run here.
