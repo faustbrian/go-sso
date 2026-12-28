@@ -15,6 +15,8 @@ import (
 // is hidden from fmt cannot reach a log or audit serializer another way. The
 // check reads the package source, so a new type cannot skip it.
 func TestRedactedTypesRefuseEveryEncoding(t *testing.T) {
+	// methods maps an exported type to its methods and whether each has a
+	// pointer receiver.
 	methods := map[string]map[string]bool{}
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -35,36 +37,39 @@ func TestRedactedTypesRefuseEveryEncoding(t *testing.T) {
 			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
 				continue
 			}
-			receiver := fn.Recv.List[0].Type
-			if star, ok := receiver.(*ast.StarExpr); ok {
-				receiver = star.X
-			}
-			ident, ok := receiver.(*ast.Ident)
-			if !ok || !ident.IsExported() {
+			typeName, pointer := receiverType(fn.Recv.List[0].Type)
+			if typeName == "" || !ast.IsExported(typeName) {
 				continue
 			}
 			method := fn.Name.Name
 			if method == "MarshalJSON" || method == "MarshalText" {
 				if !refusesSensitive(fn) {
-					t.Errorf("%s.%s does not only return nil, sso.ErrSensitiveSerialization", ident.Name, method)
+					t.Errorf("%s.%s does not only return nil, sso.ErrSensitiveSerialization", typeName, method)
 				}
 			}
-			if methods[ident.Name] == nil {
-				methods[ident.Name] = map[string]bool{}
+			if methods[typeName] == nil {
+				methods[typeName] = map[string]bool{}
 			}
-			methods[ident.Name][method] = true
+			methods[typeName][method] = pointer
 		}
 	}
 	var missing []string
 	checked := 0
 	for name, set := range methods {
-		if !set["Format"] {
+		formatPointer, redacted := set["Format"]
+		if !redacted {
 			continue
 		}
 		checked++
 		for _, method := range []string{"MarshalJSON", "MarshalText"} {
-			if !set[method] {
+			pointer, ok := set[method]
+			switch {
+			case !ok:
 				missing = append(missing, name+"."+method)
+			case pointer && !formatPointer:
+				// A value redacts Format but would encode its fields, since
+				// a pointer-receiver encoder is not in the value's method set.
+				missing = append(missing, name+"."+method+" (pointer receiver on a value-redacted type)")
 			}
 		}
 	}
@@ -75,6 +80,25 @@ func TestRedactedTypesRefuseEveryEncoding(t *testing.T) {
 	if checked < 100 {
 		t.Fatalf("found only %d redacted types; the source scan is broken", checked)
 	}
+}
+
+// receiverType returns the receiver's type name, looking through a pointer
+// and generic type parameters, and whether the receiver is a pointer.
+func receiverType(expr ast.Expr) (string, bool) {
+	pointer := false
+	if star, ok := expr.(*ast.StarExpr); ok {
+		pointer, expr = true, star.X
+	}
+	switch generic := expr.(type) {
+	case *ast.IndexExpr:
+		expr = generic.X
+	case *ast.IndexListExpr:
+		expr = generic.X
+	}
+	if ident, ok := expr.(*ast.Ident); ok {
+		return ident.Name, pointer
+	}
+	return "", false
 }
 
 func refusesSensitive(fn *ast.FuncDecl) bool {
