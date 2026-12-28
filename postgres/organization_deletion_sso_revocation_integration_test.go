@@ -275,3 +275,107 @@ func TestNativeSSOOrganizationDeletionSettleBindsFencePurpose(t *testing.T) {
 		}
 	}
 }
+
+// A grant from an earlier installation epoch can never be revoked: the
+// revocation authenticates only with the current enabled installation. After
+// the provider is disabled, updated or has its credential rotated, the
+// deletion erases that grant, deletes the credential and seals the unrevoked
+// grant limited instead of waiting forever.
+func TestNativeSSOOrganizationDeletionErasesStaleEpochGrant(t *testing.T) {
+	sql := func(statement string) func(*testing.T, ssoOrganizationDeletionRevocationJourney) {
+		return func(t *testing.T, j ssoOrganizationDeletionRevocationJourney) {
+			t.Helper()
+			if _, err := j.f.pool.Raw().Exec(j.f.ctx, statement, string(j.scope.TenantID), j.scope.OrganizationID); err != nil {
+				t.Fatal("move the provider past the grant's epoch", err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*testing.T, ssoOrganizationDeletionRevocationJourney)
+	}{
+		// The administrator disables the provider through its native command.
+		{"disabled", func(t *testing.T, j ssoOrganizationDeletionRevocationJourney) {
+			t.Helper()
+			provider := sso.ProviderID(j.x.start.profile.ProviderID)
+			var version uint64
+			if err := j.f.pool.Raw().QueryRow(j.f.ctx, `SELECT metadata_version::text::bigint FROM sso_providers.providers WHERE tenant_id=$1 AND provider_id=$2`,
+				string(j.scope.TenantID), string(provider)).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			disposition, err := sso.NewActiveTransactionDisposition(provider, version, sso.ActiveTransactionRevoke)
+			if err != nil {
+				t.Fatal(err)
+			}
+			disabled, err := j.x.start.providers.ProviderDisableOAuth2(j.f.ctx,
+				sso.ProviderDisableRequest{ProviderID: string(provider), ExpectedVersion: version, Reason: "Close the deleted organization's provider", ActiveTransactionDisposition: disposition})
+			if err != nil || !disabled.Disabled {
+				t.Fatal("disable the provider through its native command", err)
+			}
+		}},
+		{"updated", sql(`UPDATE sso_providers.providers SET metadata_version=metadata_version+1 WHERE tenant_id=$1 AND organization_id=$2`)},
+		{"rotated", sql(`UPDATE sso_providers.credentials SET generation=generation+1 WHERE tenant_id=$1 AND organization_id=$2`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newSSOOrganizationDeletionRevocationJourney(t, "restorable-vault-revoke", true)
+			tc.mutate(t, j)
+			revocation := j.revocation(t)
+			if grants, err := revocation.RevocableGrants(j.f.ctx, j.scope); err != nil || len(grants) != 0 {
+				t.Fatal("a stale-epoch grant was listed for revocation", grants, err)
+			}
+			got := settleSSOOrganizationDeletion(t, j.f, ssoOrganizationDeletionService(t, j.f, j.endpoint), j.scope)
+			record := got.Acknowledgement.Record()
+			if len(got.Pending) != 0 || record.Status != identity.LifecycleAcknowledgementLimited ||
+				record.LimitationCode != identity.LifecycleLimitationExternalOperationUnsupported {
+				t.Fatal("a stale-epoch grant was not erased and sealed limited", got.Pending, record.Status)
+			}
+			if _, retained, credentials := j.custody(t); retained != 0 || credentials != 0 || j.x.revokes.Load() != 0 {
+				t.Fatal("a stale-epoch grant left custody or reached the provider", retained, credentials, j.x.revokes.Load())
+			}
+		})
+	}
+}
+
+// With no provider opted into revocation, skipping the installation join
+// keeps no grant, exactly as the join over an empty provider list does, for
+// every token set, including a current-epoch OAuth2 grant.
+func TestNativeSSOOrganizationDeletionKeptSkipMatchesJoin(t *testing.T) {
+	j := newSSOOrganizationDeletionRevocationJourney(t, "restorable-vault-revoke", true)
+	count := func(skip bool, providers []string) (n int) {
+		t.Helper()
+		if err := j.f.pool.Raw().QueryRow(j.f.ctx, `SELECT count(*) FROM sso_providers.provider_login_token_sets v
+ WHERE v.tenant_id=$2 AND `+ssopg.KeptSQLForTest("v", "$1", skip), providers, string(j.scope.TenantID)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if skipped, joined := count(true, []string{}), count(false, []string{}); skipped != 0 || joined != 0 {
+		t.Fatal("the skip and the join disagree for a graph without revocable providers", skipped, joined)
+	}
+	// The join is not vacuous: the same grant is kept once its provider is listed.
+	if kept := count(false, []string{string(j.x.start.profile.ProviderID)}); kept != 1 {
+		t.Fatal("the join did not keep the current-epoch grant of a listed provider", kept)
+	}
+}
+
+// The size bounds in the shared installation epoch are also table checks, so
+// a grant cannot sit at an installation that violates only a size bound:
+// such an installation cannot be written, and no grant is ever kept for an
+// installation the revocation would refuse.
+func TestNativeSSOOrganizationDeletionEpochSizeBoundsAreTableEnforced(t *testing.T) {
+	j := newSSOOrganizationDeletionRevocationJourney(t, "restorable-vault-revoke", true)
+	for name, statement := range map[string]string{
+		"configuration envelope": `UPDATE sso_providers.providers SET configuration_envelope=decode(repeat('00',65537),'hex') WHERE tenant_id=$1 AND organization_id=$2`,
+		"credential envelope":    `UPDATE sso_providers.credentials SET envelope=decode(repeat('00',32769),'hex') WHERE tenant_id=$1 AND organization_id=$2`,
+		"credential context":     `UPDATE sso_providers.credentials SET credential_context=decode(repeat('00',4097),'hex') WHERE tenant_id=$1 AND organization_id=$2`,
+	} {
+		_, err := j.f.pool.Raw().Exec(j.f.ctx, statement, string(j.scope.TenantID), j.scope.OrganizationID)
+		var violation *pgconn.PgError
+		if !errors.As(err, &violation) || violation.Code != "23514" {
+			t.Fatal("an installation violating only its", name, "bound was written", err)
+		}
+	}
+	if grants, err := j.revocation(t).RevocableGrants(j.f.ctx, j.scope); err != nil || len(grants) != 1 {
+		t.Fatal("the current-epoch grant is no longer kept after the refused writes", grants, err)
+	}
+}

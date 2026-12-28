@@ -14,19 +14,28 @@ import (
 	"github.com/faustbrian/go-sso"
 )
 
-const providerGrantRevocationCurrentSQL = ` AND p.protocol='oauth2' AND p.enabled AND p.pending_domains=1
- AND p.metadata_version=$4::numeric AND p.enablement_credential_generation=$5::numeric
- AND c.generation=$5::numeric AND COALESCE(p.metadata_mapping_version,p.mapping_version)=$6::numeric
- AND c.provider_version BETWEEN 2 AND $4::numeric AND p.issuer_digest=$7
+// providerGrantRevocationEpochConditions is the one definition of the
+// installation a revocation authenticates with, bound to the grant's provider
+// version, credential generation, mapping version and issuer digest. The
+// revocation's own epoch check and the organization deletion's
+// kept-for-revocation predicate both use it, so they cannot drift.
+func providerGrantRevocationEpochConditions(version, credential, mapping, issuerDigest string) string {
+	return ` AND p.protocol='oauth2' AND p.enabled AND p.pending_domains=1
+ AND p.metadata_version=` + version + ` AND p.enablement_credential_generation=` + credential + `
+ AND c.generation=` + credential + ` AND COALESCE(p.metadata_mapping_version,p.mapping_version)=` + mapping + `
+ AND c.provider_version BETWEEN 2 AND ` + version + ` AND p.issuer_digest=` + issuerDigest + `
  AND octet_length(COALESCE(p.metadata_configuration_envelope,p.configuration_envelope)) BETWEEN 1 AND 65536
  AND octet_length(c.envelope) BETWEEN 1 AND 32768 AND octet_length(c.credential_context) BETWEEN 1 AND 4096`
+}
 
-const providerGrantRevocationMaterialSQL = providerEnablePredecessorSQL + providerGrantRevocationCurrentSQL
+var providerGrantRevocationCurrentSQL = providerGrantRevocationEpochConditions("$4::numeric", "$5::numeric", "$6::numeric", "$7")
+
+var providerGrantRevocationMaterialSQL = providerEnablePredecessorSQL + providerGrantRevocationCurrentSQL
 
 // The final coordinator must require this exact row even if the grant has
 // already disappeared. Lock both registry owners until commit without changing
 // either; the connection role therefore needs row-locking privileges on both.
-const providerGrantRevocationEpochSQL = `SELECT true
+var providerGrantRevocationEpochSQL = `SELECT true
  FROM sso_providers.providers p JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id)
  WHERE p.tenant_id=$1 AND p.organization_id=$2 AND p.provider_id=$3` + providerGrantRevocationCurrentSQL + ` FOR UPDATE OF p,c`
 

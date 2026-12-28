@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	identity "github.com/faustbrian/go-identity"
@@ -66,5 +67,30 @@ func TestStoreErrorKeepsNilAndMapsFailures(t *testing.T) {
 	}
 	if err := storeError(context.Background(), errors.New("driver")); !errors.Is(err, sso.ErrUnavailable) {
 		t.Fatal("a driver failure was not unavailable", err)
+	}
+}
+
+// The kept-for-revocation predicate admits exactly the installations the
+// revocation authenticates with: every condition of the revocation's own
+// current-epoch check appears in it, bound to the grant's columns, so a kept
+// grant is never refused by RevokeGrant's epoch check.
+func TestSSOOrganizationDeletionKeptMatchesRevocationEpoch(t *testing.T) {
+	kept := strings.Join(strings.Fields(ssoOrganizationDeletionKeptSQL("v", "$3")), " ")
+	bound := strings.NewReplacer("$4::numeric", "v.provider_version", "$5::numeric", "v.credential_generation",
+		"$6::numeric", "v.mapping_version", "$7", "sha256(convert_to(v.issuer,'UTF8'))").Replace(providerGrantRevocationCurrentSQL)
+	pieces := strings.Split(strings.Join(strings.Fields(bound), " "), " AND ")
+	for i := 0; i < len(pieces); i++ {
+		condition := strings.TrimSpace(pieces[i])
+		// A BETWEEN's own AND joins its bounds back into one condition.
+		if strings.Contains(condition, " BETWEEN ") && i+1 < len(pieces) {
+			i++
+			condition += " AND " + strings.TrimSpace(pieces[i])
+		}
+		if condition == "" {
+			continue
+		}
+		if !strings.Contains(kept, condition) {
+			t.Fatal("the kept predicate lacks the revocation epoch condition", condition)
+		}
 	}
 }

@@ -164,13 +164,7 @@ func TestNativeSSOOrganizationDeletionErasesAndAcknowledges(t *testing.T) {
 	}
 
 	scope := ssoOrganizationDeletionScope(t, tenant, organization)
-	provider := string(x.started.ProviderID)
-	revocable := ssoOrganizationDeletionService(t, f, ssopg.ProviderGrantRevocationEndpoint{
-		OrganizationID: x.start.enable.proof.OrganizationID, ProviderID: sso.ProviderID(provider), URL: "https://idp.invalid/revoke"})
-	// Revocation sends only OAuth2 grants; an OIDC token set at a provider
-	// opted into revocation can never be revoked, so it is erased at once
-	// instead of keeping the deletion pending forever.
-	service := revocable
+	service := ssoOrganizationDeletionService(t, f)
 	settled := settleSSOOrganizationDeletion(t, f, service, scope)
 	cascade, err := base64.RawURLEncoding.Strict().DecodeString(string(scope.CascadeID))
 	if err != nil {
@@ -361,29 +355,32 @@ func TestNativeSSOOrganizationDeletionErasesDomainChallengeCapabilities(t *testi
 	}
 }
 
-// A provider opted into revocation keeps its credential only while it has a
-// retained token set to revoke; with none left, the credential is deleted
-// and no remote revocation is pending.
-func TestNativeSSOOrganizationDeletionDeletesRevocableCredentialWithoutTokens(t *testing.T) {
+// Revocation authenticates through the OAuth2 provider installation, so a
+// graph without it cannot opt a provider into revocation: readiness plans the
+// kept-for-revocation join against the migrated schema and refuses at
+// startup, instead of failing every Settle.
+func TestNativeSSOOrganizationDeletionReadinessRefusesRevocationWithoutOAuth2(t *testing.T) {
 	x := newNativeCallbackJourneyFixture(t, "linked-member")
 	f := x.start.enable.f
 	installSSOOrganizationDeletionHistory(t, f)
 	installSSOOrganizationDeletionGrantLifecycle(t, f)
-	tenant, organization := x.start.config.TenantID, string(x.start.enable.proof.OrganizationID)
-	var sets, credentials int
-	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT (SELECT count(*) FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2),
- (SELECT count(*) FROM sso_providers.credentials WHERE tenant_id=$1 AND organization_id=$2)`, string(tenant), organization).Scan(&sets, &credentials); err != nil ||
-		sets != 0 || credentials == 0 {
-		t.Fatal("the fixture must hold a credential and no token set", err, sets, credentials)
+	custody, err := ssopg.ProviderDeletionSSOCustodyFromCatalogForTest(f.ctx, f.pool)
+	if err != nil {
+		t.Fatal(err)
 	}
-	revocable := ssoOrganizationDeletionService(t, f, ssopg.ProviderGrantRevocationEndpoint{
-		OrganizationID: x.start.enable.proof.OrganizationID, ProviderID: sso.ProviderID(x.started.ProviderID), URL: "https://idp.invalid/revoke"})
-	got := settleSSOOrganizationDeletion(t, f, revocable, ssoOrganizationDeletionScope(t, tenant, organization))
-	if slices.Contains(got.Pending, ssopg.SSOOrganizationDeletionPendingRemoteRevocation) {
-		t.Fatal("a provider with no retained token set left remote revocation pending", got.Pending)
+	key, err := identity.NewLifecycleAcknowledgementEvidenceKey(9, [32]byte{0x6d})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*) FROM sso_providers.credentials WHERE tenant_id=$1 AND organization_id=$2`, string(tenant), organization).Scan(&credentials); err != nil || credentials != 0 {
-		t.Fatal("a revocable provider with nothing to revoke kept its credential", err)
+	s, err := ssopg.NewSSOOrganizationDeletion(ssopg.SSOOrganizationDeletionConfig{Custody: custody, ProviderCredentials: true, Schema: "sso_providers",
+		RevocableProviders: []ssopg.ProviderGrantRevocationEndpoint{{OrganizationID: x.start.enable.proof.OrganizationID,
+			ProviderID: sso.ProviderID(x.started.ProviderID), URL: "https://idp.invalid/revoke"}},
+		CurrentKeyVersion: 9, RetainedKeys: map[uint32]identity.LifecycleAcknowledgementEvidenceKey{9: key}, MaximumDuration: 4 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckReadiness(f.ctx, f.pool.Raw()); !errors.Is(err, sso.ErrUnavailable) {
+		t.Fatal("readiness accepted revocation in a graph without the OAuth2 provider installation", err)
 	}
 }
 

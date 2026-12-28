@@ -81,9 +81,8 @@ func NewSSOOrganizationDeletionRevocation(login *ProviderOAuth2LoginCompletionSe
 
 // ssoOrganizationDeletionRevocableGrantsSQL lists the deletion's retained
 // grants at providers opted into revocation that have no attempt yet.
-const ssoOrganizationDeletionRevocableGrantsSQL = `SELECT v.callback_command_id FROM sso_providers.provider_login_token_sets v
- WHERE v.tenant_id=$1 AND v.organization_id=$2 AND v.token_ciphertext IS NOT NULL AND v.provider_id=ANY($3::text[])
- AND v.origin_operation='identity.sso.oauth-callback'
+var ssoOrganizationDeletionRevocableGrantsSQL = `SELECT v.callback_command_id FROM sso_providers.provider_login_token_sets v
+ WHERE v.tenant_id=$1 AND v.organization_id=$2 AND v.token_ciphertext IS NOT NULL AND ` + ssoOrganizationDeletionKeptSQL("v", "$3") + `
  AND NOT EXISTS(SELECT 1 FROM sso_providers.provider_grant_revocation_receipts r
   WHERE r.tenant_id=v.tenant_id AND r.callback_command_id=decode(translate(v.callback_command_id,'-_','+/')||'==','base64')
   AND r.token_version=v.token_version)

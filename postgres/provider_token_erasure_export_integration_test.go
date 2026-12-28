@@ -43,3 +43,13 @@ func (s *SSOOrganizationDeletionRevocation) RefuseSendForTest(sent *int) {
 // SettleProviderGrantRevocationSQLForTest exposes the settlement statement so
 // a row can prove its fence binding on attempt purpose and attempt.
 const SettleProviderGrantRevocationSQLForTest = settleProviderGrantRevocationSQL
+
+// KeptSQLForTest returns the kept-for-revocation predicate for a token set
+// table: the join, or the skip used when no provider is opted into
+// revocation.
+func KeptSQLForTest(table, providers string, skip bool) string {
+	if skip {
+		return (&SSOOrganizationDeletion{}).keptSQL(table, providers)
+	}
+	return ssoOrganizationDeletionKeptSQL(table, providers)
+}

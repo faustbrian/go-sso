@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `SSOOrganizationDeletion` keeps a grant for revocation only while it was
+  issued under its provider's current enabled installation and credential;
+  a grant from an earlier epoch, after the provider was disabled, updated
+  or had its credential rotated, can never be revoked and is erased at once
+  and sealed limited instead of keeping the deletion pending forever. An
+  unacknowledged revocation is classified from its receipt. With providers
+  opted into revocation, readiness now plans that check against the
+  migrated schema and refuses a graph without the OAuth2 provider
+  installation.
 - Add `OrganizationDeletionSCIMAcknowledgement`, which produces SSO's signed
   retirement proof for a deleted organization's SCIM connection deletion as
   the organization deletion service actor, authorized for

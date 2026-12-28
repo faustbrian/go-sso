@@ -211,6 +211,14 @@ func (s *SSOOrganizationDeletion) verify(ctx context.Context, q ssoDrainQueryer)
 		return found, sso.ErrUnavailable
 	}
 	if len(s.revocable) > 0 {
+		// Plan the kept-for-revocation join against the migrated schema, so
+		// a deployment missing a column it reads, such as the provider
+		// protocol OAuth2 adds, fails here rather than in Settle.
+		var compiled bool
+		if err := q.scanRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v WHERE false AND `+
+			ssoOrganizationDeletionKeptSQL("v", "$1")+`)`, []any{[]string{}}, &compiled); err != nil || !compiled {
+			return found, sso.ErrUnavailable
+		}
 		var widened bool
 		if err := q.scanRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint
  WHERE conrelid=pg_catalog.to_regclass('sso_providers.provider_grant_revocation_receipts')
@@ -313,9 +321,9 @@ func (s *SSOOrganizationDeletion) erase(ctx context.Context, tx pgx.Tx, scope SS
 	keepForRevocation, credentialArgs := "", []any{tenant, org}
 	if c.TokenVault {
 		credentialArgs = append(credentialArgs, s.revocableIn(org))
-		keepForRevocation = ` AND NOT (k.provider_id=ANY($3::text[]) AND EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v
+		keepForRevocation = ` AND NOT EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v
  WHERE v.tenant_id=k.tenant_id AND v.organization_id=k.organization_id AND v.provider_id=k.provider_id AND v.token_ciphertext IS NOT NULL
- AND v.origin_operation='identity.sso.oauth-callback'))`
+ AND ` + s.keptSQL("v", "$3") + `)`
 	}
 	statements := []struct {
 		on   bool
@@ -326,7 +334,7 @@ func (s *SSOOrganizationDeletion) erase(ctx context.Context, tx pgx.Tx, scope SS
  SET local_disposition='erased',erasure_ciphertext_digest=sha256(token_ciphertext),token_ciphertext=NULL,
  erasure_reason='organization-deleted',erasure_source=$3,erasure_at=clock_timestamp()
  WHERE tenant_id=$1 AND organization_id=$2 AND local_disposition='retained'
- AND (NOT (provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback')` + attempted + `)`,
+ AND (NOT ` + s.keptSQL("provider_login_token_sets", "$4") + attempted + `)`,
 			[]any{tenant, org, source, s.revocableIn(org)}},
 		// A provider opted into revocation keeps its credential while it has
 		// a retained token set: revocation authenticates with it.
@@ -371,20 +379,51 @@ func (s *SSOOrganizationDeletion) erase(ctx context.Context, tx pgx.Tx, scope SS
 	return nil
 }
 
-// ssoOrganizationDeletionGrantsSQL reports whether a token set at a provider
-// opted into revocation is still retained, which this consumer must leave
-// for revocation; whether this deletion erased a token set at a provider
-// without revocation; and whether it erased one whose revocation attempt
-// settled without acknowledgement.
-const ssoOrganizationDeletionGrantsSQL = `SELECT
- EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2
-  AND token_ciphertext IS NOT NULL AND provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback'),
- EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2
-  AND local_disposition='erased' AND erasure_reason='organization-deleted' AND erasure_source=$3
-  AND NOT (provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback')),
- EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets WHERE tenant_id=$1 AND organization_id=$2
-  AND local_disposition='erased' AND erasure_reason='organization-deleted' AND erasure_source=$3
-  AND provider_id=ANY($4::text[]) AND origin_operation='identity.sso.oauth-callback')`
+// keptSQL is ssoOrganizationDeletionKeptSQL when the host opted providers
+// into revocation, which composes OAuth2, and false otherwise: no grant is
+// kept, and a graph without OAuth2 is never asked for its columns.
+func (s *SSOOrganizationDeletion) keptSQL(table, providers string) string {
+	if len(s.revocable) == 0 {
+		return "(false AND cardinality(" + providers + "::text[])=0)"
+	}
+	return ssoOrganizationDeletionKeptSQL(table, providers)
+}
+
+// ssoOrganizationDeletionKeptSQL is the predicate for a token set, named by
+// table, that the deletion keeps for revocation: an OAuth2 grant at a
+// provider listed in the text[] parameter, issued under the provider's
+// current enabled installation and credential, the only epoch revocation can
+// authenticate with. A grant from an earlier epoch can never be revoked, so
+// it is erased like any other.
+func ssoOrganizationDeletionKeptSQL(table, providers string) string {
+	return `(` + table + `.provider_id=ANY(` + providers + `::text[]) AND ` + table + `.origin_operation='identity.sso.oauth-callback'
+ AND EXISTS(SELECT 1 FROM sso_providers.providers p JOIN sso_providers.credentials c USING(tenant_id,organization_id,provider_id)
+  WHERE p.tenant_id=` + table + `.tenant_id AND p.organization_id=` + table + `.organization_id AND p.provider_id=` + table + `.provider_id` +
+		providerGrantRevocationEpochConditions(table+".provider_version", table+".credential_generation", table+".mapping_version",
+			"sha256(convert_to("+table+".issuer,'UTF8'))") + `))`
+}
+
+// ssoOrganizationDeletionGrantsSQL reports whether a grant is still kept
+// for revocation, and whether this deletion erased a token set whose
+// revocation attempt settled without acknowledgement ($5, when receipts are
+// composed) or one it never attempted. The classification reads the
+// receipts, not the live installation, which the same settlement may
+// already have removed.
+func ssoOrganizationDeletionGrantsSQL(receipts bool, kept string) string {
+	attempted := `false`
+	if receipts {
+		attempted = `EXISTS(SELECT 1 FROM sso_providers.provider_grant_revocation_receipts r WHERE r.tenant_id=v.tenant_id
+  AND r.callback_command_id=decode(translate(v.callback_command_id,'-_','+/')||'==','base64')
+  AND r.token_version=v.token_version AND r.attempt_purpose='identity.sso.organization-deletion.revoke-grant')`
+	}
+	return `SELECT
+ EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v WHERE v.tenant_id=$1 AND v.organization_id=$2
+  AND v.token_ciphertext IS NOT NULL AND ` + kept + `),
+ EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v WHERE v.tenant_id=$1 AND v.organization_id=$2
+  AND v.local_disposition='erased' AND v.erasure_reason='organization-deleted' AND v.erasure_source=$3 AND NOT ` + attempted + `),
+ EXISTS(SELECT 1 FROM sso_providers.provider_login_token_sets v WHERE v.tenant_id=$1 AND v.organization_id=$2
+  AND v.local_disposition='erased' AND v.erasure_reason='organization-deleted' AND v.erasure_source=$3 AND ` + attempted + `)`
+}
 
 // ssoOrganizationDeletionGrantOutcome is what the erased remote grants leave
 // for the acknowledgement.
@@ -425,7 +464,7 @@ func (s *SSOOrganizationDeletion) remaining(ctx context.Context, tx pgx.Tx, scop
 		return pending, ssoOrganizationDeletionGrantsSettled, nil
 	}
 	var revocable, unsupported, unknown bool
-	if err := tx.QueryRow(ctx, ssoOrganizationDeletionGrantsSQL, tenant, org, source, s.revocableIn(org)).Scan(&revocable, &unsupported, &unknown); err != nil {
+	if err := tx.QueryRow(ctx, ssoOrganizationDeletionGrantsSQL(c.GrantRevocationReceipts, s.keptSQL("v", "$4")), tenant, org, source, s.revocableIn(org)).Scan(&revocable, &unsupported, &unknown); err != nil {
 		return nil, 0, err
 	}
 	if revocable {
