@@ -66,6 +66,16 @@ func (ProviderSAMLLogoutRedirectResult) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLLogoutRedirectResult(redacted)"))
 }
 
+// MarshalJSON refuses implicit serialization of the exported identifiers.
+func (ProviderSAMLLogoutRedirectResult) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
+// MarshalText refuses implicit serialization of the exported identifiers.
+func (ProviderSAMLLogoutRedirectResult) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 type samlLogoutSelectedProfile struct {
 	config ProviderSAMLLogoutRedirectProfile
 	wire   saml.LogoutRedirectProfile

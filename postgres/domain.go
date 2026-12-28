@@ -61,10 +61,12 @@ func NewHTTPSStore(pool *database.Pool, c Config) (*Store, error) {
 	store.https = true
 	return store, nil
 }
-func (Store) Format(s fmt.State, _ rune)   { _, _ = s.Write([]byte("sso.postgres.Store(redacted)")) }
-func (Store) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
-func (Store) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
-func (Config) Format(s fmt.State, _ rune)  { _, _ = s.Write([]byte("sso.postgres.Config(redacted)")) }
+func (Store) Format(s fmt.State, _ rune)    { _, _ = s.Write([]byte("sso.postgres.Store(redacted)")) }
+func (Store) MarshalJSON() ([]byte, error)  { return nil, sso.ErrSensitiveSerialization }
+func (Store) MarshalText() ([]byte, error)  { return nil, sso.ErrSensitiveSerialization }
+func (Config) Format(s fmt.State, _ rune)   { _, _ = s.Write([]byte("sso.postgres.Config(redacted)")) }
+func (Config) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+func (Config) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
 
 // storeError maps a storage failure to a public sentinel. A nil err is no
 // failure and stays nil; a failed write without a driver error returns

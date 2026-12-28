@@ -32,6 +32,16 @@ func (ProviderOIDCLocalDispositionRequest) Format(w fmt.State, _ rune) {
 	_, _ = w.Write([]byte("postgres.ProviderOIDCLocalDispositionRequest(redacted)"))
 }
 
+// MarshalJSON refuses implicit serialization of the exported identifiers.
+func (ProviderOIDCLocalDispositionRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
+// MarshalText refuses implicit serialization of the exported identifiers.
+func (ProviderOIDCLocalDispositionRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // ProviderOIDCLocalDispositionService selects only local token-ciphertext
 // erasure for the first previously enabled static OIDC generation. It borrows
 // the original same-primary login owner and provider administration policy.

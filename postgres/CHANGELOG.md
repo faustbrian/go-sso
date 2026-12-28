@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `ProviderSAMLLogoutRedirectResult`, `ProviderSAMLIDPLogoutRelayResult`,
+  `Config`, `ProviderOIDCLocalDispositionRequest` and
+  `DirectorySyncSCIMDeletionDirectoryWork` now refuse JSON and text
+  encodings with `ErrSensitiveSerialization`, as their redacted Format
+  already implied. The SAML logout results previously wrote out the
+  revoked session IDs and the command binding, and the others their key
+  reference or command IDs.
+
 - Add `OrganizationDeletionDirectoryClose`, which closes a deleted
   organization's open directory sync generation as the organization
   deletion service actor, authorized for

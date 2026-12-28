@@ -101,6 +101,16 @@ func (ProviderSAMLIDPLogoutRelayResult) LogValue() slog.Value {
 	return slog.StringValue("sso.postgres.ProviderSAMLIDPLogoutRelayResult(redacted)")
 }
 
+// MarshalJSON refuses implicit serialization of the exported identifiers.
+func (ProviderSAMLIDPLogoutRelayResult) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
+// MarshalText refuses implicit serialization of the exported identifiers.
+func (ProviderSAMLIDPLogoutRelayResult) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 type samlIDPLogoutProvider struct {
 	config ProviderSAMLIDPLogoutProfile
 	wire   saml.LogoutPOSTResponseProfile

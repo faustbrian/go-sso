@@ -28,6 +28,16 @@ func (DirectorySyncSCIMDeletionDirectoryWork) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("sso.postgres.DirectorySyncSCIMDeletionDirectoryWork(redacted)"))
 }
 
+// MarshalJSON refuses implicit serialization of the exported identifiers.
+func (DirectorySyncSCIMDeletionDirectoryWork) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
+// MarshalText refuses implicit serialization of the exported identifiers.
+func (DirectorySyncSCIMDeletionDirectoryWork) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // ObserveSCIMDeletionDirectoryWork reads current open work across every stored
 // generation and mapping version of the selected tenant/organization/provider/
 // connection. Select the exact trusted source with WithManagedSCIMSource. The
