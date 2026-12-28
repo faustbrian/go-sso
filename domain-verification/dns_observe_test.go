@@ -36,7 +36,7 @@ func observeRequest(t *testing.T, method sso.DomainProofMethod) sso.DomainProofR
 // observeServer answers every TXT query with reply; a nil reply never answers.
 func observeServer(t *testing.T, reply func(*dns.Msg) *dns.Msg) string {
 	t.Helper()
-	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	packet, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}

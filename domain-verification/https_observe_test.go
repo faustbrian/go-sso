@@ -300,7 +300,9 @@ func TestHTTPSFetchFailureMapping(t *testing.T) {
 				return
 			}
 			_, _ = buffer.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 74\r\n\r\ngolib-sso=")
-			_ = buffer.Flush()
+			if err := buffer.Flush(); err != nil {
+				t.Error(err)
+			}
 			_ = conn.Close()
 		})
 		class, err := fetch(t, f.config)

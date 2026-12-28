@@ -151,7 +151,7 @@ func dnsEngineWith(t *testing.T, address string, now func() time.Time, ttl time.
 // junkServer answers every datagram with bytes that are not a DNS message.
 func junkServer(t *testing.T) string {
 	t.Helper()
-	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	packet, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
