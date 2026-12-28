@@ -11,12 +11,18 @@
 // module keyed by the module's directory relative to -root ("." for the
 // root), and exits 1 when -enforce is set and a module falls below it.
 //
-// -exclusions names a file of "dir/file.go:start-end  reason" lines, paths
-// relative to -root. Every profile block lying wholly within an entry's
-// lines is dropped before coverage is computed. An entry without a reason, an
+// -exclusions names a file of anchored "dir/file.go:Func@function+L#block[.N]
+// reason" lines, paths relative to -root; line-numbered entries are refused.
+// An anchor names its lines by the code they hold (see anchor.go), so moving
+// code does not stale it, and any edit to the enclosing function fails it as
+// drifted so its reason is confirmed again. -print-anchors prints the anchor
+// for each dir/file.go:start-end argument, and -check-anchors resolves every
+// entry against the source without profiles. Every profile block lying wholly
+// within an entry's lines is dropped before coverage is computed. An entry without a reason, an
 // entry that matches no block (stale), a block that only partly overlaps an
 // entry, a covered block inside an entry, or a block matched by two entries
-// fails the run with -enforce and is reported as a warning without it, so
+// fails the run with -enforce or -enforce-exclusions and is reported as a
+// warning without them, so
 // the list cannot silently drift from the code it names. An entry whose
 // module has no block in any input profile is skipped with a note instead of
 // being called stale, so a run over some modules' profiles does not judge
@@ -47,15 +53,39 @@ func main() {
 	floors := flag.String("floors", "", "file of module-directory = percent floors")
 	out := flag.String("out", "", "directory receiving one merged profile per module")
 	enforce := flag.Bool("enforce", false, "exit 1 when a module falls below its floor")
-	exclusions := flag.String("exclusions", "", "file of dir/file.go:start-end reason lines to drop")
+	exclusions := flag.String("exclusions", "", "file of dir/file.go:Func@function+L#block reason lines to drop")
+	enforceExclusions := flag.Bool("enforce-exclusions", false, "exit 1 on a drifted, stale, partial, covered or duplicate exclusion, while floors stay report-only")
+	checkAnchors := flag.Bool("check-anchors", false, "resolve every entry of the -exclusions file against the source, without profiles, and exit 1 on drift")
+	printAnchors := flag.Bool("print-anchors", false, "print the anchor naming each dir/file.go:start-end argument, then exit")
 	flag.Parse()
-	if err := run(os.Stdout, *root, *floors, *exclusions, *out, *enforce, flag.Args()); err != nil {
+	if *checkAnchors {
+		if err := checkExclusionAnchors(os.Stdout, *root, *exclusions); err != nil {
+			fmt.Fprintln(os.Stderr, "covmerge:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *printAnchors {
+		if err := writeAnchors(os.Stdout, *root, flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, "covmerge:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err := runWith(os.Stdout, *root, *floors, *exclusions, *out, *enforce, *enforce || *enforceExclusions, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, "covmerge:", err)
 		os.Exit(1)
 	}
 }
 
+// run enforces floors and exclusions together, as -enforce does.
 func run(w io.Writer, root, floorsFile, exclusionsFile, out string, enforce bool, profiles []string) error {
+	return runWith(w, root, floorsFile, exclusionsFile, out, enforce, enforce, profiles)
+}
+
+// runWith enforces floors and exclusions separately, so CI can fail on a
+// drifted exclusion while a module below its floor only warns.
+func runWith(w io.Writer, root, floorsFile, exclusionsFile, out string, enforce, enforceExclusions bool, profiles []string) error {
 	if len(profiles) == 0 {
 		return errors.New("no coverage profiles")
 	}
@@ -74,7 +104,7 @@ func run(w io.Writer, root, floorsFile, exclusionsFile, out string, enforce bool
 	// so a stale entry never blanks a scheduled report.
 	var exclusionErr error
 	if exclusionsFile != "" {
-		entries, err := readExclusions(exclusionsFile)
+		entries, err := readExclusions(root, exclusionsFile)
 		dropped := 0
 		var skipped []string
 		if err == nil {
@@ -98,7 +128,7 @@ func run(w io.Writer, root, floorsFile, exclusionsFile, out string, enforce bool
 	if err := report(w, modules, blocks, floors, out, enforce); err != nil {
 		return errors.Join(err, exclusionErr)
 	}
-	if exclusionErr != nil && !enforce {
+	if exclusionErr != nil && !enforceExclusions {
 		fmt.Fprintf(w, "\nExclusions not applied: %v\n", exclusionErr)
 		return nil
 	}
@@ -311,13 +341,53 @@ type exclusion struct {
 	reason     string
 }
 
-func readExclusions(name string) ([]exclusion, error) {
+// checkExclusionAnchors resolves every entry of an exclusions file against
+// the source alone. It needs no coverage profile, so it can run on every
+// change and fail the change that drifts an anchor; whether each entry still
+// names a whole uncovered block needs profiles and is checked by a coverage
+// run.
+func checkExclusionAnchors(w io.Writer, root, exclusionsFile string) error {
+	if exclusionsFile == "" {
+		return errors.New("-check-anchors needs -exclusions")
+	}
+	entries, err := readExclusions(root, exclusionsFile)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "All %d exclusion anchors in %s resolve.\n", len(entries), filepath.Base(exclusionsFile))
+	return nil
+}
+
+// writeAnchors prints the anchor for each dir/file.go:start-end range.
+func writeAnchors(w io.Writer, root string, ranges []string) error {
+	if len(ranges) == 0 {
+		return errors.New("no dir/file.go:start-end ranges to anchor")
+	}
+	for _, text := range ranges {
+		path, lines, ok := strings.Cut(text, ":")
+		first, last, ranged := strings.Cut(lines, "-")
+		start, startErr := strconv.Atoi(first)
+		end, endErr := strconv.Atoi(last)
+		if !ok || !ranged || startErr != nil || endErr != nil || !strings.HasSuffix(path, ".go") || filepath.IsAbs(path) || strings.Contains(path, "..") {
+			return fmt.Errorf("%s: want dir/file.go:start-end", text)
+		}
+		anchor, err := anchorFor(root, filepath.ToSlash(path), start, end)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(w, anchor)
+	}
+	return nil
+}
+
+func readExclusions(root, name string) ([]exclusion, error) {
 	file, err := os.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
 	var entries []exclusion
+	sources := map[string]sourceFile{}
 	scanner := bufio.NewScanner(file)
 	for line := 1; scanner.Scan(); line++ {
 		text := strings.TrimSpace(scanner.Text())
@@ -333,11 +403,25 @@ func readExclusions(name string) ([]exclusion, error) {
 			return nil, fmt.Errorf("%s: exclusion has no reason", source)
 		}
 		path, lines, ok := strings.Cut(where, ":")
-		first, last, ranged := strings.Cut(lines, "-")
-		start, startErr := strconv.Atoi(first)
-		end, endErr := strconv.Atoi(last)
-		if !ok || !ranged || startErr != nil || endErr != nil || start < 1 || end < start || !strings.HasSuffix(path, ".go") || filepath.IsAbs(path) || strings.Contains(path, "..") {
-			return nil, fmt.Errorf("%s: want dir/file.go:start-end reason", source)
+		if !ok || !strings.HasSuffix(path, ".go") || filepath.IsAbs(path) || strings.Contains(path, "..") {
+			return nil, fmt.Errorf("%s: want dir/file.go:Func@function+L#block reason", source)
+		}
+		var start, end int
+		if anchor, anchored := parseAnchor(lines); anchored {
+			src, read := sources[path]
+			if !read {
+				if src, err = readSource(root, path); err != nil {
+					return nil, fmt.Errorf("%s: %w", source, err)
+				}
+				sources[path] = src
+			}
+			if start, end, err = src.resolve(anchor); err != nil {
+				return nil, fmt.Errorf("%s: %w", source, err)
+			}
+		} else if first, last, ranged := strings.Cut(lines, "-"); ranged && isDigits(first) && isDigits(last) {
+			return nil, fmt.Errorf("%s: line-numbered exclusions are refused because they go stale; anchor it with covmerge -print-anchors %s", source, where)
+		} else {
+			return nil, fmt.Errorf("%s: want dir/file.go:Func@function+L#block reason", source)
 		}
 		entries = append(entries, exclusion{source: source, file: filepath.ToSlash(path), start: start, end: end, reason: reason})
 	}

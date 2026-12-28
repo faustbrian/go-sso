@@ -82,6 +82,37 @@ func TestMergeRefusesMalformedOrConflictingProfiles(t *testing.T) {
 	}
 }
 
+// excludedSource holds two distinct guarded returns, at lines 6-7 and 10-11,
+// and a covered tail at 12-13.
+const excludedSource = `package p
+
+func F() error {
+	v, err := g()
+	if err != nil {
+		return err
+	}
+	w, err := g()
+	if err != nil {
+		return err
+	}
+	_, _ = v, w
+	return nil
+}
+
+func g() (int, error) { return 0, nil }
+`
+
+// anchorOf writes excludedSource at rel and returns the anchor for lines.
+func anchorOf(t *testing.T, root, rel string, start, end int) string {
+	t.Helper()
+	writeFile(t, filepath.Join(root, filepath.FromSlash(rel)), excludedSource)
+	anchor, err := anchorFor(root, rel, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return anchor
+}
+
 // An excluded block leaves the module's statements entirely, so a module
 // whose only uncovered block is excluded reports 100%; the merged profile
 // omits it too.
@@ -90,9 +121,9 @@ func TestExclusionsDropMatchingBlocksBeforeCoverage(t *testing.T) {
 	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/root\n")
 	writeFile(t, filepath.Join(root, "sub", "go.mod"), "module example.com/root/sub\n")
 	profile := filepath.Join(root, "unit.out")
-	writeFile(t, profile, "mode: set\nexample.com/root/a.go:1.1,2.1 3 1\nexample.com/root/sub/b.go:10.3,11.1 1 0\nexample.com/root/sub/b.go:12.2,14.1 2 1\n")
+	writeFile(t, profile, "mode: set\nexample.com/root/a.go:1.1,2.1 3 1\nexample.com/root/sub/b.go:6.3,7.3 1 0\nexample.com/root/sub/b.go:12.2,13.12 2 1\n")
 	exclusions := filepath.Join(root, ".coverage-exclusions")
-	writeFile(t, exclusions, "# defensive\nsub/b.go:10-11  unreachable defensive check\n")
+	writeFile(t, exclusions, "# defensive\n"+anchorOf(t, root, "sub/b.go", 6, 7)+"  unreachable defensive check\n")
 	floors := filepath.Join(root, "floors")
 	writeFile(t, floors, "sub = 100\n")
 	var b strings.Builder
@@ -107,26 +138,28 @@ func TestExclusionsDropMatchingBlocksBeforeCoverage(t *testing.T) {
 		}
 	}
 	merged, err := os.ReadFile(filepath.Join(out, "sub.out"))
-	if err != nil || strings.Contains(string(merged), "b.go:10.3") {
+	if err != nil || strings.Contains(string(merged), "b.go:6.3") {
 		t.Fatal("the merged profile kept the excluded block", err)
 	}
 }
 
-func TestExclusionsRefuseStaleUnreasonedOverlappingOrDuplicateEntries(t *testing.T) {
+func TestExclusionsRefuseStaleUnreasonedOverlappingDuplicateOrLineEntries(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/root\n")
 	profile := filepath.Join(root, "unit.out")
-	writeFile(t, profile, "mode: set\nexample.com/root/a.go:10.3,11.1 1 0\nexample.com/root/a.go:12.2,14.1 2 1\n")
+	writeFile(t, profile, "mode: set\nexample.com/root/a.go:6.3,7.3 1 0\nexample.com/root/a.go:12.2,13.12 2 1\n")
+	guard, unprofiled, wide, tail := anchorOf(t, root, "a.go", 6, 7), anchorOf(t, root, "a.go", 10, 11), anchorOf(t, root, "a.go", 6, 12), anchorOf(t, root, "a.go", 12, 13)
 	for name, test := range map[string]struct{ entries, want string }{
-		"stale":     {"a.go:40-41  no such block\n", "stale exclusion"},
-		"no reason": {"a.go:10-11\n", "has no reason"},
-		"blank":     {"a.go:10-11   \n", "has no reason"},
-		"overlap":   {"a.go:10-13  straddles the covered block\n", "only partly overlaps"},
-		"duplicate": {"a.go:10-11  first\na.go:9-11  second\n", "already excluded"},
-		"malformed": {"a.go:11  missing range end\n", "want dir/file.go"},
-		"reversed":  {"a.go:11-10  end before start\n", "want dir/file.go"},
-		"escape":    {"../a.go:10-11  outside the root\n", "want dir/file.go"},
-		"covered":   {"a.go:12-14  names a covered block\n", "is covered"},
+		"stale":      {unprofiled + "  no such block\n", "stale exclusion"},
+		"no reason":  {guard + "\n", "has no reason"},
+		"blank":      {guard + "   \n", "has no reason"},
+		"overlap":    {wide + "  straddles the covered block\n", "only partly overlaps"},
+		"duplicate":  {guard + "  first\n" + guard + "  second\n", "already excluded"},
+		"line entry": {"a.go:6-7  numbered\n", "line-numbered exclusions are refused"},
+		"malformed":  {"a.go:F#abc  missing length\n", "want dir/file.go"},
+		"escape":     {"../a.go:F@00000000+2#00000000  outside the root\n", "want dir/file.go"},
+		"covered":    {tail + "  names a covered block\n", "is covered"},
+		"drifted":    {"a.go:F@00000000+2#00000000  changed function\n", "anchor drifted"},
 	} {
 		exclusions := filepath.Join(root, "exclusions")
 		writeFile(t, exclusions, test.entries)
@@ -152,9 +185,9 @@ func TestExclusionsAcceptATabSeparatedReason(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "go.mod"), "module example.com/root\n")
 	profile := filepath.Join(root, "unit.out")
-	writeFile(t, profile, "mode: set\nexample.com/root/a.go:10.3,11.1 1 0\n")
+	writeFile(t, profile, "mode: set\nexample.com/root/a.go:6.3,7.3 1 0\n")
 	exclusions := filepath.Join(root, "exclusions")
-	writeFile(t, exclusions, "a.go:10-11\tdefensive check\n")
+	writeFile(t, exclusions, anchorOf(t, root, "a.go", 6, 7)+"\tdefensive check\n")
 	var b strings.Builder
 	if err := run(&b, root, "", exclusions, "", false, []string{profile}); err != nil {
 		t.Fatal("tab-separated reason refused", err)
@@ -170,9 +203,9 @@ func TestExclusionsSkipEntriesForModulesWithoutAProfile(t *testing.T) {
 	writeFile(t, filepath.Join(root, "sub", "go.mod"), "module example.com/root/sub\n")
 	writeFile(t, filepath.Join(root, "sub", "deep", "go.mod"), "module example.com/root/sub/deep\n")
 	profile := filepath.Join(root, "sub.out")
-	writeFile(t, profile, "mode: set\nexample.com/root/sub/b.go:10.3,11.1 1 0\n")
+	writeFile(t, profile, "mode: set\nexample.com/root/sub/b.go:6.3,7.3 1 0\n")
 	exclusions := filepath.Join(root, "exclusions")
-	writeFile(t, exclusions, "sub/b.go:10-11  defensive\na.go:5-6  root module absent\nsub/deep/c.go:1-2  nested module absent\n")
+	writeFile(t, exclusions, anchorOf(t, root, "sub/b.go", 6, 7)+"  defensive\n"+anchorOf(t, root, "a.go", 6, 7)+"  root module absent\n"+anchorOf(t, root, "sub/deep/c.go", 6, 7)+"  nested module absent\n")
 	var b strings.Builder
 	if err := run(&b, root, "", exclusions, "", true, []string{profile}); err != nil {
 		t.Fatal("an entry for a module without a profile was refused", err, b.String())
@@ -182,7 +215,7 @@ func TestExclusionsSkipEntriesForModulesWithoutAProfile(t *testing.T) {
 			t.Fatalf("report lacks %q:\n%s", want, b.String())
 		}
 	}
-	writeFile(t, exclusions, "sub/b.go:10-11  defensive\nsub/b.go:40-41  stale in a profiled module\n")
+	writeFile(t, exclusions, anchorOf(t, root, "sub/b.go", 6, 7)+"  defensive\n"+anchorOf(t, root, "sub/b.go", 10, 11)+"  stale in a profiled module\n")
 	b.Reset()
 	if err := run(&b, root, "", exclusions, "", true, []string{profile}); err == nil || !strings.Contains(err.Error(), "stale exclusion") {
 		t.Fatal("a stale entry in a profiled module was not refused", err)
