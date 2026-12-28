@@ -3,7 +3,10 @@
 # CI runs covmerge with -enforce, so a stale, partial, covered or duplicate
 # entry fails the check job. An entry for a module with no profile in the run
 # is skipped with a note. List only dead defensive checks no test can reach,
-# never race guards reachable by chance.
+# never race guards reachable by chance, with one labeled exception: a
+# "network-only:" entry names reachable glue that runs only through real DNS
+# and public TLS egress, around fetch code the tests drive through fixture
+# clients. Making that client configurable would weaken the egress guarantee.
 domain-verification/dns.go:248-249  idna.Lookup.ToASCII already enforces STD3 [a-z0-9-] labels before this byte check runs
 domain-verification/dns.go:259-260  EffectiveTLDPlusOne fails only for a bare suffix, an empty label or a trailing dot, all refused by the checks above it
 domain-verification/dns.go:297-298  the native issued request refuses a DNS claim whose TXT owner exceeds 254 octets, and Observe validates the request first
@@ -28,9 +31,9 @@ oidc/claims.go:93-94  the provider projects exactly the selected claims, so thei
 oidc/claims.go:97-98  the provider projects the selected claims in configured order
 oidc/claims.go:151-151  oauth defines only absent, null, string and bool OIDC claim kinds
 oidc/registration_metadata.go:58-59  the static-metadata check refuses every discovery URL the egress policy would refuse
-oidc/registration_metadata.go:88-89  network-only: a resolution reaches its own client only through real DNS and TLS; tests drive fetchRegistrationMetadata with a fixture client
+oidc/registration_metadata.go:88-89  network-only: the resolution builds its public-egress client only on the real-network path; tests drive fetchRegistrationMetadata with a fixture client
 oidc/registration_metadata.go:90-91  httpclient.New accepts the fixed registration client configuration
-oidc/registration_metadata.go:92-93  network-only: closing the client follows the real-network resolution above
+oidc/registration_metadata.go:92-93  network-only: the real-network fetch through that public-egress client
 oidc/registration_metadata.go:135-136  httpclient.New accepts the fixed registration client configuration
 oidc/registration_metadata.go:146-147  http.NewRequestWithContext with a fixed GET method and a validated absolute source cannot fail
 oidc/registration_metadata.go:236-237  encoding/json yields only string tokens for object member names
@@ -41,9 +44,9 @@ oidc/service.go:318-320  checkState already required input for a callback that i
 oidc/userinfo.go:34-35  an enabled UserInfo policy always returns its spec
 oidc/userinfo.go:71-72  oauth refuses a token response without a visible access token
 oidc/userinfo.go:75-76  http.NewRequestWithContext with a fixed GET method and a validated static HTTPS endpoint cannot fail
-saml/idp_metadata_fetch.go:52-53  network-only: a fetch reaches its own client only through real DNS and TLS; tests drive fetchMetadataWithClient through a loopback TLS client
+saml/idp_metadata_fetch.go:52-53  network-only: the fetch builds its public-egress client only on the real-network path; tests drive fetchMetadataWithClient through a loopback TLS client
 saml/idp_metadata_fetch.go:54-55  httpclient.New accepts the fixed metadata client configuration
-saml/idp_metadata_fetch.go:56-57  network-only: the fetch through the real-network client above
+saml/idp_metadata_fetch.go:56-57  network-only: the real-network fetch through that public-egress client
 saml/idp_metadata_fetch.go:96-97  httpclient.New accepts the fixed metadata client configuration
 saml/idp_metadata_fetch.go:107-108  http.NewRequestWithContext with a fixed GET method and a validated absolute source cannot fail
 saml/idp_metadata_logout.go:54-55  the login import already refused a role whose children are not elements
