@@ -18,6 +18,8 @@ func TestRedactedTypesRefuseEveryEncoding(t *testing.T) {
 	// methods maps an exported type to its methods and whether each has a
 	// pointer receiver.
 	methods := map[string]map[string]bool{}
+	// exportedFields names the struct types with at least one exported field.
+	exportedFields := map[string]bool{}
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +34,23 @@ func TestRedactedTypesRefuseEveryEncoding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			spec, ok := node.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			if fields, ok := spec.Type.(*ast.StructType); ok {
+				for _, field := range fields.Fields.List {
+					for _, name := range field.Names {
+						exportedFields[spec.Name.Name] = exportedFields[spec.Name.Name] || name.IsExported()
+					}
+					if len(field.Names) == 0 {
+						exportedFields[spec.Name.Name] = exportedFields[spec.Name.Name] || embedsExported(field.Type)
+					}
+				}
+			}
+			return false
+		})
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
@@ -61,6 +80,11 @@ func TestRedactedTypesRefuseEveryEncoding(t *testing.T) {
 			continue
 		}
 		checked++
+		if formatPointer && exportedFields[name] {
+			// Printing a value skips a pointer-receiver Format and writes the
+			// exported fields.
+			missing = append(missing, name+".Format (pointer receiver on a type with exported fields)")
+		}
 		for _, method := range []string{"MarshalJSON", "MarshalText"} {
 			pointer, ok := set[method]
 			switch {
@@ -75,7 +99,7 @@ func TestRedactedTypesRefuseEveryEncoding(t *testing.T) {
 	}
 	sort.Strings(missing)
 	if len(missing) > 0 {
-		t.Fatalf("redacted types without a refusing encoder: %s", strings.Join(missing, ", "))
+		t.Fatalf("redaction gaps: %s", strings.Join(missing, ", "))
 	}
 	if checked < 100 {
 		t.Fatalf("found only %d redacted types; the source scan is broken", checked)
@@ -118,4 +142,25 @@ func refusesSensitive(fn *ast.FuncDecl) bool {
 	}
 	pkg, ok := sel.X.(*ast.Ident)
 	return ok && pkg.Name == "sso"
+}
+
+// embedsExported reports whether an embedded field, local or qualified and
+// behind an optional pointer or type arguments, is promoted as exported.
+func embedsExported(expr ast.Expr) bool {
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	switch generic := expr.(type) {
+	case *ast.IndexExpr:
+		expr = generic.X
+	case *ast.IndexListExpr:
+		expr = generic.X
+	}
+	switch name := expr.(type) {
+	case *ast.Ident:
+		return name.IsExported()
+	case *ast.SelectorExpr:
+		return name.Sel.IsExported()
+	}
+	return false
 }
