@@ -189,7 +189,7 @@ func TestNativeSSOOrganizationDeletionRevokesThenErases(t *testing.T) {
 func TestNativeSSOOrganizationDeletionRevocationRefusesGrantOutsideDeletion(t *testing.T) {
 	j := newSSOOrganizationDeletionRevocationJourney(t, "restorable-vault-revoke", false)
 	revocation := j.revocation(t)
-	if _, err := revocation.RevokeGrant(j.f.ctx, j.scope, j.callback); !errors.Is(err, sso.ErrForbidden) && !errors.As(err, new(identity.ForbiddenError)) {
+	if _, err := revocation.RevokeGrant(j.f.ctx, j.scope, j.callback); !errors.Is(err, sso.ErrForbidden) || errors.As(err, new(identity.ForbiddenError)) {
 		t.Fatal("a grant outside an admitted deletion was not refused definitely", err)
 	}
 	foreign := j.scope

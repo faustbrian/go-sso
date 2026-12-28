@@ -133,6 +133,21 @@ WHERE tenant_id=$1 AND callback_command_id=$2 AND organization_id=$3 AND origin_
 // revocation, is refused with sso.ErrForbidden. An ambiguous local commit is
 // identity.UnknownCommitError; calling again replays the same attempt.
 func (s *SSOOrganizationDeletionRevocation) RevokeGrant(ctx context.Context, scope SSOOrganizationDeletionScope, callback identity.CommandID) (ProviderGrantRevocationOutcome, error) {
+	outcome, err := s.revokeGrant(ctx, scope, callback)
+	if err != nil {
+		// Callers match only sso sentinels and identity.UnknownCommitError.
+		// An unknown commit stays one even when the caller's deadline has
+		// also passed, so the attempt remains replayable by its identity.
+		var unknown identity.UnknownCommitError
+		if errors.As(err, &unknown) {
+			return "", unknown
+		}
+		return "", providerError(ctx, err)
+	}
+	return outcome, nil
+}
+
+func (s *SSOOrganizationDeletionRevocation) revokeGrant(ctx context.Context, scope SSOOrganizationDeletionScope, callback identity.CommandID) (ProviderGrantRevocationOutcome, error) {
 	cascade, ok := ssoOrganizationDeletionSource(ctx, scope)
 	if s == nil || !ok {
 		return "", sso.ErrInvalidInput
