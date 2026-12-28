@@ -282,7 +282,7 @@ func TestDNSLookupFailureMapping(t *testing.T) {
 	if _, err := spent.lookup(context.Background(), "_golib-sso.example.com."); err != context.DeadlineExceeded {
 		t.Fatal("a dial after the lookup deadline was not the lookup deadline", err)
 	}
-	silent := &DNSResolver{address: observeServer(t, func(*dns.Msg) *dns.Msg { return nil }), timeout: 50 * time.Millisecond, maximumBytes: 1232, maximumRecords: 8}
+	silent := &DNSResolver{address: observeServer(t, func(*dns.Msg) *dns.Msg { return nil }), timeout: 250 * time.Millisecond, maximumBytes: 1232, maximumRecords: 8}
 	if got, err := silent.lookup(context.Background(), "_golib-sso.example.com."); err != context.DeadlineExceeded || got.class != dnsNone {
 		t.Fatal("an unanswered exchange was not the lookup deadline", got.class, err)
 	}
@@ -309,7 +309,7 @@ func TestDNSLookupMapsNetworkTimeoutsToTheDeadline(t *testing.T) {
 	if got, err := resolver.lookup(pendingDeadline{Context: context.Background(), at: time.Now().Add(-time.Second)}, "_golib-sso.example.com."); err != context.DeadlineExceeded || got.class != dnsNone {
 		t.Fatal("a dial past the caller's deadline was not the lookup deadline", got.class, err)
 	}
-	if got, err := resolver.lookup(pendingDeadline{Context: context.Background(), at: time.Now().Add(50 * time.Millisecond)}, "_golib-sso.example.com."); err != context.DeadlineExceeded || got.class != dnsNone {
+	if got, err := resolver.lookup(pendingDeadline{Context: context.Background(), at: time.Now().Add(250 * time.Millisecond)}, "_golib-sso.example.com."); err != context.DeadlineExceeded || got.class != dnsNone {
 		t.Fatal("a read past the caller's deadline was not the lookup deadline", got.class, err)
 	}
 }

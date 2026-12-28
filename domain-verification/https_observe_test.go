@@ -279,7 +279,7 @@ func TestHTTPSFetchFailureMapping(t *testing.T) {
 	})
 	t.Run("fetch deadline", func(t *testing.T) {
 		f := newHTTPSFixture(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
-		f.config.Timeout = 50 * time.Millisecond
+		f.config.Timeout = 250 * time.Millisecond
 		class, err := fetch(t, f.config)
 		expect(t, class, err, sso.DomainObservedTimeout)
 	})

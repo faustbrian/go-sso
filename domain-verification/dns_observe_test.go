@@ -119,7 +119,7 @@ func TestEngineObserveClassifiesDNSAnswers(t *testing.T) {
 // cancelled caller gets context.Canceled and no observation.
 func TestEngineObserveTimeoutAndCancellation(t *testing.T) {
 	silent := observeServer(t, func(*dns.Msg) *dns.Msg { return nil })
-	got, err := observeEngine(t, silent, 50*time.Millisecond, 1).Observe(t.Context(), observeRequest(t, sso.DomainProofDNS))
+	got, err := observeEngine(t, silent, 250*time.Millisecond, 1).Observe(t.Context(), observeRequest(t, sso.DomainProofDNS))
 	if !errors.Is(err, ErrUnavailable) || got.Classification() != sso.DomainObservedTimeout {
 		t.Fatal("an unanswered query was not a reported timeout", got.Classification(), err)
 	}
