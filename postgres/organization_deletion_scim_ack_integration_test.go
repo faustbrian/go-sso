@@ -39,7 +39,8 @@ func (organizationDeletionSCIMPolicy) Decide(ctx context.Context, c authorizatio
 	outcome := authorization.Deny
 	if r.Subject.Kind == authorization.SubjectServiceAccount && r.Subject.ID == authorization.SubjectID(organizationDeletionSCIMActor) &&
 		(r.Action == scimpostgres.OrganizationDeletionConnectionDeleteAction && r.Resource.Type == "organization" ||
-			r.Action == ssopg.OrganizationDeletionSCIMAcknowledgeAction && r.Resource.Type == kernel.SCIMConnectionResource) {
+			r.Action == ssopg.OrganizationDeletionSCIMAcknowledgeAction && r.Resource.Type == kernel.SCIMConnectionResource ||
+			r.Action == ssopg.OrganizationDeletionDirectoryCloseAction && r.Resource.Type == kernel.SSODirectorySyncGenerationResource) {
 		outcome = authorization.Allow
 	}
 	return authorization.Decision{Outcome: outcome, Revision: c.PolicyRevision}, nil
@@ -92,7 +93,39 @@ func newOrganizationDeletionSCIMJourney(t *testing.T) organizationDeletionSCIMJo
 // deletion, the state the organization owner leaves for its consumers.
 func (j organizationDeletionSCIMJourney) deleteOrganization(t *testing.T) scimpostgres.OrganizationDeletion {
 	t.Helper()
-	f, s := j.x.provider.f, j.x.scope
+	return deleteOrganizationOn(t, j.x.provider.f, j.x.scope)
+}
+
+// deleteOrganizationOn archives the organization of scope and admits its
+// deletion, installing the cascade table and the fence's stand-in columns
+// when absent.
+func deleteOrganizationOn(t *testing.T, f *orgFixture, s scim.Scope) scimpostgres.OrganizationDeletion {
+	t.Helper()
+	installDeletionFenceOn(t, f)
+	return archiveAndAdmitDeletionOn(t, f, s)
+}
+
+// installDeletionFenceOn installs the cascade table and the fence's stand-in
+// columns when absent, leaving every organization active.
+func installDeletionFenceOn(t *testing.T, f *orgFixture) {
+	t.Helper()
+	var installed bool
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT to_regclass('organization.deletion_cascades') IS NOT NULL`).Scan(&installed); err != nil {
+		t.Fatal(err)
+	}
+	if !installed {
+		if err := applyProviderMigration(t, f, organizationpg.DeletionCascadeMigrationSource{Version: 2100}); err != nil {
+			t.Fatal("install the organization deletion cascades", err)
+		}
+	}
+	if _, err := f.pool.Raw().Exec(f.ctx, `CREATE TABLE IF NOT EXISTS organization.deletion_closures(tenant_id text NOT NULL,organization_id text NOT NULL);
+ ALTER TABLE organization.organizations ADD COLUMN IF NOT EXISTS deletion_legal_hold boolean, ADD COLUMN IF NOT EXISTS deletion_legal_hold_version numeric`); err != nil {
+		t.Fatal("install the organization deletion fence stand-ins", err)
+	}
+}
+
+func archiveAndAdmitDeletionOn(t *testing.T, f *orgFixture, s scim.Scope) scimpostgres.OrganizationDeletion {
+	t.Helper()
 	cascade, err := organization.NewCascadeID()
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +263,7 @@ func TestOrganizationDeletionSCIMAcknowledgementReturnsTheAdministratorsProof(t 
 func TestOrganizationDeletionSCIMAcknowledgementWaitsForOpenWork(t *testing.T) {
 	j := newOrganizationDeletionSCIMJourney(t)
 	f := j.x.provider.f
-	j.x.start(t)
+	open := j.x.start(t)
 	scope := pendingDirectoryDeletion(t, j.x)
 	deletion := j.deleteOrganization(t)
 	if _, err := j.ack.Acknowledge(f.ctx, deletion, scope); !errors.Is(err, sso.ErrConflict) {
@@ -238,6 +271,26 @@ func TestOrganizationDeletionSCIMAcknowledgementWaitsForOpenWork(t *testing.T) {
 	}
 	if retired, absent, _ := j.proofCounts(t); retired != 0 || absent != 0 {
 		t.Fatal("open work stored a proof", retired, absent)
+	}
+	// The refusal reserves nothing: the deterministic command stays free.
+	var reserved int
+	if err := f.pool.Raw().QueryRow(f.ctx, `SELECT count(*) FROM identity.commands WHERE purpose=$1`, ssopg.OrganizationDeletionSCIMAcknowledgeAction).Scan(&reserved); err != nil || reserved != 0 {
+		t.Fatal("the open-work refusal reserved the acknowledgement command", reserved, err)
+	}
+	// Once the work settles, the same acknowledgement retires the source. The
+	// archived organization has no administrator to cancel the generation;
+	// the test settles it as its owner would.
+	if _, err := f.pool.Raw().Exec(f.ctx, `UPDATE sso_providers.directory_sync_generations SET state='canceled',pending_batch=NULL,version=version+1
+ WHERE generation_id=$1 AND state='running'`, string(open.ID)); err != nil {
+		t.Fatal("settle the open generation", err)
+	}
+	got, err := j.ack.Acknowledge(f.ctx, deletion, scope)
+	if err != nil {
+		t.Fatal("the acknowledgement refused for open work did not succeed once the work settled", err)
+	}
+	assertSCIMDeletionProof(t, got, scope, j.key)
+	if retired, absent, commands := j.proofCounts(t); retired != 1 || absent != 0 || commands != 1 {
+		t.Fatal("the retried acknowledgement did not retire the source exactly once", retired, absent, commands)
 	}
 }
 

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Add `OrganizationDeletionDirectoryClose`, which closes a deleted
+  organization's open directory sync generation as the organization
+  deletion service actor, authorized for
+  `OrganizationDeletionDirectoryCloseAction`, under the organization
+  owner's pending deletion fence. Each call is one transition: a running
+  generation without a batch, and a canceling one, close as canceled; a
+  reconciling one goes to canceling first. A held batch and its original
+  and selected source pass pages are dropped, never applied.
+
+- `OrganizationDeletionSCIMAcknowledgement` refuses open directory sync
+  work before reserving its command, and an attempt refused inside its
+  Work no longer blocks the acknowledgement: the next call runs a new
+  deterministic attempt. Its command identities change.
+
 - `SSOOrganizationDeletion` keeps a grant for revocation only while it was
   issued under its provider's current enabled installation and credential;
   a grant from an earlier epoch, after the provider was disabled, updated
@@ -11,6 +25,7 @@
   opted into revocation, readiness now plans that check against the
   migrated schema and refuses a graph without the OAuth2 provider
   installation.
+
 - Add `OrganizationDeletionSCIMAcknowledgement`, which produces SSO's signed
   retirement proof for a deleted organization's SCIM connection deletion as
   the organization deletion service actor, authorized for

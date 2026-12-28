@@ -152,60 +152,94 @@ func (a *OrganizationDeletionSCIMAcknowledgement) Acknowledge(ctx context.Contex
 		}
 		return proof, nil
 	}
-	commandID, err := organizationDeletionSCIMAcknowledgementCommandID(deletion, scope)
-	if err != nil {
-		return out, err
+	// Open directory sync work is refused before any reservation, so the
+	// deterministic command stays free for the retry once the work settles.
+	// The Work checks it again under its locks.
+	c := scope.Connection
+	var open bool
+	if err := a.pool.Raw().QueryRow(ctx, directoryRetirementHasOpenWorkSQL, string(c.TenantID), string(c.OrganizationID), string(c.ProviderID),
+		string(c.ProviderConnectionID)).Scan(&open); err != nil {
+		return out, storeError(ctx, err)
 	}
-	op := identity.SSOSCIMDeletionOrganizationDeletionOperation()
-	binding := identity.CommandBinding{CommandID: commandID, TenantID: scope.Connection.TenantID, ActorID: a.cascade.Actor(),
-		ActorKind: authorization.SubjectServiceAccount, OperationID: op.OperationID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion,
-		RecordID: string(scope.Connection.ProviderConnectionID), CorrelationID: string(deletion.CascadeID),
-		PolicyID: a.config.PolicyID, PolicyVersion: a.config.PolicyVersion}
-	phase := &organizationDeletionSCIMAcknowledgementPhase{owner: a, deletion: deletion, scope: scope, binding: binding}
-	coordinator, registry, err := a.coordinator(phase)
-	if err != nil {
-		return out, providerError(ctx, err)
-	}
-	query := providerRecovery(binding)
-	observed, err := coordinator.ObserveCommandAdmission(ctx, query, caller)
-	if err != nil {
-		return out, providerError(ctx, err)
-	}
-	if observed.Validate() != nil {
-		return out, sso.ErrUnavailable
-	}
-	if !observed.Absent {
-		if observed.Record.Binding != binding {
-			return out, sso.ErrForbidden
-		}
-		receipt, err := coordinator.RecoverFeatureCommand(ctx, query, caller)
-		return a.disclose(ctx, phase, receipt, err)
-	}
-	phase.command, err = identity.NewFeatureCommand(identity.FeatureCommandSpec{Binding: binding, Operation: op, Fields: fields})
-	if err != nil {
-		return out, providerError(ctx, err)
-	}
-	plan, err := phase.declare(registry, caller.Request.Environment.Time)
-	if err != nil {
-		return out, providerError(ctx, err)
-	}
-	receipt, owned, err := executeProviderFeatureCommand(ctx, coordinator, binding, phase.command, plan)
-	if !owned && receipt.Binding.CommandID != "" {
-		// A concurrent run owns the reservation: retry, and the stored proof
-		// or the recovered command answers.
+	if open {
 		return out, sso.ErrConflict
 	}
-	return a.disclose(ctx, phase, receipt, err)
+	op := identity.SSOSCIMDeletionOrganizationDeletionOperation()
+	// A refused attempt keeps its terminal outcome under its command, so a
+	// retry moves to the next deterministic attempt; a committed one is found
+	// by the stored proof above. Attempts are bounded.
+	for attempt := uint32(0); attempt < maximumOrganizationDeletionAttempts; attempt++ {
+		commandID, err := organizationDeletionSCIMAcknowledgementCommandID(deletion, scope, attempt)
+		if err != nil {
+			return out, err
+		}
+		binding := identity.CommandBinding{CommandID: commandID, TenantID: scope.Connection.TenantID, ActorID: a.cascade.Actor(),
+			ActorKind: authorization.SubjectServiceAccount, OperationID: op.OperationID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion,
+			RecordID: string(scope.Connection.ProviderConnectionID), CorrelationID: string(deletion.CascadeID),
+			PolicyID: a.config.PolicyID, PolicyVersion: a.config.PolicyVersion}
+		phase := &organizationDeletionSCIMAcknowledgementPhase{owner: a, deletion: deletion, scope: scope, binding: binding}
+		coordinator, registry, err := a.coordinator(phase)
+		if err != nil {
+			return out, providerError(ctx, err)
+		}
+		query := providerRecovery(binding)
+		observed, err := coordinator.ObserveCommandAdmission(ctx, query, caller)
+		// A refused attempt's record comes back with its original refusal as
+		// the error; it is this attempt's terminal outcome, not a refusal of
+		// the observation.
+		if err != nil && !(observed.Record.Binding.CommandID != "" && refusedAttempt(observed.Record.Outcome)) {
+			return out, providerError(ctx, err)
+		}
+		if err == nil && observed.Validate() != nil {
+			return out, sso.ErrUnavailable
+		}
+		if !observed.Absent {
+			if observed.Record.Binding != binding {
+				return out, sso.ErrForbidden
+			}
+			if refusedAttempt(observed.Record.Outcome) {
+				continue
+			}
+			receipt, err := coordinator.RecoverFeatureCommand(ctx, query, caller)
+			return a.disclose(ctx, phase, receipt, err)
+		}
+		phase.command, err = identity.NewFeatureCommand(identity.FeatureCommandSpec{Binding: binding, Operation: op, Fields: fields})
+		if err != nil {
+			return out, providerError(ctx, err)
+		}
+		plan, err := phase.declare(registry, caller.Request.Environment.Time)
+		if err != nil {
+			return out, providerError(ctx, err)
+		}
+		receipt, owned, err := executeProviderFeatureCommand(ctx, coordinator, binding, phase.command, plan)
+		if !owned && receipt.Binding.CommandID != "" {
+			// A concurrent run owns the reservation: retry, and the stored proof
+			// or the recovered command answers.
+			return out, sso.ErrConflict
+		}
+		return a.disclose(ctx, phase, receipt, err)
+	}
+	return out, sso.ErrUnavailable
+}
+
+// maximumOrganizationDeletionAttempts bounds the refused attempts of one
+// organization deletion command; exhausting them is a defect to report.
+const maximumOrganizationDeletionAttempts = 32
+
+// refusedAttempt reports an attempt that ended without committing: its
+// command keeps that outcome, so the next attempt runs under a new one.
+func refusedAttempt(outcome identity.CommitOutcome) bool {
+	return outcome == identity.CommitOutcomeNotCommitted || outcome == identity.CommitOutcomeConflict
 }
 
 // organizationDeletionSCIMAcknowledgementCommandID is the one deterministic
 // command per organization deletion and connection deletion: a retry finds
 // the same command. Inputs are canonical bounded IDs with no NUL.
-func organizationDeletionSCIMAcknowledgementCommandID(deletion scimpostgres.OrganizationDeletion, scope scimpostgres.ConnectionDeletionBulkScope) (identity.CommandID, error) {
+func organizationDeletionSCIMAcknowledgementCommandID(deletion scimpostgres.OrganizationDeletion, scope scimpostgres.ConnectionDeletionBulkScope, attempt uint32) (identity.CommandID, error) {
 	c := scope.Connection
 	digest := sha256.Sum256([]byte("sso/organization-deletion-scim-acknowledge/v1\x00" + string(c.TenantID) + "\x00" + string(c.OrganizationID) + "\x00" +
 		string(c.ProviderID) + "\x00" + string(c.ProviderConnectionID) + "\x00" + string(scope.CascadeID) + "\x00" + strconv.FormatUint(scope.Generation, 10) +
-		"\x00" + string(deletion.CascadeID) + "\x00" + strconv.FormatUint(deletion.Generation, 10)))
+		"\x00" + string(deletion.CascadeID) + "\x00" + strconv.FormatUint(deletion.Generation, 10) + "\x00" + strconv.FormatUint(uint64(attempt), 10)))
 	id, err := identity.ParseCommandID(base64.RawURLEncoding.EncodeToString(digest[:16]))
 	if err != nil {
 		return "", sso.ErrUnavailable
