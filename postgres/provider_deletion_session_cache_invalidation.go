@@ -174,16 +174,15 @@ func (s *ProviderService) SettleProviderDeletionSessionCacheBatch(ctx context.Co
 	after.Revision++
 	// Native intent keeps only a commitment to the exact confirmed prefix.
 	// Raw session identifiers are not retained by the SSO command journal.
-	encoded, err := json.Marshal(page.Targets[:confirmed])
+	proof, err := providerDeletionSessionCacheCommitment(page.Targets[:confirmed])
 	if err != nil {
 		return out, sso.ErrUnavailable
 	}
 	phase := providerDeletionSessionCheckpointPhase{
 		service: s, admission: admission, provider: provider, cascade: cascade, rawCascade: scope.raw,
-		generation: generation, before: before, after: after, proof: sha256.Sum256(encoded),
+		generation: generation, before: before, after: after, proof: proof,
 		cache: &evidence, unresolved: out.UnresolvedIssuance,
 	}
-	clear(encoded)
 	out.Checkpoint, err = phase.execute(ctx)
 	if err != nil {
 		return ProviderDeletionSessionCacheInvalidationResult{Checkpoint: out.Checkpoint}, err
@@ -252,4 +251,30 @@ func (s *ProviderService) readProviderDeletionSessionCacheProgress(ctx context.C
 		return ProviderDeletionSessionSettlementProgress{}, err
 	}
 	return stored.progress(evidence)
+}
+
+// providerDeletionSessionCacheTargetWire is the JSON shape the command
+// journal has always committed to. The public target refuses serialization,
+// so the commitment encodes this private copy, nil-ness included.
+type providerDeletionSessionCacheTargetWire struct {
+	IssuanceCommandID   identity.CommandID
+	RevocationCommandID identity.CommandID
+	SessionID           string
+}
+
+// providerDeletionSessionCacheCommitment hashes the confirmed prefix.
+func providerDeletionSessionCacheCommitment(targets []ProviderDeletionSessionCacheTarget) ([32]byte, error) {
+	var wire []providerDeletionSessionCacheTargetWire
+	if targets != nil {
+		wire = make([]providerDeletionSessionCacheTargetWire, len(targets))
+		for i, target := range targets {
+			wire[i] = providerDeletionSessionCacheTargetWire(target)
+		}
+	}
+	encoded, err := json.Marshal(wire)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer clear(encoded)
+	return sha256.Sum256(encoded), nil
 }

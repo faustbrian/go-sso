@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `ProviderDeletionSessionCacheTarget` and
+  `ProviderDeletionSessionCacheTargetPage`, which
+  `ListProviderDeletionSessionCacheTargets` returns, now redact Format and
+  LogValue output and refuse JSON and text encodings. They previously
+  exposed the revoked Identity session IDs.
+
 - Every exported type that redacts Format now refuses both JSON and text
   encodings with `ErrSensitiveSerialization`; 49 types gained a refusing
   `MarshalText`, and nine of them a refusing `MarshalJSON` as well.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strconv"
 
 	identity "github.com/faustbrian/go-identity"
@@ -29,11 +31,37 @@ type ProviderDeletionSessionCacheTarget struct {
 	SessionID           string
 }
 
+func (ProviderDeletionSessionCacheTarget) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderDeletionSessionCacheTarget(redacted)"))
+}
+func (ProviderDeletionSessionCacheTarget) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderDeletionSessionCacheTarget(redacted)")
+}
+func (ProviderDeletionSessionCacheTarget) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderDeletionSessionCacheTarget) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // ProviderDeletionSessionCacheTargetPage reports positive targets only. Next
 // is empty at the end of navigation, not proof of cache work or closure.
 type ProviderDeletionSessionCacheTargetPage struct {
 	Targets []ProviderDeletionSessionCacheTarget
 	Next    identity.CommandID
+}
+
+func (ProviderDeletionSessionCacheTargetPage) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderDeletionSessionCacheTargetPage(redacted)"))
+}
+func (ProviderDeletionSessionCacheTargetPage) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderDeletionSessionCacheTargetPage(redacted)")
+}
+func (ProviderDeletionSessionCacheTargetPage) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderDeletionSessionCacheTargetPage) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 const selectPendingProviderDeletionSessionCacheConsumerSQL = `SELECT true
