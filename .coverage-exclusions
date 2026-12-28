@@ -2,14 +2,17 @@
 #   dir/file.go:Func@function+L#block[.N]  reason
 # Func is the enclosing function (Type.Method for a method), function a
 # fingerprint of its whole text, L the excluded line count and block their
-# fingerprint; .N numbers a repeated block. Any edit to Func drifts the entry:
-# find the block's lines, confirm the reason still holds and re-anchor it with
-# (cd tools && GOWORK=off go run ./cmd/covmerge -root .. -print-anchors
-# dir/file.go:START-END). Line-numbered entries are refused. Each entry must
-# match a whole uncovered profile block and carry a reason.
-# CI runs covmerge with -enforce, so a drifted, stale, partial, covered or
-# duplicate entry fails the check job. An entry for a module with no profile in the run
-# is skipped with a note. List only dead defensive checks no test can reach,
+# fingerprint; .N numbers a repeated block. Any edit to Func drifts the entry.
+# To re-anchor it: find the block's lines in the edited file, confirm the
+# reason still holds, run
+#   (cd tools && GOWORK=off go run ./cmd/covmerge -root .. -print-anchors dir/file.go:START-END)
+# and paste the printed anchor over the old one, keeping the reason. Check
+# the whole file with
+#   (cd tools && GOWORK=off go run ./cmd/covmerge -root .. -check-anchors -exclusions ../.coverage-exclusions)
+# Line-numbered entries are refused. Each entry must match a whole uncovered
+# profile block and carry a reason. CI runs covmerge with -enforce, so a
+# drifted, stale, partial, covered or duplicate entry fails the check job.
+# An entry for a module with no profile in the run is skipped with a note. List only dead defensive checks no test can reach,
 # never race guards reachable by chance, with one labeled exception: a
 # "network-only:" entry names reachable glue that runs only through real DNS
 # and public TLS egress, around fetch code the tests drive through fixture
@@ -75,7 +78,7 @@ saml/redirect.go:deflateRedirectRequest@92f02ed6+2#f79efb1e.2  flate writes to a
 saml/response_attributes.go:postAssertionMapping.project@dfa15218+2#fdb202fa.1  the NameID subject was already validated to the attribute value limits
 saml/response_attributes.go:postAssertionMapping.project@dfa15218+2#fdb202fa.2  every assertion field was already validated to the protocol assertion limits
 saml/response_binding.go:POSTResponseProfile.bindAssertion@2e70b899+2#ab52e912.8  every bound in validUntil was already checked against now with the same skew
-saml/response_signature.go:verifySAMLSignature@b8c84748+2#81ba2f14.6  c14n.Digest can fail only for a relative namespace URI, depth or XML 1.1, and the target digest at :70 already walks the same declarations deeper and refuses them first
+saml/response_signature.go:verifySAMLSignature@b8c84748+2#81ba2f14.6  c14n.Digest can fail only for a relative namespace URI, depth or XML 1.1, and the target's c14n.DigestNodeSet over the filtered Response already walks the same declarations deeper and refuses them first
 saml/response_signature.go:verifySAMLSigningKey@70c1b559+1#25712167  samlSignatureKeyBytes admits only RSA and ECDSA keys, so no other key type reaches verification
 saml/response_xml.go:parseSAMLDocument@519fa37e+1#9647dd0d.4  the preflight scan requires a root element
 saml/response_xml.go:preflightSAMLXML@590804f5+2#83d9d603.4  text cannot exceed the 1 MiB document bound
