@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `ProviderSAMLLogoutResponseResult`, which `SettleResponse` and
+  `SettleResponseWithRelayState` return, now redacts Format and LogValue
+  output and refuses JSON and text encodings, like the other SAML logout
+  results.
+
 - `ProviderDeletionSessionCacheTarget` and
   `ProviderDeletionSessionCacheTargetPage`, which
   `ListProviderDeletionSessionCacheTargets` returns, now redact Format and

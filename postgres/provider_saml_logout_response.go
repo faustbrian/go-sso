@@ -70,6 +70,19 @@ type ProviderSAMLLogoutResponseResult struct {
 	finalRedirect   *url.URL
 }
 
+func (ProviderSAMLLogoutResponseResult) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLLogoutResponseResult(redacted)"))
+}
+func (ProviderSAMLLogoutResponseResult) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderSAMLLogoutResponseResult(redacted)")
+}
+func (ProviderSAMLLogoutResponseResult) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderSAMLLogoutResponseResult) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // FinalRedirect returns the approved original application continuation only
 // after a newly acknowledged full provider success. Replays and failures never
 // disclose it, and no response field can select or override it.

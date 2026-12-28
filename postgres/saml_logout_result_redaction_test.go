@@ -28,6 +28,10 @@ func TestSAMLLogoutResultsRedactEveryRendering(t *testing.T) {
 			ProviderSAMLLogoutStartResult{LocalRevocation: revocation, Completion: completion},
 			"sso.postgres.ProviderSAMLLogoutStartResult(redacted)",
 		},
+		"SettleResponse": {
+			ProviderSAMLLogoutResponseResult{LocalRevocation: revocation, Outcome: SAMLLogoutResponseSettled},
+			"sso.postgres.ProviderSAMLLogoutResponseResult(redacted)",
+		},
 		"HandleRequest": {
 			ProviderSAMLIDPLogoutResult{LocalRevocations: []saml.LocalRevocation{revocation}, Completion: completion},
 			"sso.postgres.ProviderSAMLIDPLogoutResult(redacted)",
