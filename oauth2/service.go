@@ -129,6 +129,10 @@ func newService(cfg Config, proof sso.IdentityProofPolicySpec, proofErr error) (
 		return nil, err
 	}
 	cfg.Profile.Profile.Scopes = slices.Clone(base.Scopes)
+	claims := selectedClaims(mapping)
+	if !wireProfileMatches(cfg, claims) {
+		return nil, sso.ErrInvalidInput
+	}
 	var attempt *atomic.Bool
 	if cfg.Callback != nil {
 		callback := *cfg.Callback
@@ -139,7 +143,25 @@ func newService(cfg Config, proof sso.IdentityProofPolicySpec, proofErr error) (
 		cfg.Callback = &callback
 		attempt = new(atomic.Bool)
 	}
-	return &Service{config: cfg, mapping: mapping, proof: proof, claims: selectedClaims(mapping), attempt: attempt}, nil
+	return &Service{config: cfg, mapping: mapping, proof: proof, claims: claims, attempt: attempt}, nil
+}
+
+// wireProfileMatches builds the wire provider once, without I/O and with a
+// placeholder secret that is never sent, and reports whether it keeps the
+// configured profile unchanged. A profile the provider would rebuild, such as
+// a clock skew other than the provider's own, could never complete, so it is
+// refused at construction rather than after a callback borrows secrets.
+func wireProfileMatches(cfg Config, claims []string) bool {
+	var secret []byte
+	if cfg.Profile.Profile.ClientAuthentication != oauth.PublicClient {
+		secret = []byte("trusted-config-validation")
+	}
+	provider, err := (&Service{config: cfg, claims: claims}).provider(secret)
+	if err != nil {
+		return false
+	}
+	provider.Close()
+	return true
 }
 
 func validateIdentitySelection(mapping sso.AttributeMappingSpec, proof sso.IdentityProofPolicySpec, encoding oauth.OAuth2SubjectEncoding) error {

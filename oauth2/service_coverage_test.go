@@ -92,8 +92,8 @@ func mappingFor(t *testing.T, email, verified, name string) sso.AttributeMapping
 }
 
 // New refuses a missing clock, an identity proof that does not match the
-// subject encoding or mapping, an invalid authorization and a role selection
-// without role snapshots.
+// subject encoding or mapping, an invalid authorization, a role selection
+// without role snapshots and a profile the wire provider would rebuild.
 func TestNewRefusesUncompletableConfiguration(t *testing.T) {
 	for name, mutate := range map[string]func(*testing.T, *adapterFixture){
 		"no clock": func(_ *testing.T, f *adapterFixture) { f.config.Clock = nil },
@@ -108,6 +108,9 @@ func TestNewRefusesUncompletableConfiguration(t *testing.T) {
 		},
 		"invalid authorization state":   func(_ *testing.T, f *adapterFixture) { f.config.Authorization.State = "short" },
 		"role claims without snapshots": func(_ *testing.T, f *adapterFixture) { f.config.RoleClaimNames = []string{"admin"} },
+		// The wire provider keeps its own one-minute skew, so a profile with
+		// another skew could never complete.
+		"clock skew the wire provider replaces": func(_ *testing.T, f *adapterFixture) { f.config.Profile.Profile.ClockSkew = 0 },
 	} {
 		f := newAdapterFixture(t)
 		mutate(t, f)
@@ -312,18 +315,6 @@ func TestExchangeHonorsTheSecretBorrowerContract(t *testing.T) {
 				t.Fatal("a broken borrower produced identity, exchanged unexpectedly or reached token handoff", f.posts.Load())
 			}
 		})
-	}
-}
-
-// The wire provider fixes its clock skew at one minute. A configured profile
-// with any other skew no longer matches the provider built from it, so the
-// completion is refused before any token request.
-func TestCompleteRefusesAProfileTheWireProviderRebuildsDifferently(t *testing.T) {
-	f := newAdapterFixture(t)
-	f.config.Profile.Profile.ClockSkew = 0
-	assertion, err := complete(t, f)
-	if !errors.Is(err, sso.ErrForbidden) || assertion.ProviderSubject != "" || f.posts.Load() != 0 || f.handoffs.Load() != 0 {
-		t.Fatal("a profile the wire provider rebuilds differently was exchanged", err)
 	}
 }
 
