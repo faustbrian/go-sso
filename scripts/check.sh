@@ -20,6 +20,8 @@
 #   TEST_TAGS     build tags for go vet and go test, e.g. "integration";
 #                 the environment may set it for one run, as CI does to vet
 #                 the integration build without running its tests
+#   COVER_DIR     when set, the test step writes one statement-coverage
+#                 profile per module there, for tools/cmd/covmerge
 set -euo pipefail
 
 RACE_MODULES=(all)
@@ -83,8 +85,10 @@ for module in "${modules[@]}"; do
       test)
         race=()
         selected "$module" ${RACE_MODULES[@]+"${RACE_MODULES[@]}"} && race=(-race)
+        cover=()
+        [[ -n "${COVER_DIR:-}" ]] && mkdir -p "$COVER_DIR" && cover=(-covermode=atomic -coverprofile="$COVER_DIR/unit-${module//\//_}.out")
         echo "== $module: go test ${race[@]+"${race[@]}"}"
-        (cd "$module" && go test ${tags[@]+"${tags[@]}"} ${race[@]+"${race[@]}"} ${count[@]+"${count[@]}"} ./...) ;;
+        (cd "$module" && go test ${tags[@]+"${tags[@]}"} ${race[@]+"${race[@]}"} ${cover[@]+"${cover[@]}"} ${count[@]+"${count[@]}"} ./...) ;;
       lint)
         echo "== $module: glippy"
         # glippy reads contract files relative to the module, so a module's

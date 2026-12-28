@@ -27,6 +27,21 @@ jobs:
         with:
           go-version-file: .go-version
       - run: scripts/check.sh
+        env:
+          COVER_DIR: ${{ runner.temp }}/cover
+      # Statement coverage per module from check.sh's unit profiles, enforced
+      # against .coverage-floors with the named .coverage-exclusions. The
+      # postgres module has no floor: most of its code runs only in the
+      # postgres-integration shards, whose tests are not profiled here.
+      - name: Coverage floors
+        env:
+          COVER_DIR: ${{ runner.temp }}/cover
+        run: |
+          (cd tools && GOWORK=off go build -o "$RUNNER_TEMP/covmerge" ./cmd/covmerge)
+          { echo "### Statement coverage"; "$RUNNER_TEMP/covmerge" -root . -floors .coverage-floors -exclusions .coverage-exclusions -enforce "$COVER_DIR"/*.out; } | tee -a "$GITHUB_STEP_SUMMARY"
+      # tools/ is not a checked module, so the covmerge tests run here.
+      - name: CI tool tests
+        run: (cd tools && GOWORK=off go test ./cmd/covmerge)
       # The integration build needs PostgreSQL to run, not to compile. Vet it
       # so a type or import break there fails CI instead of staying hidden.
       - run: TEST_TAGS="integration" scripts/check.sh vet

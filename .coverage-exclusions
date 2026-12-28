@@ -1,0 +1,6 @@
+# Coverage exclusions read by tools/cmd/covmerge: dir/file.go:start-end  reason.
+# Each entry must match a whole uncovered profile block and carry a reason.
+# CI runs covmerge with -enforce, so a stale, partial, covered or duplicate
+# entry fails the check job. An entry for a module with no profile in the run
+# is skipped with a note. List only dead defensive checks no test can reach,
+# never race guards reachable by chance.
