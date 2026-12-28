@@ -153,12 +153,9 @@ func unusableSigner(signer crypto.Signer) bool {
 		return len(key) != ed25519.PrivateKeySize
 	}
 	value := reflect.ValueOf(signer)
-	switch value.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
-		return value.IsNil()
-	default:
-		return false
-	}
+	kind := value.Kind()
+	nilable := kind == reflect.Pointer || kind == reflect.Map || kind == reflect.Slice || kind == reflect.Func || kind == reflect.Chan
+	return nilable && value.IsNil()
 }
 
 // signRedirectRequest owns only the closed outbound SAMLRequest binding. It

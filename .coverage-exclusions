@@ -59,9 +59,9 @@ saml/logout_redirect.go:202-203  encoding/xml marshals the fixed generated logou
 saml/metadata.go:103-104  /slo has the same length and shape as the validated /acs route, so the derived URL is always valid
 saml/metadata.go:196-197  encoding/xml marshals the fixed generated metadata without error
 saml/redirect.go:122-123  the AuthnRequest encoder marshals and deflates fixed fields without error
-saml/redirect.go:220-221  encoding/xml marshals the fixed AuthnRequest fields without error
-saml/redirect.go:229-230  flate.NewWriter with DefaultCompression cannot fail
-saml/redirect.go:234-235  flate writes to a bytes.Buffer without error
+saml/redirect.go:217-218  encoding/xml marshals the fixed AuthnRequest fields without error
+saml/redirect.go:226-227  flate.NewWriter with DefaultCompression cannot fail
+saml/redirect.go:231-232  flate writes to a bytes.Buffer without error
 saml/response_attributes.go:174-175  the NameID subject was already validated to the attribute value limits
 saml/response_attributes.go:189-190  every assertion field was already validated to the protocol assertion limits
 saml/response_binding.go:78-79  every bound in validUntil was already checked against now with the same skew
