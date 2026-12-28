@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strconv"
 	"time"
@@ -54,6 +55,19 @@ type EnforcementActivationRequest struct {
 	ExpectedVersion uint64
 	Domain          string
 	Provider        sso.ProviderID
+}
+
+func (EnforcementActivationRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.EnforcementActivationRequest(redacted)"))
+}
+func (EnforcementActivationRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.EnforcementActivationRequest(redacted)")
+}
+func (EnforcementActivationRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (EnforcementActivationRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // EnforcementActivationResult is the original required policy and its durable

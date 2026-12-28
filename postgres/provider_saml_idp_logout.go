@@ -31,6 +31,19 @@ type ProviderSAMLIDPLogoutConfig struct {
 	Providers []ProviderSAMLIDPLogoutProfile
 }
 
+func (ProviderSAMLIDPLogoutConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLIDPLogoutConfig(redacted)"))
+}
+func (ProviderSAMLIDPLogoutConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderSAMLIDPLogoutConfig(redacted)")
+}
+func (ProviderSAMLIDPLogoutConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderSAMLIDPLogoutConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // ProviderSAMLIDPLogoutRequest is the request branch of the trusted POST form.
 // Pass all values so duplicates deny. The caller must not mutate the slice
 // during the call. RelayState is not selected by this native profile.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `CallbackEvidence` now redacts Format and LogValue output and refuses
+  JSON and text encodings, like the login transaction it carries.
+
 - Add opt-in single-pair discovery metadata caching with bounded TTL, shared
   synchronous refresh and no stale or failed-result fallback. Existing fetcher
   transport policy and native registration/retry authority remain unchanged.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	auditpg "github.com/faustbrian/go-audit/postgres"
@@ -38,6 +39,19 @@ type ProviderGrantRevocationEndpoint struct {
 type ProviderGrantRevocationConfig struct {
 	Session   session.ServiceConfig
 	Endpoints []ProviderGrantRevocationEndpoint
+}
+
+func (ProviderGrantRevocationConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderGrantRevocationConfig(redacted)"))
+}
+func (ProviderGrantRevocationConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderGrantRevocationConfig(redacted)")
+}
+func (ProviderGrantRevocationConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderGrantRevocationConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderGrantRevocationBrowser carries the current enterprise cookie and

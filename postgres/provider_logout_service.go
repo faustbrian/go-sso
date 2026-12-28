@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -48,6 +49,19 @@ type ProviderLogoutStartRequest struct {
 	ProviderID     string
 	IdempotencyKey identity.IdempotencyKey
 	FinalRedirect  string
+}
+
+func (ProviderLogoutStartRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderLogoutStartRequest(redacted)"))
+}
+func (ProviderLogoutStartRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderLogoutStartRequest(redacted)")
+}
+func (ProviderLogoutStartRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderLogoutStartRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderLogoutBrowser carries the actual original cookie and session CSRF.

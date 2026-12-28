@@ -36,9 +36,16 @@ jobs:
           path: ${{ runner.temp }}/cover
           if-no-files-found: ignore
           retention-days: 14
-      # tools/ is not a checked module, so the covmerge tests run here.
+      # tools/ is not a checked module, so its command tests run here.
       - name: CI tool tests
-        run: (cd tools && GOWORK=off go test ./cmd/covmerge)
+        run: (cd tools && GOWORK=off go test ./cmd/covmerge ./cmd/redactguard)
+      # Every type that redacts Format must refuse JSON and text, and every
+      # exported struct holding a redacted value must redact Format itself,
+      # unless .redaction-allowlist names it with a reason.
+      - name: Redaction guard
+        run: |
+          (cd tools && GOWORK=off go build -o "$RUNNER_TEMP/redactguard" ./cmd/redactguard)
+          "$RUNNER_TEMP/redactguard" -allowlist .redaction-allowlist ./... ./domain-verification/... ./oauth2/... ./oidc/... ./saml/... ./postgres/...
       # The integration build needs PostgreSQL to run, not to compile. Vet it
       # so a type or import break there fails CI instead of staying hidden.
       - run: TEST_TAGS="integration" scripts/check.sh vet

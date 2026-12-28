@@ -2,6 +2,7 @@ package sso
 
 import (
 	"fmt"
+	"log/slog"
 	"net/url"
 	"unicode/utf8"
 
@@ -108,6 +109,19 @@ type ProviderRegisterOidcRequest struct {
 	Domains        []string
 	Mapping        AttributeMapping
 	IdempotencyKey identity.IdempotencyKey
+}
+
+func (ProviderRegisterOidcRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.ProviderRegisterOidcRequest(redacted)"))
+}
+func (ProviderRegisterOidcRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.ProviderRegisterOidcRequest(redacted)")
+}
+func (ProviderRegisterOidcRequest) MarshalJSON() ([]byte, error) {
+	return nil, ErrSensitiveSerialization
+}
+func (ProviderRegisterOidcRequest) MarshalText() ([]byte, error) {
+	return nil, ErrSensitiveSerialization
 }
 
 // ProviderRegisterOidcResult contains no secret or sign-in permission. The

@@ -35,6 +35,15 @@ type OIDCCallbackEvidence struct {
 	ExpiresAt   time.Time
 }
 
+func (OIDCCallbackEvidence) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.OIDCCallbackEvidence(redacted)"))
+}
+func (OIDCCallbackEvidence) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.OIDCCallbackEvidence(redacted)")
+}
+func (OIDCCallbackEvidence) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+func (OIDCCallbackEvidence) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+
 // OIDCCallbackAdapterConfig supplies original custody and the selected static
 // transport. Hooks must be called synchronously and not retained. The first
 // borrows the installed secret and retained verifier once. The second borrows

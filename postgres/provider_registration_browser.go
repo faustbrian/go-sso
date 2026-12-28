@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -68,6 +69,19 @@ type ProviderRegistrationBrowserRequest struct {
 	Domains        []string
 	Mapping        sso.AttributeMapping
 	Key            identity.IdempotencyKey
+}
+
+func (ProviderRegistrationBrowserRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderRegistrationBrowserRequest(redacted)"))
+}
+func (ProviderRegistrationBrowserRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderRegistrationBrowserRequest(redacted)")
+}
+func (ProviderRegistrationBrowserRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderRegistrationBrowserRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderRegistrationBrowserService exposes disabled static OIDC registration

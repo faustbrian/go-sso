@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 
@@ -51,6 +52,19 @@ type ProviderLoginCompletionConfig struct {
 	// fresh sign-in or link proposal before it is sealed, and observes its
 	// known outcome after the transaction closes.
 	Hooks *LoginHooks
+}
+
+func (ProviderLoginCompletionConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderLoginCompletionConfig(redacted)"))
+}
+func (ProviderLoginCompletionConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderLoginCompletionConfig(redacted)")
+}
+func (ProviderLoginCompletionConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderLoginCompletionConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderLoginCallbackRequest is for an owned query transport after parsing

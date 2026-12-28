@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `NativeDomainVerificationRequest`, `ProtocolStartCommand`,
+  `ProviderRegisterOidcRequest` and `ProviderUpdateRequest` hold redacted
+  values such as idempotency keys, login transactions and static metadata,
+  and now redact as a whole: Format and LogValue show only the type, and
+  JSON and text encodings return `ErrSensitiveSerialization`.
+
 - `DiscoverRequest` now refuses JSON and text encodings with
   `ErrSensitiveSerialization`, like every other request type. It can carry a
   user's email address, which `json.Marshal` previously wrote out in full.

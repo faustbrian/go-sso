@@ -1,0 +1,31 @@
+# Types tools/cmd/redactguard exempts, read by CI's check job. Each line is
+# "importpath.Type reason". A listed type is neither checked nor looked
+# through. An entry that exempts nothing, or that has no reason, fails the
+# check. List only receipts, wire or digest encodings, and values with
+# nothing sensitive to print.
+github.com/faustbrian/go-identity.CommandResult native command receipt of opaque identifiers; redaction policy belongs to go-identity
+github.com/faustbrian/go-sso/domain-verification.HTTPSFetcherConfig timeout, resolver, dialer and root pool, nothing secret; json.Marshal already fails on DialContext
+github.com/faustbrian/go-sso/postgres.StaticOAuth2LoginProfile json.Marshal into the login-start configuration digest (provider_login_start_service.go)
+github.com/faustbrian/go-sso/postgres.StaticOIDCLoginProfile json.Marshal into the login-start configuration digest (provider_login_start_service.go)
+github.com/faustbrian/go-sso.DomainChallengeState receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso.DomainRouteBinding receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso.IdentityProofPolicySpec receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.DirectoryMixedDrift receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.DirectorySyncSCIMDeletionAcknowledgement receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.DirectoryUserDrift receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.EnforcementActivationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.EnforcementDeactivationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionAuditAcknowledgementResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionAuthorizationCacheApplicationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionAuthorizationConsumerApplicationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionOrganizationConsumerApplicationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionSCIMMembershipGrantTarget receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionSCIMOrganizationConsumerApplicationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionSCIMSettlementResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionSSOAcknowledgement receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionSSOOIDCAcknowledgementResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionSessionAcknowledgementResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderDeletionSessionCacheConsumerApplicationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.ProviderGrantRefreshResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.SSOAnonymizationResult receipt returned to the caller; its redacted leaf refuses encoding by itself
+github.com/faustbrian/go-sso/postgres.SSOOrganizationDeletionResult receipt returned to the caller; its redacted leaf refuses encoding by itself

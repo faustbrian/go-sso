@@ -43,6 +43,15 @@ type CallbackEvidence struct {
 	HasAuthenticationTime             bool
 }
 
+func (CallbackEvidence) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("oidc.CallbackEvidence(redacted)"))
+}
+func (CallbackEvidence) LogValue() slog.Value {
+	return slog.StringValue("oidc.CallbackEvidence(redacted)")
+}
+func (CallbackEvidence) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+func (CallbackEvidence) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+
 // CallbackCustody is supplied by the coordinator only after acknowledgement
 // of the original one-use reservation. Hooks are synchronous, must honor
 // cancellation, and must not retain the borrowed material.

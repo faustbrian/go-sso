@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -52,6 +53,19 @@ type ProviderCredentialsBrowserRequest struct {
 	CredentialReference sso.EncryptedCredentialReference
 	OverlapPolicy       sso.CredentialOverlapPolicy
 	Key                 identity.IdempotencyKey
+}
+
+func (ProviderCredentialsBrowserRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderCredentialsBrowserRequest(redacted)"))
+}
+func (ProviderCredentialsBrowserRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderCredentialsBrowserRequest(redacted)")
+}
+func (ProviderCredentialsBrowserRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderCredentialsBrowserRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderCredentialsBrowserService exposes only native disabled static OIDC

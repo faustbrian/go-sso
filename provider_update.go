@@ -2,6 +2,7 @@ package sso
 
 import (
 	"fmt"
+	"log/slog"
 	"net/url"
 
 	identity "github.com/faustbrian/go-identity"
@@ -124,6 +125,15 @@ type ProviderUpdateRequest struct {
 	Mapping         AttributeMapping
 	IdempotencyKey  identity.IdempotencyKey
 }
+
+func (ProviderUpdateRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.ProviderUpdateRequest(redacted)"))
+}
+func (ProviderUpdateRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.ProviderUpdateRequest(redacted)")
+}
+func (ProviderUpdateRequest) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
+func (ProviderUpdateRequest) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
 
 // ProviderUpdateResult returns the original successor's detached safe metadata
 // and native completion. Unknown completion never returns provider metadata.

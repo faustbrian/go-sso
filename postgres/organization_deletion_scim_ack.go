@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"reflect"
@@ -42,6 +43,19 @@ type OrganizationDeletionSCIMAcknowledgementConfig struct {
 	PolicyVersion    uint64
 	Coordinator      kernel.CoordinatorConfig
 	Acknowledgements DirectorySyncSCIMDeletionAcknowledgementConfig
+}
+
+func (OrganizationDeletionSCIMAcknowledgementConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.OrganizationDeletionSCIMAcknowledgementConfig(redacted)"))
+}
+func (OrganizationDeletionSCIMAcknowledgementConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.OrganizationDeletionSCIMAcknowledgementConfig(redacted)")
+}
+func (OrganizationDeletionSCIMAcknowledgementConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (OrganizationDeletionSCIMAcknowledgementConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // OrganizationDeletionSCIMAcknowledgement produces SSO's signed retirement

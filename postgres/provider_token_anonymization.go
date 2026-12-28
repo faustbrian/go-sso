@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
 	"time"
@@ -58,6 +59,19 @@ type SSOAnonymizationConfig struct {
 	CurrentKeyVersion      uint32
 	RetainedKeys           map[uint32]identity.LifecycleAcknowledgementEvidenceKey
 	MaximumDuration        time.Duration
+}
+
+func (SSOAnonymizationConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.SSOAnonymizationConfig(redacted)"))
+}
+func (SSOAnonymizationConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.SSOAnonymizationConfig(redacted)")
+}
+func (SSOAnonymizationConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (SSOAnonymizationConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // SSOAnonymization is the "sso" consumer of user anonymization. The applied

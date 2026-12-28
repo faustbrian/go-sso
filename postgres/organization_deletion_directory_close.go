@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"strconv"
@@ -43,6 +44,19 @@ type OrganizationDeletionDirectoryCloseConfig struct {
 	PolicyID        string
 	PolicyVersion   uint64
 	Coordinator     kernel.CoordinatorConfig
+}
+
+func (OrganizationDeletionDirectoryCloseConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.OrganizationDeletionDirectoryCloseConfig(redacted)"))
+}
+func (OrganizationDeletionDirectoryCloseConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.OrganizationDeletionDirectoryCloseConfig(redacted)")
+}
+func (OrganizationDeletionDirectoryCloseConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (OrganizationDeletionDirectoryCloseConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // OrganizationDeletionDirectoryClose closes a deleted organization's open

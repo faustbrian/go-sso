@@ -25,6 +25,19 @@ type SAMLSigninStartRequest struct {
 	IdempotencyKey                 identity.IdempotencyKey
 }
 
+func (SAMLSigninStartRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.SAMLSigninStartRequest(redacted)"))
+}
+func (SAMLSigninStartRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.SAMLSigninStartRequest(redacted)")
+}
+func (SAMLSigninStartRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (SAMLSigninStartRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // SAMLAuthnRedirectInput is projected from the installed provider configuration
 // and original start command, not from browser-supplied endpoint or signing data.
 // RelayState is opaque and must not be logged.

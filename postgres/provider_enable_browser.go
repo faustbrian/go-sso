@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strconv"
@@ -75,6 +76,19 @@ type ProviderEnableBrowserRequest struct {
 	ExpectedVersion uint64
 	Domain          string
 	Key             identity.IdempotencyKey
+}
+
+func (ProviderEnableBrowserRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderEnableBrowserRequest(redacted)"))
+}
+func (ProviderEnableBrowserRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderEnableBrowserRequest(redacted)")
+}
+func (ProviderEnableBrowserRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderEnableBrowserRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 func (r ProviderEnableBrowserRequest) validate() error {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `CallbackEvidence` now redacts Format and LogValue output and refuses
+  JSON and text encodings, like the login transaction it carries.
+
 - Refuse at construction, in `New` and `NewWithRoleSnapshot`, a profile that
   the wire provider would rebuild differently, such as a clock skew other than
   the provider's own, or an HTTP transport the provider refuses. Such a

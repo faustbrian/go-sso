@@ -34,6 +34,19 @@ type OAuth2ProtocolEvidence struct {
 	ExpiresAt   time.Time
 }
 
+func (OAuth2ProtocolEvidence) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.OAuth2ProtocolEvidence(redacted)"))
+}
+func (OAuth2ProtocolEvidence) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.OAuth2ProtocolEvidence(redacted)")
+}
+func (OAuth2ProtocolEvidence) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (OAuth2ProtocolEvidence) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // OAuth2ProtocolAdapterConfig binds the adapter to authenticated native
 // custody. Authorization contains retained browser state; do not disclose it
 // outside protocol wire processing. Both callback hooks and observation fields

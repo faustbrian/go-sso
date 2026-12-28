@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
 	"time"
@@ -73,6 +74,19 @@ type SSOOrganizationDeletionConfig struct {
 	CurrentKeyVersion          uint32
 	RetainedKeys               map[uint32]identity.LifecycleAcknowledgementEvidenceKey
 	MaximumDuration            time.Duration
+}
+
+func (SSOOrganizationDeletionConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.SSOOrganizationDeletionConfig(redacted)"))
+}
+func (SSOOrganizationDeletionConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.SSOOrganizationDeletionConfig(redacted)")
+}
+func (SSOOrganizationDeletionConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (SSOOrganizationDeletionConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // SSOOrganizationDeletionResult is either pending, with its reasons and no

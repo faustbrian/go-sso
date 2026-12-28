@@ -40,6 +40,15 @@ type CallbackEvidence struct {
 	ExpiresAt   time.Time
 }
 
+func (CallbackEvidence) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("oauth2.CallbackEvidence(redacted)"))
+}
+func (CallbackEvidence) LogValue() slog.Value {
+	return slog.StringValue("oauth2.CallbackEvidence(redacted)")
+}
+func (CallbackEvidence) MarshalJSON() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+func (CallbackEvidence) MarshalText() ([]byte, error) { return nil, sso.ErrSensitiveSerialization }
+
 // CallbackCustody is constructed by the SSO coordinator only after it has
 // reserved the original one-use callback. A new Service cannot reserve a new
 // attempt. Both collaborators must be synchronous and honor cancellation.

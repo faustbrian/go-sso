@@ -100,6 +100,15 @@ type ProtocolStartCommand struct {
 	Provider    Provider
 }
 
+func (ProtocolStartCommand) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.ProtocolStartCommand(redacted)"))
+}
+func (ProtocolStartCommand) LogValue() slog.Value {
+	return slog.StringValue("sso.ProtocolStartCommand(redacted)")
+}
+func (ProtocolStartCommand) MarshalJSON() ([]byte, error) { return nil, ErrSensitiveSerialization }
+func (ProtocolStartCommand) MarshalText() ([]byte, error) { return nil, ErrSensitiveSerialization }
+
 // ValidateAt checks that the provider metadata belongs to the unchanged login
 // transaction. It does not replace the caller's current provider or domain check.
 func (c ProtocolStartCommand) ValidateAt(now time.Time) (uint64, error) {

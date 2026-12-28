@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
 
@@ -44,6 +46,19 @@ type ProviderDeletionSessionSettlementQuery struct {
 	Login            *ProviderLoginService
 	FailedRevocation identity.CommandID
 	FailedCheckpoint identity.CommandID
+}
+
+func (ProviderDeletionSessionSettlementQuery) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderDeletionSessionSettlementQuery(redacted)"))
+}
+func (ProviderDeletionSessionSettlementQuery) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderDeletionSessionSettlementQuery(redacted)")
+}
+func (ProviderDeletionSessionSettlementQuery) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderDeletionSessionSettlementQuery) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderDeletionSessionSettlementProgress is the durable progress of one

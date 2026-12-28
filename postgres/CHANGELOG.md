@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- 21 requests, evidence values, configurations and queries that hold a
+  redacted value now redact as a whole: Format and LogValue show only the
+  type, and JSON and text encodings return `ErrSensitiveSerialization`.
+  Among them are the browser request types, the enforcement requests,
+  `SAMLSigninStartRequest`, `ProviderLogoutStartRequest`, the login
+  completion, grant and deletion configurations, and the session deletion
+  queries.
+
 - `ProviderSAMLLogoutResponseResult`, which `SettleResponse` and
   `SettleResponseWithRelayState` return, now redacts Format and LogValue
   output and refuses JSON and text encodings, like the other SAML logout

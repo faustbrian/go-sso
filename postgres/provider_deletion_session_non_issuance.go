@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"log/slog"
 
 	identity "github.com/faustbrian/go-identity"
 	sessionpg "github.com/faustbrian/go-identity/session/postgres"
@@ -19,6 +21,19 @@ type ProviderDeletionSessionNonIssuanceQuery struct {
 	Source          ProviderDeletionSessionSource
 	SourceCommandID identity.CommandID
 	Login           *ProviderLoginService
+}
+
+func (ProviderDeletionSessionNonIssuanceQuery) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderDeletionSessionNonIssuanceQuery(redacted)"))
+}
+func (ProviderDeletionSessionNonIssuanceQuery) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderDeletionSessionNonIssuanceQuery(redacted)")
+}
+func (ProviderDeletionSessionNonIssuanceQuery) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderDeletionSessionNonIssuanceQuery) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ObserveProviderDeletionSessionNonIssuance reads the native terminal proof

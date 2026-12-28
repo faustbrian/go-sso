@@ -1,6 +1,8 @@
 package sso
 
 import (
+	"fmt"
+	"log/slog"
 	"time"
 
 	identity "github.com/faustbrian/go-identity"
@@ -52,4 +54,17 @@ type NativeDomainVerificationRequest struct {
 	OwnershipVersion, ClaimVersion, Generation uint64
 	Method                                     DomainProofMethod
 	Key                                        identity.IdempotencyKey
+}
+
+func (NativeDomainVerificationRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.NativeDomainVerificationRequest(redacted)"))
+}
+func (NativeDomainVerificationRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.NativeDomainVerificationRequest(redacted)")
+}
+func (NativeDomainVerificationRequest) MarshalJSON() ([]byte, error) {
+	return nil, ErrSensitiveSerialization
+}
+func (NativeDomainVerificationRequest) MarshalText() ([]byte, error) {
+	return nil, ErrSensitiveSerialization
 }

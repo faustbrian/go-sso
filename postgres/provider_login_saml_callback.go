@@ -71,6 +71,19 @@ type ProviderSAMLLoginCompletionConfig struct {
 	Hooks *LoginHooks
 }
 
+func (ProviderSAMLLoginCompletionConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderSAMLLoginCompletionConfig(redacted)"))
+}
+func (ProviderSAMLLoginCompletionConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderSAMLLoginCompletionConfig(redacted)")
+}
+func (ProviderSAMLLoginCompletionConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderSAMLLoginCompletionConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+
 // ProviderSAMLLoginCompletionService owns SP-initiated linked-member SAML ACS
 // over the selected start. It has no network, pool, migration or route lifecycle.
 type ProviderSAMLLoginCompletionService struct {

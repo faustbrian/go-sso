@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	authentication "github.com/faustbrian/go-authentication/v2"
@@ -49,6 +50,19 @@ type ProviderUpdateBrowserRequest struct {
 	Configuration   sso.TypedProviderConfiguration
 	Mapping         sso.AttributeMapping
 	Key             identity.IdempotencyKey
+}
+
+func (ProviderUpdateBrowserRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderUpdateBrowserRequest(redacted)"))
+}
+func (ProviderUpdateBrowserRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderUpdateBrowserRequest(redacted)")
+}
+func (ProviderUpdateBrowserRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderUpdateBrowserRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderUpdateBrowserService exposes only disabled static provider updates.

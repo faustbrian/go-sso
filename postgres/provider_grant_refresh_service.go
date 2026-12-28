@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"log/slog"
 
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
@@ -23,6 +25,19 @@ type ProviderGrantRefreshProvider struct {
 type ProviderGrantRefreshConfig struct {
 	Session   session.ServiceConfig
 	Providers []ProviderGrantRefreshProvider
+}
+
+func (ProviderGrantRefreshConfig) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.ProviderGrantRefreshConfig(redacted)"))
+}
+func (ProviderGrantRefreshConfig) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.ProviderGrantRefreshConfig(redacted)")
+}
+func (ProviderGrantRefreshConfig) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (ProviderGrantRefreshConfig) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // ProviderGrantRefreshBrowser carries the current enterprise cookie, trusted

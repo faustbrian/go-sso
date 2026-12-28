@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -52,6 +53,19 @@ type EnforcementDeactivationRequest struct {
 	// with the emergency break-glass disable, then activate it again, which
 	// records its domain.
 	VerifiedDomains []string
+}
+
+func (EnforcementDeactivationRequest) Format(s fmt.State, _ rune) {
+	_, _ = s.Write([]byte("sso.postgres.EnforcementDeactivationRequest(redacted)"))
+}
+func (EnforcementDeactivationRequest) LogValue() slog.Value {
+	return slog.StringValue("sso.postgres.EnforcementDeactivationRequest(redacted)")
+}
+func (EnforcementDeactivationRequest) MarshalJSON() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
+}
+func (EnforcementDeactivationRequest) MarshalText() ([]byte, error) {
+	return nil, sso.ErrSensitiveSerialization
 }
 
 // EnforcementDeactivationResult contains the disabled successor policy and
