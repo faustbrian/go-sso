@@ -1,13 +1,11 @@
 # Statement coverage floors per module directory, read by tools/cmd/covmerge
-# in CI's check job, which fails when a module falls below its floor. Recorded
-# from the unit tests at 07f6c0e, each rounded down to the whole percent; a
-# floor only rises. domain-verification sits one point lower because one of its
-# deadline paths varies between two equivalent lines from run to run. The
-# postgres module has no floor: its integration tests run in the
-# postgres-integration shards, which are not profiled. W3 is 100 with named
-# exclusions.
+# in CI's check job, which fails when a module falls below its floor. Each is
+# the module's unit coverage after .coverage-exclusions, rounded down to the
+# whole percent; a floor only rises. The postgres module has no floor: its
+# integration tests run in the postgres-integration shards, which are not
+# profiled. W3 is 100 with named exclusions.
 . = 82
-domain-verification = 96
-oauth2 = 80
-oidc = 97
-saml = 88
+domain-verification = 100
+oauth2 = 100
+oidc = 100
+saml = 100

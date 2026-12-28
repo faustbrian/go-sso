@@ -4,3 +4,72 @@
 # entry fails the check job. An entry for a module with no profile in the run
 # is skipped with a note. List only dead defensive checks no test can reach,
 # never race guards reachable by chance.
+domain-verification/dns.go:243-244  idna.Lookup.ToASCII already enforces STD3 [a-z0-9-] labels before this byte check runs
+domain-verification/dns.go:254-255  EffectiveTLDPlusOne fails only for a bare suffix, an empty label or a trailing dot, all refused by the checks above it
+domain-verification/dns.go:292-293  the native issued request refuses a DNS claim whose TXT owner exceeds 254 octets, and Observe validates the request first
+domain-verification/https.go:145-146  net/http dials only "tcp" to the fixed request URL's domain on port 443, and no proxy is consulted
+domain-verification/https.go:168-169  http.NewRequestWithContext with a fixed GET method, a canonical domain and a fixed path cannot fail
+domain-verification/https.go:179-180  TLS verification is never skipped, so a returned HTTPS response always carries verified chains
+domain-verification/https.go:263-264  the window is checked to start inside the challenge and the TTL is at least a second, so the observation always builds
+oauth2/claims.go:11-12  New binds protocol oauth2, the mapping version and base.Issuer == proof.Issuer; the wire identity carries the configured issuer and a non-empty subject
+oauth2/claims.go:16-17  projectOAuth2UserInfoClaims yields exactly one observation per configured claim name
+oauth2/claims.go:28-29  projectOAuth2UserInfoClaims yields the observations in configured order
+oauth2/claims.go:46-46  oauth defines only absent, null, string and bool OAuth2 claim kinds
+oauth2/role_claims.go:50-51  the attributes were built by sso.NewVerifiedAttribute, and Spec fails only for a zero attribute
+oauth2/role_claims.go:62-63  VerifiedAttributeSpec validation ignores the Verified and Authoritative flags, the only fields changed
+oauth2/role_snapshot.go:26-27  OAuthRoleSnapshotPolicy.Spec fails only when the policy is not enabled, which NewWithRoleSnapshot checked first
+oauth2/role_snapshot.go:54-55  a wire provider built without a snapshot policy returns no snapshot evidence
+oauth2/role_snapshot.go:63-64  snapshot evidence that passed ValidateAt always returns its spec
+oauth2/service.go:183-184  oauth renders the validated authorization endpoint plus an encoded query, which always parses
+oauth2/service.go:235-236  the wire identity's provider ID is the configured provider ID
+oauth2/service.go:293-294  at oauth e96faccca907 a parsed callback is either a success with input or a denial
+oidc/claims.go:89-90  the provider is built from the configured profile, so the verified identity carries its provider ID and issuer
+oidc/claims.go:93-94  the provider projects exactly the selected claims, so their count matches
+oidc/claims.go:97-98  the provider projects the selected claims in configured order
+oidc/claims.go:151-151  oauth defines only absent, null, string and bool OIDC claim kinds
+oidc/registration_metadata.go:58-59  the static-metadata check refuses every discovery URL the egress policy would refuse
+oidc/registration_metadata.go:88-89  network-only: a resolution reaches its own client only through real DNS and TLS; tests drive fetchRegistrationMetadata with a fixture client
+oidc/registration_metadata.go:90-91  httpclient.New accepts the fixed registration client configuration
+oidc/registration_metadata.go:92-93  network-only: closing the client follows the real-network resolution above
+oidc/registration_metadata.go:135-136  httpclient.New accepts the fixed registration client configuration
+oidc/registration_metadata.go:146-147  http.NewRequestWithContext with a fixed GET method and a validated absolute source cannot fail
+oidc/registration_metadata.go:236-237  encoding/json yields only string tokens for object member names
+oidc/registration_metadata.go:253-253  encoding/json opens a container only with { or [
+oidc/service.go:175-176  oauth renders the authorization URL, which always parses
+oidc/service.go:293-294  at oauth 5fe1e1856c24 a parsed callback is either a success with input or a denial
+oidc/service.go:318-320  checkState already required input for a callback that is not a denial, and a denial returns before the exchange
+oidc/userinfo.go:34-35  an enabled UserInfo policy always returns its spec
+oidc/userinfo.go:71-72  oauth refuses a token response without a visible access token
+oidc/userinfo.go:75-76  http.NewRequestWithContext with a fixed GET method and a validated static HTTPS endpoint cannot fail
+saml/idp_metadata_fetch.go:52-53  network-only: a fetch reaches its own client only through real DNS and TLS; tests drive fetchMetadataWithClient through a loopback TLS client
+saml/idp_metadata_fetch.go:54-55  httpclient.New accepts the fixed metadata client configuration
+saml/idp_metadata_fetch.go:56-57  network-only: the fetch through the real-network client above
+saml/idp_metadata_fetch.go:96-97  httpclient.New accepts the fixed metadata client configuration
+saml/idp_metadata_fetch.go:107-108  http.NewRequestWithContext with a fixed GET method and a validated absolute source cannot fail
+saml/idp_metadata_logout.go:54-55  the login import already refused a role whose children are not elements
+saml/logout_post_response.go:125-126  encoding/xml marshals the fixed generated logout response without error
+saml/logout_post_response.go:134-135  exclusive canonicalization of the parsed generated response does not fail
+saml/logout_post_response.go:150-151  encoding/xml marshals the fixed generated SignedInfo without error
+saml/logout_post_response.go:158-159  exclusive canonicalization of the parsed generated SignedInfo does not fail
+saml/logout_post_response.go:177-178  encoding/xml marshals the fixed generated signed response without error
+saml/logout_post_response.go:189-189  the generated document is verified with the key and digest the signature was just checked against
+saml/logout_redirect.go:61-62  samlIdPEntityID admits only identifiers that url.Parse accepts
+saml/logout_redirect.go:136-137  the logout request encoder marshals and deflates fixed fields without error
+saml/logout_redirect.go:202-203  encoding/xml marshals the fixed generated logout request without error
+saml/metadata.go:103-104  /slo has the same length and shape as the validated /acs route, so the derived URL is always valid
+saml/metadata.go:196-197  encoding/xml marshals the fixed generated metadata without error
+saml/redirect.go:119-120  the AuthnRequest encoder marshals and deflates fixed fields without error
+saml/redirect.go:130-131  every caller refuses a nil signer before this check
+saml/redirect.go:199-200  encoding/xml marshals the fixed AuthnRequest fields without error
+saml/redirect.go:208-209  flate.NewWriter with DefaultCompression cannot fail
+saml/redirect.go:213-214  flate writes to a bytes.Buffer without error
+saml/response_attributes.go:174-175  the NameID subject was already validated to the attribute value limits
+saml/response_attributes.go:189-190  every assertion field was already validated to the protocol assertion limits
+saml/response_binding.go:78-79  every bound in validUntil was already checked against now with the same skew
+saml/response_signature.go:76-77  c14n.Digest can fail only for a relative namespace URI, depth or XML 1.1, and the target digest at :70 already walks the same declarations deeper and refuses them first
+saml/response_signature.go:273-273  samlSignatureKeyBytes admits only RSA and ECDSA keys, so no other key type reaches verification
+saml/response_xml.go:61-61  the preflight scan requires a root element
+saml/response_xml.go:198-199  text cannot exceed the 1 MiB document bound
+saml/response_xml.go:217-217  the lexical guard refuses every <! directive first
+saml/sp_protocol_adapter.go:97-98  a redirect that signed always carries a host
+saml/sp_signing_credential.go:187-188  the shape check and ParsePKCS8PrivateKey already enforce two primes, the modulus bounds, an odd exponent of at least three and a valid key
