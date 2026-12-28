@@ -21,11 +21,11 @@ oauth2/claims.go:46-46  oauth defines only absent, null, string and bool OAuth2 
 oauth2/role_claims.go:50-51  the attributes were built by sso.NewVerifiedAttribute, and Spec fails only for a zero attribute
 oauth2/role_claims.go:62-63  VerifiedAttributeSpec validation ignores the Verified and Authoritative flags, the only fields changed
 oauth2/role_snapshot.go:26-27  OAuthRoleSnapshotPolicy.Spec fails only when the policy is not enabled, which NewWithRoleSnapshot checked first
-oauth2/role_snapshot.go:54-55  a wire provider built without a snapshot policy returns no snapshot evidence
-oauth2/role_snapshot.go:63-64  snapshot evidence that passed ValidateAt always returns its spec
-oauth2/service.go:205-206  oauth renders the validated authorization endpoint plus an encoded query, which always parses
-oauth2/service.go:257-258  the wire identity's provider ID is the configured provider ID
-oauth2/service.go:315-316  at oauth e96faccca907 a parsed callback is either a success with input or a denial
+oauth2/role_snapshot.go:57-58  a wire provider built without a snapshot policy returns no snapshot evidence
+oauth2/role_snapshot.go:66-67  snapshot evidence that passed ValidateAt always returns its spec
+oauth2/service.go:207-208  oauth renders the validated authorization endpoint plus an encoded query, which always parses
+oauth2/service.go:259-260  the wire identity's provider ID is the configured provider ID
+oauth2/service.go:317-318  at oauth e96faccca907 a parsed callback is either a success with input or a denial
 oidc/claims.go:89-90  the provider is built from the configured profile, so the verified identity carries its provider ID and issuer
 oidc/claims.go:93-94  the provider projects exactly the selected claims, so their count matches
 oidc/claims.go:97-98  the provider projects the selected claims in configured order

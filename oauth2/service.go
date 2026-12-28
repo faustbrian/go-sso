@@ -102,7 +102,14 @@ func New(cfg Config) (*Service, error) {
 		return nil, sso.ErrInvalidInput
 	}
 	proof, proofErr := cfg.IdentityProof.Spec()
-	return newService(cfg, proof, proofErr)
+	service, err := newService(cfg, proof, proofErr)
+	if err != nil {
+		return nil, err
+	}
+	if !service.wireProfileMatches() {
+		return nil, sso.ErrInvalidInput
+	}
+	return service, nil
 }
 
 func newService(cfg Config, proof sso.IdentityProofPolicySpec, proofErr error) (*Service, error) {
@@ -130,9 +137,6 @@ func newService(cfg Config, proof sso.IdentityProofPolicySpec, proofErr error) (
 	}
 	cfg.Profile.Profile.Scopes = slices.Clone(base.Scopes)
 	claims := selectedClaims(mapping)
-	if !wireProfileMatches(cfg, claims) {
-		return nil, sso.ErrInvalidInput
-	}
 	var attempt *atomic.Bool
 	if cfg.Callback != nil {
 		callback := *cfg.Callback
@@ -146,17 +150,15 @@ func newService(cfg Config, proof sso.IdentityProofPolicySpec, proofErr error) (
 	return &Service{config: cfg, mapping: mapping, proof: proof, claims: claims, attempt: attempt}, nil
 }
 
-// wireProfileMatches builds the wire provider once, without I/O and with a
-// placeholder secret that is never sent, and reports whether it keeps the
-// configured profile unchanged. A profile the provider would rebuild, such as
-// a clock skew other than the provider's own, could never complete, so it is
-// refused at construction rather than after a callback borrows secrets.
-func wireProfileMatches(cfg Config, claims []string) bool {
-	var secret []byte
-	if cfg.Profile.Profile.ClientAuthentication != oauth.PublicClient {
-		secret = []byte("trusted-config-validation")
-	}
-	provider, err := (&Service{config: cfg, claims: claims}).provider(secret)
+// wireProfileMatches builds the wire provider once, exactly as completion
+// will, without I/O and with a placeholder secret that is never sent, and
+// reports whether it keeps the configured profile unchanged. A profile the
+// provider would rebuild, such as a clock skew other than the provider's own,
+// could never complete, so construction refuses it rather than a callback
+// after borrowing secrets. The shared OAuth2 profile always authenticates the
+// client with a secret, so the placeholder is always required.
+func (s *Service) wireProfileMatches() bool {
+	provider, err := s.provider([]byte("trusted-config-validation"))
 	if err != nil {
 		return false
 	}

@@ -42,6 +42,9 @@ func NewWithRoleSnapshot(cfg Config) (*Service, error) {
 	if err := service.selectRoleClaims(cfg.RoleClaimNames, selection.SnapshotClaim); err != nil {
 		return nil, err
 	}
+	if !service.wireProfileMatches() {
+		return nil, sso.ErrInvalidInput
+	}
 	return service, nil
 }
 

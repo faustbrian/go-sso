@@ -4,8 +4,9 @@
 
 - Refuse at construction, in `New` and `NewWithRoleSnapshot`, a profile that
   the wire provider would rebuild differently, such as a clock skew other than
-  the provider's own. Such a configuration was accepted before, but every
-  completion then failed after borrowing the client secret.
+  the provider's own, or an HTTP transport the provider refuses. Such a
+  configuration was accepted before, but every completion then failed after
+  borrowing the client secret.
 
 - Project explicitly selected bounded role-boolean observations through the
   existing snapshot owner. Preserve unverified representable nonboolean

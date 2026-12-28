@@ -413,13 +413,19 @@ func roleSnapshotFixture(t *testing.T, age time.Duration) *adapterFixture {
 	return f
 }
 
-// A role-snapshot service refuses construction without a clock, and refuses
-// a snapshot older than its maximum age without a token handoff.
+// A role-snapshot service refuses construction without a clock or with a
+// profile the wire provider would rebuild, and refuses a snapshot older than
+// its maximum age without a token handoff.
 func TestRoleSnapshotRefusals(t *testing.T) {
 	f := roleSnapshotFixture(t, 2*time.Second)
 	f.config.Clock = nil
 	if svc, err := oauth2.NewWithRoleSnapshot(f.config); svc != nil || !errors.Is(err, sso.ErrInvalidInput) {
 		t.Fatal("a role-snapshot service without a clock was constructed", err)
+	}
+	f = roleSnapshotFixture(t, 2*time.Second)
+	f.config.Profile.Profile.ClockSkew = 0
+	if svc, err := oauth2.NewWithRoleSnapshot(f.config); svc != nil || !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("a role-snapshot profile the wire provider would rebuild was constructed", err)
 	}
 	f = roleSnapshotFixture(t, time.Minute)
 	svc, err := oauth2.NewWithRoleSnapshot(f.config)
