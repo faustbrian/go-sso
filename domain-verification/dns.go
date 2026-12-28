@@ -115,11 +115,7 @@ func (r *DNSResolver) lookup(ctx context.Context, owner string) (dnsObservation,
 		if ctx.Err() != nil {
 			return dnsObservation{}, ctx.Err()
 		}
-		if bounded.Err() != nil {
-			return dnsObservation{}, bounded.Err()
-		}
-		var timeout net.Error
-		if errors.As(e, &timeout) && timeout.Timeout() {
+		if lookupDeadline(bounded, e) {
 			return dnsObservation{}, context.DeadlineExceeded
 		}
 		return dnsObservation{}, ErrUnavailable
@@ -140,16 +136,22 @@ func (r *DNSResolver) lookup(ctx context.Context, owner string) (dnsObservation,
 		if ctx.Err() != nil {
 			return dnsObservation{}, ctx.Err()
 		}
-		if bounded.Err() != nil {
-			return dnsObservation{}, bounded.Err()
-		}
-		var timeout net.Error
-		if errors.As(e, &timeout) && timeout.Timeout() {
+		if lookupDeadline(bounded, e) {
 			return dnsObservation{}, context.DeadlineExceeded
 		}
 		return dnsObservation{class: dnsMalformed}, ErrUnavailable
 	}
 	return classifyDNSAnswer(query, answer, r.maximumRecords, int(r.maximumBytes)), nil
+}
+
+// lookupDeadline reports a failure caused by the lookup's own deadline. The
+// socket's deadline and the lookup timer share one instant, so whichever
+// fires first, the outcome is the same: an expired timer, or a network
+// timeout the timer has not yet reported. With the caller's context live,
+// the timer can only have expired, never been cancelled.
+func lookupDeadline(bounded context.Context, cause error) bool {
+	var timeout net.Error
+	return bounded.Err() != nil || errors.As(cause, &timeout) && timeout.Timeout()
 }
 
 func classifyDNSAnswer(query, answer *dns.Msg, maximumRecords, maximumBytes int) dnsObservation {
