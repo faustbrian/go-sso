@@ -5,6 +5,8 @@ import (
 	"compress/flate"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -14,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 	"unicode"
@@ -126,10 +129,7 @@ func (p AuthnRedirectProfile) Redirect(ctx context.Context, request AuthnRequest
 }
 
 func redirectSigningKey(signer crypto.Signer) (*rsa.PublicKey, bool) {
-	if signer == nil {
-		return nil, false
-	}
-	if local, ok := signer.(*rsa.PrivateKey); ok && local == nil {
+	if signer == nil || unusableSigner(signer) {
 		return nil, false
 	}
 	key, ok := signer.Public().(*rsa.PublicKey)
@@ -138,6 +138,27 @@ func redirectSigningKey(signer crypto.Signer) (*rsa.PublicKey, bool) {
 		return nil, false
 	}
 	return key, true
+}
+
+// unusableSigner reports a signer whose Public method would panic: a typed
+// nil, or an Ed25519 key of the wrong length. It is checked explicitly
+// rather than recovered, so no borrowed method runs on an invalid value.
+func unusableSigner(signer crypto.Signer) bool {
+	switch key := signer.(type) {
+	case *rsa.PrivateKey:
+		return key == nil
+	case *ecdsa.PrivateKey:
+		return key == nil
+	case ed25519.PrivateKey:
+		return len(key) != ed25519.PrivateKeySize
+	}
+	value := reflect.ValueOf(signer)
+	switch value.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return value.IsNil()
+	default:
+		return false
+	}
 }
 
 // signRedirectRequest owns only the closed outbound SAMLRequest binding. It
