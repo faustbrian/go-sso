@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	identity "github.com/faustbrian/go-identity"
 	"github.com/faustbrian/go-sso"
@@ -125,5 +126,19 @@ func TestDirectoryRefusesAnUnknownOutcome(t *testing.T) {
 	receipts := []sso.Completion{directoryReceipt("AQEBAQEBAQEBAQEBAQEBAQ", identity.CommitOutcomeCommitted), directoryReceipt("AgICAgICAgICAgICAgICAg", identity.CommitOutcome(99))}
 	if _, err := sso.NewDirectoryApplyResult(batch, receipts); !errors.Is(err, sso.ErrInvalidInput) {
 		t.Fatal("an unknown outcome settled the batch", err)
+	}
+}
+
+// An unparseable snapshot is refused even when every cutoff sits in year one,
+// inside the snapshot window the zero instant would open.
+func TestOAuthRoleSnapshotEvidenceRefusesAnUnparseableSnapshotNearTheZeroInstant(t *testing.T) {
+	_, spec := roleSnapshotFixture(t)
+	first := time.Time{}.Add(time.Second)
+	spec.ObservedAt, spec.ValidUntil, spec.ResourceValidUntil, spec.CallbackValidUntil = first, first.Add(2*time.Second), first.Add(3*time.Second), first.Add(3*time.Second)
+	for _, snapshot := range []string{"", "x", "0"} {
+		spec.SnapshotUnixSeconds = snapshot
+		if _, err := sso.NewOAuthRoleSnapshotEvidence(spec); !errors.Is(err, sso.ErrInvalidInput) {
+			t.Fatalf("snapshot %q near the zero instant was accepted: %v", snapshot, err)
+		}
 	}
 }

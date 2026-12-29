@@ -4,8 +4,9 @@
 #
 #   scripts/mutation-ci.sh MODULE
 #
-# MODULE is a module directory such as oauth2. gremlins runs every covered
-# mutant of the module's packages; tools/cmd/mutgate then fails on any mutant
+# MODULE is a module directory such as oauth2, or . for the root module.
+# gremlins runs every covered mutant of the module's packages;
+# tools/cmd/mutgate then fails on any mutant
 # that ended neither KILLED nor NOT VIABLE and has no current, reviewed
 # disposition, on a NOT COVERED mutant outside an uncovered block that a
 # .coverage-exclusions entry holds, on a failed run, and on a stale or
@@ -18,8 +19,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -f "$root/$module/go.mod" ]] || { echo "$module is not a module directory" >&2; exit 2; }
 out="${MUTATION_OUT:-${RUNNER_TEMP:-$root}/mutation}"
 mkdir -p "$out"
-report="$out/${module//\//_}.json"
-coverage="$out/${module//\//_}.cover.out"
+name="${module//\//_}"
+if [[ "$name" == . ]]; then name=root; fi
+report="$out/$name.json"
+coverage="$out/$name.cover.out"
 export GOWORK=off
 (cd "$root/tools" && go build -o "$out/mutgate" ./cmd/mutgate)
 # A threshold or status failure is mutgate's to judge, so gremlins' own

@@ -52,7 +52,7 @@ import (
 
 func main() {
 	root := flag.String("root", ".", "repository root")
-	module := flag.String("module", "", "module directory relative to root, such as oauth2")
+	module := flag.String("module", "", "module directory relative to root, such as oauth2, or . for the root module")
 	dispositions := flag.String("dispositions", "", "file of reviewed dispositions")
 	exclusions := flag.String("exclusions", "", "coverage exclusions file whose blocks settle NOT COVERED mutants")
 	coverage := flag.String("coverage", "", "the coverage profile of the mutation run, for the excluded blocks' columns")
@@ -138,7 +138,7 @@ func run(root, module, dispositionsFile, exclusionsFile, coverageFile, reportFil
 		return nil, nil, err
 	}
 	defer file.Close()
-	entries, err := readDispositions(file, module)
+	entries, err := readDispositions(file, root, module)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,7 +167,7 @@ func run(root, module, dispositionsFile, exclusionsFile, coverageFile, reportFil
 			}
 			kinds, canDispose := disposable[m.Status]
 			if !canDispose {
-				findings = append(findings, fmt.Sprintf("%s/%s:%d:%d %s ended %s, which no disposition can accept", module, f.Filename, m.Line, m.Column, m.ID, m.Status))
+				findings = append(findings, fmt.Sprintf("%s:%d:%d %s ended %s, which no disposition can accept", path, m.Line, m.Column, m.ID, m.Status))
 				continue
 			}
 			id, err := stableID(root, module, f.Filename, m.Function, m.ID, m.Type, sources)
@@ -176,7 +176,7 @@ func run(root, module, dispositionsFile, exclusionsFile, coverageFile, reportFil
 			}
 			entry, ok := entries[id]
 			if !ok {
-				findings = append(findings, fmt.Sprintf("%s %s at %s/%s:%d:%d has no disposition", id, m.Status, module, f.Filename, m.Line, m.Column))
+				findings = append(findings, fmt.Sprintf("%s %s at %s:%d:%d has no disposition", id, m.Status, path, m.Line, m.Column))
 				continue
 			}
 			used[id] = true
@@ -237,8 +237,8 @@ func excludedBlocks(root, module, coverageFile string, exclusions []anchor.Exclu
 		if _, err := fmt.Sscanf(where[colon+1:]+" "+counts, "%d.%d,%d.%d %d %d", &sl, &sc, &el, &ec, &statements, &count); err != nil {
 			return nil, fmt.Errorf("%s:%d: malformed block %q", coverageFile, number+1, line)
 		}
-		relative, inModule := strings.CutPrefix(file, modulePath+"/")
-		if count != 0 || !inModule {
+		relative, ours := strings.CutPrefix(file, modulePath+"/")
+		if count != 0 || !ours {
 			continue
 		}
 		path := filepath.ToSlash(filepath.Join(module, relative))
@@ -278,7 +278,7 @@ func excludedBlock(blocks []coveredBlock, path string, line, column int) (anchor
 }
 
 // readDispositions keeps the module's entries, keyed by stable ID.
-func readDispositions(r io.Reader, module string) (map[string]disposition, error) {
+func readDispositions(r io.Reader, root, module string) (map[string]disposition, error) {
 	entries := map[string]disposition{}
 	scanner := bufio.NewScanner(r)
 	for line := 1; scanner.Scan(); line++ {
@@ -305,7 +305,7 @@ func readDispositions(r io.Reader, module string) (map[string]disposition, error
 		if !expiry.After(reviewed) {
 			return nil, fmt.Errorf("disposition line %d expires before it was reviewed", line)
 		}
-		if !strings.HasPrefix(id, module+"/") {
+		if !inModule(root, id, module) {
 			continue
 		}
 		if _, repeated := entries[id]; repeated {
@@ -314,6 +314,31 @@ func readDispositions(r io.Reader, module string) (map[string]disposition, error
 		entries[id] = disposition{line: line, kind: kind, reviewer: reviewer, reviewed: reviewed, expiry: expiry}
 	}
 	return entries, scanner.Err()
+}
+
+// inModule reports whether a stable ID names a file of module. A module
+// owns every file under its directory, the root module "." the whole
+// repository, except the files of a module nested inside it, which hold
+// their own go.mod.
+func inModule(root, id, module string) bool {
+	file, _, _ := strings.Cut(id, ":")
+	relative := file
+	if module != "." {
+		var ok bool
+		if relative, ok = strings.CutPrefix(file, module+"/"); !ok {
+			return false
+		}
+	}
+	for dir := relative; ; {
+		slash := strings.LastIndexByte(dir, '/')
+		if slash < 0 {
+			return true
+		}
+		dir = dir[:slash]
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(module), filepath.FromSlash(dir), "go.mod")); err == nil {
+			return false
+		}
+	}
 }
 
 // stableID builds module/file.go:Func@function:MUTATOR#N from gremlins' ID

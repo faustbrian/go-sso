@@ -94,17 +94,18 @@ jobs:
   # module per shard. Not required: it fails when a mutant survives without
   # a current, reviewed entry in .mutation-dispositions, and uploads the
   # gremlins report. Each module joins once its survivors are killed or
-  # disposed of.
+  # disposed of; . is the root module, whose full run took 54
+  # minutes locally.
   mutation:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: mutation (${{ matrix.module }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        module: [oauth2, domain-verification]
+        module: [oauth2, domain-verification, .]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

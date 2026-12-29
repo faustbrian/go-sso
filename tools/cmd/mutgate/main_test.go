@@ -220,3 +220,79 @@ func TestRunRefusesBadInput(t *testing.T) {
 		})
 	}
 }
+
+// The root module, ".", owns stable IDs without a module directory and every
+// file outside a nested module, and leaves a nested module's entries alone.
+func TestRunChecksTheRootModule(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"code.go", "go.mod"} {
+		data, err := os.ReadFile(filepath.Join("testdata", "mod", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "nested", "deeper"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "nested", "go.mod"), []byte("module example.com/mod/nested\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prints, err := fingerprints(filepath.Join(root, "code.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lived := mutant{ID: "code.go:Clamp:CONDITIONALS_BOUNDARY#1", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED", Line: 5, Column: 7}
+	undisposed := mutant{ID: "code.go:Clamp:CONDITIONALS_BOUNDARY#2", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED", Line: 8, Column: 7}
+	livedID := "code.go:Clamp@" + prints["Clamp"] + ":CONDITIONALS_BOUNDARY#1"
+	packageID := "sub/x.go:F@00000000:ARITHMETIC_BASE#1"
+	dispositions := writeDispositions(t,
+		livedID+" equivalent reviewer-a 2026-12-01 2027-03-01 the boundary value returns the same result",
+		packageID+" equivalent reviewer-a 2026-12-01 2027-03-01 a root package outside every nested module",
+		"nested/deeper/y.go:F@00000000:ARITHMETIC_BASE#1 invalid reviewer-a 2026-12-01 2027-03-01 the nested module's entry is ignored",
+	)
+	notes, findings, err := run(root, ".", dispositions, noExclusions(t), coverageFile(t), writeReport(t, 1, lived, undisposed), today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"code.go:Clamp@" + prints["Clamp"] + ":CONDITIONALS_BOUNDARY#2 LIVED at code.go:8:7 has no disposition",
+		"disposition line 2 for " + packageID + " names no surviving mutant",
+	}
+	if len(notes) != 0 || !slices.Equal(findings, want) {
+		t.Fatalf("notes %q, findings:\n%s\nwant:\n%s", notes, strings.Join(findings, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A module owns the files under its directory except those of a module
+// nested inside it, and the root module owns neither nested module's files.
+func TestInModuleStopsAtNestedModules(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"risk", "risk/valkey"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(dir), "go.mod"), []byte("module example.com/"+dir+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		module, id string
+		want       bool
+	}{
+		{"risk", "risk/x.go:F@00000000:ARITHMETIC_BASE#1", true},
+		{"risk", "risk/sub/x.go:F@00000000:ARITHMETIC_BASE#1", true},
+		{"risk", "risk/valkey/y.go:F@00000000:ARITHMETIC_BASE#1", false},
+		{"risk", "riskier/x.go:F@00000000:ARITHMETIC_BASE#1", false},
+		{"risk/valkey", "risk/valkey/y.go:F@00000000:ARITHMETIC_BASE#1", true},
+		{".", "code.go:F@00000000:ARITHMETIC_BASE#1", true},
+		{".", "risk/x.go:F@00000000:ARITHMETIC_BASE#1", false},
+		{".", "risk/valkey/y.go:F@00000000:ARITHMETIC_BASE#1", false},
+	} {
+		if got := inModule(root, tc.id, tc.module); got != tc.want {
+			t.Errorf("inModule(%q, %q) = %t, want %t", tc.id, tc.module, got, tc.want)
+		}
+	}
+}
