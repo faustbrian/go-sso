@@ -93,7 +93,8 @@ jobs:
   # Mutation testing with gremlins on scheduled and dispatched runs, one
   # module per shard. Not required: it fails when a mutant survives without
   # a current, reviewed entry in .mutation-dispositions, and uploads the
-  # gremlins report. oauth2 is the pilot module.
+  # gremlins report. Each module joins once its survivors are killed or
+  # disposed of.
   mutation:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: mutation (${{ matrix.module }})
@@ -103,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [oauth2]
+        module: [oauth2, domain-verification]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

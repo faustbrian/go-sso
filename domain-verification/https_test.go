@@ -85,9 +85,7 @@ func newHTTPSFixture(t *testing.T, handler http.HandlerFunc) *httpsFixture {
 		}
 		_ = w.WriteMsg(m)
 	})}
-	done := make(chan error, 1)
-	go func() { done <- server.ActivateAndServe() }()
-	t.Cleanup(func() { _ = server.Shutdown(); <-done })
+	serveDNS(t, server)
 	f.config = HTTPSFetcherConfig{Timeout: time.Second, RootCAs: roots, Resolver: &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "udp4", packet.LocalAddr().String())
 	}}, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {

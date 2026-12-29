@@ -45,9 +45,7 @@ func observeServer(t *testing.T, reply func(*dns.Msg) *dns.Msg) string {
 			_ = w.WriteMsg(m)
 		}
 	})}
-	done := make(chan error, 1)
-	go func() { done <- server.ActivateAndServe() }()
-	t.Cleanup(func() { _ = server.Shutdown(); <-done })
+	serveDNS(t, server)
 	return packet.LocalAddr().String()
 }
 
@@ -128,4 +126,22 @@ func TestEngineObserveTimeoutAndCancellation(t *testing.T) {
 	if got, err := observeEngine(t, silent, time.Second, 1).Observe(ctx, observeRequest(t, sso.DomainProofDNS)); !errors.Is(err, context.Canceled) || got != (sso.DomainProofObservation{}) {
 		t.Fatal("a cancelled caller got an observation", err)
 	}
+}
+
+// serveDNS starts server and stops it when the test ends. It waits for the
+// server to start, so a test that fails at once still shuts down a running
+// server instead of leaving ActivateAndServe to start after Shutdown and
+// block the cleanup forever.
+func serveDNS(t *testing.T, server *dns.Server) {
+	t.Helper()
+	started := make(chan struct{})
+	server.NotifyStartedFunc = func() { close(started) }
+	done := make(chan error, 1)
+	go func() { done <- server.ActivateAndServe() }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatal("the DNS fixture did not start", err)
+	}
+	t.Cleanup(func() { _ = server.Shutdown(); <-done })
 }

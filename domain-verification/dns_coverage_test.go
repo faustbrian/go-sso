@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,13 +26,21 @@ func TestEngineObserveRejectsBeyondConcurrency(t *testing.T) {
 		<-release
 		return txt(q, 42, "golib-sso="+observeDigest)
 	}), time.Second, 1)
+	// Registered after the fixture, so it runs first and unblocks a handler
+	// still holding the server when the test fails early.
+	releaseAll := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseAll)
 	done := make(chan error, 1)
 	go func() { _, err := engine.Observe(t.Context(), observeRequest(t, sso.DomainProofDNS)); done <- err }()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatal("the admitted call ended before reaching the network", err)
+	}
 	if _, err := engine.Observe(t.Context(), observeRequest(t, sso.DomainProofDNS)); !errors.Is(err, ErrThrottled) {
 		t.Fatal("a call beyond the concurrency bound was not rejected", err)
 	}
-	close(release)
+	releaseAll()
 	if err := <-done; err != nil {
 		t.Fatal("the admitted call failed", err)
 	}

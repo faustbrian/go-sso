@@ -59,13 +59,19 @@ func NewHTTPSFetcher(c HTTPSFetcherConfig) (*HTTPSFetcher, error) {
 	}
 	dial := c.DialContext
 	if dial == nil {
-		dial = (&net.Dialer{Timeout: c.Timeout, KeepAlive: -1}).DialContext
+		dial = defaultHTTPSDialer(c.Timeout).DialContext
 	}
 	var roots *x509.CertPool
 	if c.RootCAs != nil {
 		roots = c.RootCAs.Clone()
 	}
 	return &HTTPSFetcher{timeout: c.Timeout, resolver: resolver, dial: dial, roots: roots}, nil
+}
+
+// defaultHTTPSDialer dials with the fetch timeout and TCP keep-alive probes
+// off, so a fetch waiting on a silent peer times out rather than reset.
+func defaultHTTPSDialer(timeout time.Duration) *net.Dialer {
+	return &net.Dialer{Timeout: timeout, KeepAlive: -1}
 }
 
 // These special-use ranges have global-unicast representations but are not

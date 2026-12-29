@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,6 +78,10 @@ func TestHTTPSEngineRefusesBeforeNetwork(t *testing.T) {
 		<-release
 		publish("golib-sso="+observeDigest)(w, r)
 	})
+	// Registered after the fixture, so it runs first and unblocks a handler
+	// still holding the server when the test fails early.
+	releaseAll := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseAll)
 	engine := httpsObserveEngine(t, f, 1)
 	if _, err := engine.Observe(t.Context(), observeRequest(t, sso.DomainProofDNS)); !errors.Is(err, ErrInvalidInput) || f.queries.Load() != 0 {
 		t.Fatal("the HTTPS engine accepted a DNS request", err)
@@ -88,11 +93,15 @@ func TestHTTPSEngineRefusesBeforeNetwork(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { _, err := engine.Observe(t.Context(), observeRequest(t, sso.DomainProofHTTPS)); done <- err }()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatal("the admitted call ended before reaching the network", err)
+	}
 	if _, err := engine.Observe(t.Context(), observeRequest(t, sso.DomainProofHTTPS)); !errors.Is(err, ErrThrottled) {
 		t.Fatal("a call beyond the concurrency bound was not rejected", err)
 	}
-	close(release)
+	releaseAll()
 	if err := <-done; err != nil {
 		t.Fatal("the admitted HTTPS call failed", err)
 	}
@@ -267,6 +276,14 @@ func TestHTTPSFetchFailureMapping(t *testing.T) {
 		f.config.DialContext = func(context.Context, string, string) (net.Conn, error) { return near, errors.New("half dialed") }
 		class, err := fetch(t, f.config)
 		expect(t, class, err, sso.DomainObservedMalformed)
+		// A pipe whose other end is closed refuses a deadline; an open one
+		// gets a deadline, so a connection that was never closed fails the
+		// test instead of hanging it, and only a close reads as EOF.
+		if err := far.SetReadDeadline(time.Now().Add(time.Second)); errors.Is(err, io.ErrClosedPipe) {
+			return
+		} else if err != nil {
+			t.Fatal(err)
+		}
 		if _, readErr := far.Read(make([]byte, 1)); readErr != io.EOF {
 			t.Fatal("the failed dial's connection was not closed", readErr)
 		}

@@ -50,9 +50,7 @@ func TestDNSResolverUsesExactTXTQuestionAndPreservesTTL(t *testing.T) {
 		m.Answer = []dns.RR{&dns.TXT{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 42}, Txt: []string{"golib-sso=", strings.Repeat("a", 64)}}}
 		_ = w.WriteMsg(m)
 	})}
-	done := make(chan error, 1)
-	go func() { done <- server.ActivateAndServe() }()
-	t.Cleanup(func() { _ = server.Shutdown(); <-done })
+	serveDNS(t, server)
 	r, err := NewDNSResolver(packet.LocalAddr().String(), time.Second, 1232, 8)
 	if err != nil {
 		t.Fatal(err)
@@ -75,9 +73,7 @@ func TestDNSCancellationStopsAnActiveRead(t *testing.T) {
 	}
 	seen := make(chan struct{}, 1)
 	server := &dns.Server{PacketConn: packet, Handler: dns.HandlerFunc(func(dns.ResponseWriter, *dns.Msg) { seen <- struct{}{} })}
-	serverDone := make(chan error, 1)
-	go func() { serverDone <- server.ActivateAndServe() }()
-	t.Cleanup(func() { _ = server.Shutdown(); <-serverDone })
+	serveDNS(t, server)
 	resolver, err := NewDNSResolver(packet.LocalAddr().String(), 5*time.Second, 1232, 8)
 	if err != nil {
 		t.Fatal(err)
