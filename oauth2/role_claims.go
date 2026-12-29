@@ -21,15 +21,8 @@ func (s *Service) selectRoleClaims(names []string, snapshotClaim string) error {
 	}
 	s.config.RoleClaimNames = slices.Clone(names)
 	s.claims = append(s.claims, names...)
-	if len(names) != 0 {
-		// Reuse the wire owner's exact name/secret/resource validation. This
-		// constructor-only placeholder opens no custody and performs no I/O.
-		validator, err := s.provider([]byte("configuration-validation"))
-		if err != nil {
-			return sso.ErrInvalidInput
-		}
-		validator.Close()
-	}
+	// NewWithRoleSnapshot's wireProfileMatches builds the wire provider from
+	// these claims next, which applies the wire owner's name validation.
 	return nil
 }
 
