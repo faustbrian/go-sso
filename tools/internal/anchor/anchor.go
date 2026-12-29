@@ -1,6 +1,9 @@
-package main
+// Package anchor names lines of Go source by code rather than by number,
+// for the coverage exclusions covmerge reads and the mutation gate reuses.
+package anchor
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -256,4 +259,67 @@ func isDigits(text string) bool {
 		}
 	}
 	return true
+}
+
+// For names lines start..end of file, relative to root, as an anchor and
+// checks that the anchor resolves back to exactly those lines.
+func For(root, file string, start, end int) (string, error) { return anchorFor(root, file, start, end) }
+
+// Exclusion is one resolved entry of a coverage exclusions file.
+type Exclusion struct {
+	Source     string // file:line of the entry, for errors
+	File       string // path relative to the root
+	Start, End int
+	Anchor     string // the entry's Func@function+L#block[.N]
+	Reason     string
+}
+
+// ReadExclusions reads an exclusions file and resolves every anchored entry
+// against the source under root. Line-numbered and malformed entries fail.
+func ReadExclusions(root, name string) ([]Exclusion, error) {
+	file, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	var entries []Exclusion
+	sources := map[string]sourceFile{}
+	scanner := bufio.NewScanner(file)
+	for line := 1; scanner.Scan(); line++ {
+		text := strings.TrimSpace(scanner.Text())
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		source := fmt.Sprintf("%s:%d", name, line)
+		where, reason := text, ""
+		if i := strings.IndexAny(text, " \t"); i >= 0 {
+			where, reason = text[:i], strings.TrimSpace(text[i:])
+		}
+		if reason == "" {
+			return nil, fmt.Errorf("%s: exclusion has no reason", source)
+		}
+		path, lines, ok := strings.Cut(where, ":")
+		if !ok || !strings.HasSuffix(path, ".go") || filepath.IsAbs(path) || strings.Contains(path, "..") {
+			return nil, fmt.Errorf("%s: want dir/file.go:Func@function+L#block reason", source)
+		}
+		var start, end int
+		if anchor, anchored := parseAnchor(lines); anchored {
+			src, read := sources[path]
+			if !read {
+				if src, err = readSource(root, path); err != nil {
+					return nil, fmt.Errorf("%s: %w", source, err)
+				}
+				sources[path] = src
+			}
+			if start, end, err = src.resolve(anchor); err != nil {
+				return nil, fmt.Errorf("%s: %w", source, err)
+			}
+		} else if first, last, ranged := strings.Cut(lines, "-"); ranged && isDigits(first) && isDigits(last) {
+			return nil, fmt.Errorf("%s: line-numbered exclusions are refused because they go stale; anchor it with covmerge -print-anchors %s", source, where)
+		} else {
+			return nil, fmt.Errorf("%s: want dir/file.go:Func@function+L#block reason", source)
+		}
+		entries = append(entries, Exclusion{Source: source, File: filepath.ToSlash(path), Start: start, End: end, Anchor: lines, Reason: reason})
+	}
+	return entries, scanner.Err()
 }

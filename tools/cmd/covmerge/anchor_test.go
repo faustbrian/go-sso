@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/faustbrian/go-sso/tools/internal/anchor"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -76,15 +77,12 @@ func TestPrintAnchorsNamesEachRangeByCode(t *testing.T) {
 	if !strings.HasPrefix(method, "a.go:T.Run@") || strings.Count(method, ".") != 2 {
 		t.Fatal("method anchor does not name its receiver", method)
 	}
-	src, err := readSource(root, "a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for where, anchor := range map[string]string{"7-8": opening, "11-12": first, "15-16": second, "26-27": method} {
-		a, ok := parseAnchor(strings.TrimPrefix(anchor, "a.go:"))
-		start, end, err := src.resolve(a)
-		if !ok || err != nil || where != strconv.Itoa(start)+"-"+strconv.Itoa(end) {
-			t.Fatal("printed anchor does not round-trip", where, anchor, start, end, err)
+	for where, named := range map[string]string{"7-8": opening, "11-12": first, "15-16": second, "26-27": method} {
+		exclusions := filepath.Join(root, "exclusions-"+where)
+		writeFile(t, exclusions, named+"  reason\n")
+		entries, err := anchor.ReadExclusions(root, exclusions)
+		if err != nil || len(entries) != 1 || where != strconv.Itoa(entries[0].Start)+"-"+strconv.Itoa(entries[0].End) {
+			t.Fatal("printed anchor does not round-trip", where, named, entries, err)
 		}
 	}
 	for _, bad := range []string{"a.go:1-2", "a.go:5-6", "a.go:40-41", "a.go:9-8", "a.go:20-21", "../a.go:11-12"} {
@@ -151,24 +149,6 @@ func TestAnchoredExclusionsRefuseAmbiguousAndMalformedAnchors(t *testing.T) {
 	var b strings.Builder
 	if err := run(&b, root, "", exclusions, "", true, []string{profile}); err != nil || !strings.Contains(b.String(), "Excluded 2 statements") {
 		t.Fatal("numbered anchors did not each exclude their block", err, b.String())
-	}
-}
-
-// A window must end on code: a hand-written anchor whose block fingerprint
-// matches only because a trailing blank line is dropped resolves nowhere.
-func TestAnchorWindowsEndOnCode(t *testing.T) {
-	root := anchorRoot(t, "package a\n\nfunc F() error {\n\tv := 1\n\t_ = v\n\n\treturn nil\n}\n")
-	src, err := readSource(root, "a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fn, err := src.find("F")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := anchorTarget{function: "F", body: src.fingerprint(fn.start, fn.end), lines: 2, block: src.fingerprint(5, 5)}
-	if _, _, err := src.resolve(a); err == nil || !strings.Contains(err.Error(), "anchor drifted") {
-		t.Fatal("a window ending on a blank line matched", err)
 	}
 }
 

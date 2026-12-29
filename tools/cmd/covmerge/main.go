@@ -34,6 +34,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/faustbrian/go-sso/tools/internal/anchor"
 	"io"
 	"io/fs"
 	"os"
@@ -371,61 +372,25 @@ func writeAnchors(w io.Writer, root string, ranges []string) error {
 		if !ok || !ranged || startErr != nil || endErr != nil || !strings.HasSuffix(path, ".go") || filepath.IsAbs(path) || strings.Contains(path, "..") {
 			return fmt.Errorf("%s: want dir/file.go:start-end", text)
 		}
-		anchor, err := anchorFor(root, filepath.ToSlash(path), start, end)
+		named, err := anchor.For(root, filepath.ToSlash(path), start, end)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(w, anchor)
+		fmt.Fprintln(w, named)
 	}
 	return nil
 }
 
 func readExclusions(root, name string) ([]exclusion, error) {
-	file, err := os.Open(name)
+	resolved, err := anchor.ReadExclusions(root, name)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	var entries []exclusion
-	sources := map[string]sourceFile{}
-	scanner := bufio.NewScanner(file)
-	for line := 1; scanner.Scan(); line++ {
-		text := strings.TrimSpace(scanner.Text())
-		if text == "" || strings.HasPrefix(text, "#") {
-			continue
-		}
-		source := fmt.Sprintf("%s:%d", name, line)
-		where, reason := text, ""
-		if i := strings.IndexAny(text, " \t"); i >= 0 {
-			where, reason = text[:i], strings.TrimSpace(text[i:])
-		}
-		if reason == "" {
-			return nil, fmt.Errorf("%s: exclusion has no reason", source)
-		}
-		path, lines, ok := strings.Cut(where, ":")
-		if !ok || !strings.HasSuffix(path, ".go") || filepath.IsAbs(path) || strings.Contains(path, "..") {
-			return nil, fmt.Errorf("%s: want dir/file.go:Func@function+L#block reason", source)
-		}
-		var start, end int
-		if anchor, anchored := parseAnchor(lines); anchored {
-			src, read := sources[path]
-			if !read {
-				if src, err = readSource(root, path); err != nil {
-					return nil, fmt.Errorf("%s: %w", source, err)
-				}
-				sources[path] = src
-			}
-			if start, end, err = src.resolve(anchor); err != nil {
-				return nil, fmt.Errorf("%s: %w", source, err)
-			}
-		} else if first, last, ranged := strings.Cut(lines, "-"); ranged && isDigits(first) && isDigits(last) {
-			return nil, fmt.Errorf("%s: line-numbered exclusions are refused because they go stale; anchor it with covmerge -print-anchors %s", source, where)
-		} else {
-			return nil, fmt.Errorf("%s: want dir/file.go:Func@function+L#block reason", source)
-		}
-		entries = append(entries, exclusion{source: source, file: filepath.ToSlash(path), start: start, end: end, reason: reason})
+	entries := make([]exclusion, len(resolved))
+	for i, entry := range resolved {
+		entries[i] = exclusion{source: entry.Source, file: entry.File, start: entry.Start, end: entry.End, reason: entry.Reason}
 	}
-	return entries, scanner.Err()
+	return entries, nil
 }
 
 // exclude drops every block lying wholly within an entry and returns the

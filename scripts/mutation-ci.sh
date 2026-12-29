@@ -7,8 +7,8 @@
 # MODULE is a module directory such as oauth2. gremlins runs every covered
 # mutant of the module's packages; tools/cmd/mutgate then fails on any mutant
 # that ended neither KILLED nor NOT VIABLE and has no current, reviewed
-# disposition, on a NOT COVERED or failed run, and on a stale or expired
-# disposition. The JSON report is written to $MUTATION_OUT (default
+# disposition, on a NOT COVERED mutant outside a .coverage-exclusions block
+# or a failed run, and on a stale or expired disposition. The JSON report is written to $MUTATION_OUT (default
 # $RUNNER_TEMP/mutation or ./mutation) for upload.
 set -euo pipefail
 
@@ -25,4 +25,4 @@ export GOWORK=off
 status=0
 (cd "$root/$module" && go tool -modfile="$root/tools/go.mod" gremlins unleash --workers 1 -o "$report" .) || status=$?
 [[ -s "$report" ]] || { echo "gremlins wrote no report (exit $status)" >&2; exit 1; }
-"$out/mutgate" -root "$root" -module "$module" -dispositions "$root/.mutation-dispositions" "$report"
+"$out/mutgate" -root "$root" -module "$module" -dispositions "$root/.mutation-dispositions" -exclusions "$root/.coverage-exclusions" "$report"

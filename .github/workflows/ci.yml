@@ -38,7 +38,7 @@ jobs:
           retention-days: 14
       # tools/ is not a checked module, so its command tests run here.
       - name: CI tool tests
-        run: (cd tools && GOWORK=off go test ./cmd/covmerge ./cmd/redactguard ./cmd/mutgate)
+        run: (cd tools && GOWORK=off go test ./cmd/covmerge ./cmd/redactguard ./cmd/mutgate ./internal/anchor)
       # Every type that redacts Format must refuse JSON and text, and every
       # exported struct holding a redacted value must redact Format itself,
       # unless .redaction-allowlist names it with a reason.

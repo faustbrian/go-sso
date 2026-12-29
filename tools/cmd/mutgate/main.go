@@ -2,7 +2,11 @@
 // dispositions. Every mutant must end KILLED or NOT VIABLE, the latter a
 // mutant that does not compile, unless .mutation-dispositions names it.
 //
-// Usage: mutgate -root DIR -module DIR -dispositions FILE [-today DATE] REPORT
+// Usage: mutgate -root DIR -module DIR -dispositions FILE -exclusions FILE [-today DATE] REPORT
+//
+// A NOT COVERED mutant settles only when it lies inside a block that the
+// coverage exclusions file names, resolved through its anchor; mutgate
+// prints it as "excluded:<anchor>" rather than passing it silently.
 //
 // LIVED mutants may be disposed of as equivalent or invalid, and TIMED OUT
 // or RUN TIMED OUT ones only as infinite-loop, with evidence in the reason
@@ -39,16 +43,19 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/faustbrian/go-sso/tools/internal/anchor"
 )
 
 func main() {
 	root := flag.String("root", ".", "repository root")
 	module := flag.String("module", "", "module directory relative to root, such as oauth2")
 	dispositions := flag.String("dispositions", "", "file of reviewed dispositions")
+	exclusions := flag.String("exclusions", "", "coverage exclusions file whose blocks settle NOT COVERED mutants")
 	today := flag.String("today", "", "date to check expiry against, YYYY-MM-DD; defaults to today in UTC")
 	flag.Parse()
-	if flag.NArg() != 1 || *module == "" || *dispositions == "" {
-		fmt.Fprintln(os.Stderr, "usage: mutgate -root DIR -module DIR -dispositions FILE [-today DATE] REPORT")
+	if flag.NArg() != 1 || *module == "" || *dispositions == "" || *exclusions == "" {
+		fmt.Fprintln(os.Stderr, "usage: mutgate -root DIR -module DIR -dispositions FILE -exclusions FILE [-today DATE] REPORT")
 		os.Exit(2)
 	}
 	now := time.Now().UTC()
@@ -60,10 +67,13 @@ func main() {
 		}
 		now = parsed
 	}
-	findings, err := run(*root, *module, *dispositions, flag.Arg(0), now)
+	notes, findings, err := run(*root, *module, *dispositions, *exclusions, flag.Arg(0), now)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mutgate:", err)
 		os.Exit(2)
+	}
+	for _, note := range notes {
+		fmt.Println(note)
 	}
 	for _, finding := range findings {
 		fmt.Println(finding)
@@ -105,34 +115,47 @@ var disposable = map[string]map[string]bool{
 	"RUN TIMED OUT": {"infinite-loop": true},
 }
 
-func run(root, module, dispositionsFile, reportFile string, now time.Time) ([]string, error) {
+// run returns notes, one per NOT COVERED mutant an exclusion settles, and
+// findings, each a reason to fail.
+func run(root, module, dispositionsFile, exclusionsFile, reportFile string, now time.Time) ([]string, []string, error) {
 	data, err := os.ReadFile(reportFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var r report
 	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, fmt.Errorf("reading %s: %w", reportFile, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", reportFile, err)
 	}
 	if r.SchemaVersion != 1 {
-		return nil, fmt.Errorf("%s has schema version %d, want 1", reportFile, r.SchemaVersion)
+		return nil, nil, fmt.Errorf("%s has schema version %d, want 1", reportFile, r.SchemaVersion)
 	}
 	file, err := os.Open(dispositionsFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer file.Close()
 	entries, err := readDispositions(file, module)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	excluded, err := anchor.ReadExclusions(root, exclusionsFile)
+	if err != nil {
+		return nil, nil, err
 	}
 	sources := map[string]map[string]string{}
-	var findings []string
+	var notes, findings []string
 	used := map[string]bool{}
 	for _, f := range r.Files {
 		for _, m := range f.Mutations {
 			if settled[m.Status] {
 				continue
+			}
+			path := filepath.ToSlash(filepath.Join(module, f.Filename))
+			if m.Status == "NOT COVERED" {
+				if block, ok := excludedBlock(excluded, path, m.Line); ok {
+					notes = append(notes, fmt.Sprintf("excluded:%s:%s %s at %s:%d:%d", block.File, block.Anchor, m.ID, path, m.Line, m.Column))
+					continue
+				}
 			}
 			kinds, canDispose := disposable[m.Status]
 			if !canDispose {
@@ -141,7 +164,7 @@ func run(root, module, dispositionsFile, reportFile string, now time.Time) ([]st
 			}
 			id, err := stableID(root, module, f.Filename, m.Function, m.ID, m.Type, sources)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			entry, ok := entries[id]
 			if !ok {
@@ -165,8 +188,19 @@ func run(root, module, dispositionsFile, reportFile string, now time.Time) ([]st
 			findings = append(findings, fmt.Sprintf("disposition line %d for %s names no surviving mutant", entry.line, id))
 		}
 	}
+	sort.Strings(notes)
 	sort.Strings(findings)
-	return findings, nil
+	return notes, findings, nil
+}
+
+// excludedBlock finds the coverage exclusion whose lines hold line of path.
+func excludedBlock(excluded []anchor.Exclusion, path string, line int) (anchor.Exclusion, bool) {
+	for _, block := range excluded {
+		if block.File == path && block.Start <= line && line <= block.End {
+			return block, true
+		}
+	}
+	return anchor.Exclusion{}, false
 }
 
 // readDispositions keeps the module's entries, keyed by stable ID.
