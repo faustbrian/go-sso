@@ -265,11 +265,11 @@ func readModulePath(goMod string) (string, error) {
 }
 
 // excludedBlock finds the excluded profile block of path holding the
-// mutant's line and column.
+// mutant's line and column. A profile block's end column is exclusive.
 func excludedBlock(blocks []coveredBlock, path string, line, column int) (anchor.Exclusion, bool) {
 	for _, block := range blocks {
 		after := line > block.startLine || line == block.startLine && column >= block.startCol
-		before := line < block.endLine || line == block.endLine && column <= block.endColumn
+		before := line < block.endLine || line == block.endLine && column < block.endColumn
 		if block.exclusion.File == path && after && before {
 			return block.exclusion, true
 		}

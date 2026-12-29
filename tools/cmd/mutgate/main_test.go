@@ -74,8 +74,8 @@ func exclusionsFile(t *testing.T) string {
 	return path
 }
 
-// coverageFile is a profile in which Clamp's guarded return, line 6
-// columns 3 to 11, has no hits.
+// coverageFile is a profile in which Clamp's guarded return, line 6 from
+// column 3 up to the exclusive end column 11, has no hits.
 func coverageFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cover.out")
@@ -107,6 +107,7 @@ func TestRunAppliesStatusRules(t *testing.T) {
 		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#1", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 6, Column: 10},
 		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#2", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 9, Column: 10},
 		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#3", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 6, Column: 12},
+		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#4", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 6, Column: 11},
 		mutant{ID: "code.go:Clamp:ARITHMETIC_BASE#1", Function: "Clamp", Type: "ARITHMETIC_BASE", Status: "ERRORED", Line: 9, Column: 3},
 	)
 	livedID := stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "1")
@@ -140,6 +141,8 @@ func TestRunAppliesStatusRules(t *testing.T) {
 		stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "2") + " LIVED at mod/code.go:8:7 has no disposition",
 		"mod/code.go:9:10 code.go:Clamp:INVERT_NEGATIVES#2 ended NOT COVERED, which no disposition can accept",
 		"mod/code.go:6:12 code.go:Clamp:INVERT_NEGATIVES#3 ended NOT COVERED, which no disposition can accept",
+		// A profile block's end column is exclusive, so column 11 of 6.3,6.11 is outside it.
+		"mod/code.go:6:11 code.go:Clamp:INVERT_NEGATIVES#4 ended NOT COVERED, which no disposition can accept",
 		"mod/code.go:9:3 code.go:Clamp:ARITHMETIC_BASE#1 ended ERRORED, which no disposition can accept",
 	}
 	slices.Sort(want)
