@@ -38,7 +38,7 @@ jobs:
           retention-days: 14
       # tools/ is not a checked module, so its command tests run here.
       - name: CI tool tests
-        run: (cd tools && GOWORK=off go test ./cmd/covmerge ./cmd/redactguard)
+        run: (cd tools && GOWORK=off go test ./cmd/covmerge ./cmd/redactguard ./cmd/mutgate)
       # Every type that redacts Format must refuse JSON and text, and every
       # exported struct holding a redacted value must redact Format itself,
       # unless .redaction-allowlist names it with a reason.
@@ -87,6 +87,39 @@ jobs:
         with:
           name: fuzz-crashers-${{ matrix.shard }}
           path: ${{ runner.temp }}/fuzz-crashers
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Mutation testing with gremlins on scheduled and dispatched runs, one
+  # module per shard. Not required: it fails when a mutant survives without
+  # a current, reviewed entry in .mutation-dispositions, and uploads the
+  # gremlins report. oauth2 is the pilot module.
+  mutation:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: mutation (${{ matrix.module }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [oauth2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+      - name: Mutants
+        env:
+          MODULE: ${{ matrix.module }}
+        run: scripts/mutation-ci.sh "$MODULE"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.module }}
+          path: ${{ runner.temp }}/mutation/*.json
           if-no-files-found: ignore
           retention-days: 14
 

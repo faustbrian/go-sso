@@ -1,0 +1,158 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type mutant struct {
+	ID       string `json:"id"`
+	Function string `json:"function"`
+	Type     string `json:"type"`
+	Status   string `json:"status"`
+	Line     int    `json:"line"`
+	Column   int    `json:"column"`
+}
+
+func writeReport(t *testing.T, version int, mutants ...mutant) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{
+		"schema_version": version,
+		"files":          []map[string]any{{"file_name": "code.go", "mutations": mutants}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "report.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func writeDispositions(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "dispositions")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// stable returns the stable ID of the testdata function, computed the way
+// mutgate does, so the tests notice a change to the fingerprint rule only
+// through the drift row.
+func stable(t *testing.T, function, mutator string, ordinal string) string {
+	t.Helper()
+	prints, err := fingerprints(filepath.Join("testdata", "mod", "code.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "mod/code.go:" + function + "@" + prints[function] + ":" + mutator + "#" + ordinal
+}
+
+var today = time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+
+func TestRunAppliesStatusRules(t *testing.T) {
+	lived := mutant{ID: "code.go:Clamp:CONDITIONALS_BOUNDARY#1", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED", Line: 5, Column: 7}
+	undisposed := mutant{ID: "code.go:Clamp:CONDITIONALS_BOUNDARY#2", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED", Line: 8, Column: 7}
+	loop := mutant{ID: "code.go:Counter.Step:INCREMENT_DECREMENT#1", Function: "Counter.Step", Type: "INCREMENT_DECREMENT", Status: "TIMED OUT", Line: 19, Column: 6}
+	wrongKind := mutant{ID: "code.go:Counter.Step:CONDITIONALS_NEGATION#1", Function: "Counter.Step", Type: "CONDITIONALS_NEGATION", Status: "TIMED OUT", Line: 18, Column: 9}
+	report := writeReport(t, 1,
+		lived, undisposed, loop, wrongKind,
+		mutant{ID: "code.go:Clamp:CONDITIONALS_NEGATION#1", Function: "Clamp", Type: "CONDITIONALS_NEGATION", Status: "KILLED", Line: 5},
+		mutant{ID: "code.go:Clamp:CONDITIONALS_NEGATION#2", Function: "Clamp", Type: "CONDITIONALS_NEGATION", Status: "NOT VIABLE", Line: 8},
+		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#1", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 6, Column: 3},
+		mutant{ID: "code.go:Clamp:ARITHMETIC_BASE#1", Function: "Clamp", Type: "ARITHMETIC_BASE", Status: "ERRORED", Line: 9, Column: 3},
+	)
+	livedID := stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "1")
+	loopID := stable(t, "Counter.Step", "INCREMENT_DECREMENT", "1")
+	wrongID := stable(t, "Counter.Step", "CONDITIONALS_NEGATION", "1")
+	staleID := stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "9")
+	expiredID := "other/x.go:F@00000000:ARITHMETIC_BASE#1"
+	dispositions := writeDispositions(t,
+		"# reviewed dispositions",
+		livedID+" equivalent reviewer-a 2026-12-01 2027-03-01 the boundary value returns the same result",
+		loopID+" infinite-loop reviewer-a 2026-12-01 2027-03-01 the decrement never reaches the limit, so the loop never ends",
+		wrongID+" equivalent reviewer-a 2026-12-01 2027-03-01 a timed-out mutant claimed as equivalent",
+		staleID+" equivalent reviewer-a 2026-12-01 2027-03-01 names no mutant",
+		expiredID+" invalid reviewer-a 2026-12-01 2027-03-01 another module's entry is ignored",
+	)
+	findings, err := run("testdata", "mod", dispositions, report, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"disposition line 4 disposes of " + wrongID + " as equivalent, which a TIMED OUT mutant cannot be",
+		"disposition line 5 for " + staleID + " names no surviving mutant",
+		stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "2") + " LIVED at mod/code.go:8:7 has no disposition",
+		"mod/code.go:6:3 code.go:Clamp:INVERT_NEGATIVES#1 ended NOT COVERED, which no disposition can accept",
+		"mod/code.go:9:3 code.go:Clamp:ARITHMETIC_BASE#1 ended ERRORED, which no disposition can accept",
+	}
+	slices.Sort(want)
+	if !slices.Equal(findings, want) {
+		t.Fatalf("findings:\n%s\nwant:\n%s", strings.Join(findings, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestRunChecksDatesAndDrift(t *testing.T) {
+	lived := mutant{ID: "code.go:Clamp:CONDITIONALS_BOUNDARY#1", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED", Line: 5, Column: 7}
+	id := stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "1")
+	drifted := "mod/code.go:Clamp@00000000:CONDITIONALS_BOUNDARY#1"
+	for name, tc := range map[string]struct {
+		line string
+		want []string
+	}{
+		"expired": {id + " equivalent reviewer-a 2026-09-01 2026-12-01 old", []string{"disposition line 1 for " + id + " expired on 2026-12-01"}},
+		"future":  {id + " equivalent reviewer-a 2027-01-05 2027-03-01 later", []string{"disposition line 1 for " + id + " is reviewed in the future"}},
+		"drifted": {drifted + " equivalent reviewer-a 2026-12-01 2027-03-01 Clamp changed since", []string{
+			"disposition line 1 for " + drifted + " names no surviving mutant",
+			id + " LIVED at mod/code.go:5:7 has no disposition",
+		}},
+		"current": {id + " equivalent reviewer-a 2026-12-29 2026-12-30 reviewed today", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			findings, err := run("testdata", "mod", writeDispositions(t, tc.line), writeReport(t, 1, lived), today)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := slices.Clone(tc.want)
+			slices.Sort(want)
+			if !slices.Equal(findings, want) {
+				t.Fatalf("findings %q, want %q", findings, want)
+			}
+		})
+	}
+}
+
+func TestRunRefusesBadInput(t *testing.T) {
+	good := writeReport(t, 1)
+	id := "mod/code.go:Clamp@00000000:CONDITIONALS_BOUNDARY#1"
+	for name, tc := range map[string]struct {
+		report, dispositions, want string
+	}{
+		"schema":       {writeReport(t, 2), writeDispositions(t), "schema version 2"},
+		"report":       {filepath.Join(t.TempDir(), "absent"), writeDispositions(t), "no such file"},
+		"not json":     {writeDispositions(t, "{"), writeDispositions(t), "reading"},
+		"dispositions": {good, filepath.Join(t.TempDir(), "absent"), "no such file"},
+		"short line":   {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2027-03-01"), "needs an ID"},
+		"kind":         {good, writeDispositions(t, id+" harmless reviewer-a 2026-12-01 2027-03-01 r"), "want equivalent"},
+		"review date":  {good, writeDispositions(t, id+" equivalent reviewer-a 12/01 2027-03-01 r"), "review date"},
+		"expiry date":  {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 never r"), "expiry"},
+		"expiry order": {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2026-12-01 r"), "expires before"},
+		"repeated":     {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2027-03-01 r", id+" invalid reviewer-b 2026-12-01 2027-03-01 r"), "repeats"},
+		"mutant id":    {writeReport(t, 1, mutant{ID: "code.go:Other:X#1", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED"}), writeDispositions(t), "does not name"},
+		"function":     {writeReport(t, 1, mutant{ID: "code.go:Gone:CONDITIONALS_BOUNDARY#1", Function: "Gone", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED"}), writeDispositions(t), "no single function"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := run("testdata", "mod", tc.dispositions, tc.report, today); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
