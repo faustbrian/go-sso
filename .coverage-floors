@@ -1,11 +1,12 @@
 # Statement coverage floors per module directory, read by tools/cmd/covmerge
-# in CI's check job, which fails when a module falls below its floor. Each is
-# the module's unit coverage after .coverage-exclusions, rounded down to the
-# whole percent; a floor only rises. The postgres module has no floor: its
-# integration tests run in the postgres-integration shards, which are not
-# profiled. W3 is 100 with named exclusions.
-. = 82
+# in CI's coverage job, which fails when a module falls below its floor. Each
+# is the module's coverage after .coverage-exclusions, merged from the unit
+# profiles and every postgres-integration shard, rounded down to the whole
+# percent from the lowest of several main runs; a floor only rises. W3 is
+# 100 with named exclusions.
+. = 100
 domain-verification = 100
 oauth2 = 100
 oidc = 100
+postgres = 74
 saml = 100
