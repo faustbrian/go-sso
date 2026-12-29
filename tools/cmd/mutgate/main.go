@@ -2,11 +2,14 @@
 // dispositions. Every mutant must end KILLED or NOT VIABLE, the latter a
 // mutant that does not compile, unless .mutation-dispositions names it.
 //
-// Usage: mutgate -root DIR -module DIR -dispositions FILE -exclusions FILE [-today DATE] REPORT
+// Usage: mutgate -root DIR -module DIR -dispositions FILE -exclusions FILE -coverage PROFILE [-today DATE] REPORT
 //
-// A NOT COVERED mutant settles only when it lies inside a block that the
-// coverage exclusions file names, resolved through its anchor; mutgate
-// prints it as "excluded:<anchor>" rather than passing it silently.
+// A NOT COVERED mutant settles only when it lies inside an uncovered block
+// of the coverage profile that sits wholly within lines the coverage
+// exclusions file names, as covmerge excludes it; the block's columns are
+// compared too, so another block on the same line does not settle. mutgate
+// prints a settled mutant as "excluded:<anchor>" rather than passing it
+// silently.
 //
 // LIVED mutants may be disposed of as equivalent or invalid, and TIMED OUT
 // or RUN TIMED OUT ones only as infinite-loop, with evidence in the reason
@@ -52,10 +55,11 @@ func main() {
 	module := flag.String("module", "", "module directory relative to root, such as oauth2")
 	dispositions := flag.String("dispositions", "", "file of reviewed dispositions")
 	exclusions := flag.String("exclusions", "", "coverage exclusions file whose blocks settle NOT COVERED mutants")
+	coverage := flag.String("coverage", "", "the coverage profile of the mutation run, for the excluded blocks' columns")
 	today := flag.String("today", "", "date to check expiry against, YYYY-MM-DD; defaults to today in UTC")
 	flag.Parse()
-	if flag.NArg() != 1 || *module == "" || *dispositions == "" || *exclusions == "" {
-		fmt.Fprintln(os.Stderr, "usage: mutgate -root DIR -module DIR -dispositions FILE -exclusions FILE [-today DATE] REPORT")
+	if flag.NArg() != 1 || *module == "" || *dispositions == "" || *exclusions == "" || *coverage == "" {
+		fmt.Fprintln(os.Stderr, "usage: mutgate -root DIR -module DIR -dispositions FILE -exclusions FILE -coverage PROFILE [-today DATE] REPORT")
 		os.Exit(2)
 	}
 	now := time.Now().UTC()
@@ -67,7 +71,7 @@ func main() {
 		}
 		now = parsed
 	}
-	notes, findings, err := run(*root, *module, *dispositions, *exclusions, flag.Arg(0), now)
+	notes, findings, err := run(*root, *module, *dispositions, *exclusions, *coverage, flag.Arg(0), now)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mutgate:", err)
 		os.Exit(2)
@@ -117,7 +121,7 @@ var disposable = map[string]map[string]bool{
 
 // run returns notes, one per NOT COVERED mutant an exclusion settles, and
 // findings, each a reason to fail.
-func run(root, module, dispositionsFile, exclusionsFile, reportFile string, now time.Time) ([]string, []string, error) {
+func run(root, module, dispositionsFile, exclusionsFile, coverageFile, reportFile string, now time.Time) ([]string, []string, error) {
 	data, err := os.ReadFile(reportFile)
 	if err != nil {
 		return nil, nil, err
@@ -138,7 +142,11 @@ func run(root, module, dispositionsFile, exclusionsFile, reportFile string, now 
 	if err != nil {
 		return nil, nil, err
 	}
-	excluded, err := anchor.ReadExclusions(root, exclusionsFile)
+	exclusions, err := anchor.ReadExclusions(root, exclusionsFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	excluded, err := excludedBlocks(root, module, coverageFile, exclusions)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -152,7 +160,7 @@ func run(root, module, dispositionsFile, exclusionsFile, reportFile string, now 
 			}
 			path := filepath.ToSlash(filepath.Join(module, f.Filename))
 			if m.Status == "NOT COVERED" {
-				if block, ok := excludedBlock(excluded, path, m.Line); ok {
+				if block, ok := excludedBlock(excluded, path, m.Line, m.Column); ok {
 					notes = append(notes, fmt.Sprintf("excluded:%s:%s %s at %s:%d:%d", block.File, block.Anchor, m.ID, path, m.Line, m.Column))
 					continue
 				}
@@ -193,11 +201,77 @@ func run(root, module, dispositionsFile, exclusionsFile, reportFile string, now 
 	return notes, findings, nil
 }
 
-// excludedBlock finds the coverage exclusion whose lines hold line of path.
-func excludedBlock(excluded []anchor.Exclusion, path string, line int) (anchor.Exclusion, bool) {
-	for _, block := range excluded {
-		if block.File == path && block.Start <= line && line <= block.End {
-			return block, true
+// coveredBlock is one uncovered profile block that an exclusion holds.
+type coveredBlock struct {
+	exclusion                               anchor.Exclusion
+	startLine, startCol, endLine, endColumn int
+}
+
+// excludedBlocks reads the module's coverage profile and keeps each block
+// that has no hits and lies wholly within an exclusion's lines.
+func excludedBlocks(root, module, coverageFile string, exclusions []anchor.Exclusion) ([]coveredBlock, error) {
+	modulePath, err := readModulePath(filepath.Join(root, filepath.FromSlash(module), "go.mod"))
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(coverageFile)
+	if err != nil {
+		return nil, err
+	}
+	var blocks []coveredBlock
+	for number, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if number == 0 {
+			if !strings.HasPrefix(line, "mode: ") {
+				return nil, fmt.Errorf("%s is not a coverage profile", coverageFile)
+			}
+			continue
+		}
+		var file string
+		var sl, sc, el, ec, statements, count int
+		where, counts, ok := strings.Cut(line, " ")
+		colon := strings.LastIndex(where, ":")
+		if !ok || colon < 0 {
+			return nil, fmt.Errorf("%s:%d: malformed block %q", coverageFile, number+1, line)
+		}
+		file = where[:colon]
+		if _, err := fmt.Sscanf(where[colon+1:]+" "+counts, "%d.%d,%d.%d %d %d", &sl, &sc, &el, &ec, &statements, &count); err != nil {
+			return nil, fmt.Errorf("%s:%d: malformed block %q", coverageFile, number+1, line)
+		}
+		relative, inModule := strings.CutPrefix(file, modulePath+"/")
+		if count != 0 || !inModule {
+			continue
+		}
+		path := filepath.ToSlash(filepath.Join(module, relative))
+		for _, exclusion := range exclusions {
+			if exclusion.File == path && exclusion.Start <= sl && el <= exclusion.End {
+				blocks = append(blocks, coveredBlock{exclusion: exclusion, startLine: sl, startCol: sc, endLine: el, endColumn: ec})
+			}
+		}
+	}
+	return blocks, nil
+}
+
+func readModulePath(goMod string) (string, error) {
+	data, err := os.ReadFile(goMod)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			return strings.TrimSpace(path), nil
+		}
+	}
+	return "", fmt.Errorf("%s names no module", goMod)
+}
+
+// excludedBlock finds the excluded profile block of path holding the
+// mutant's line and column.
+func excludedBlock(blocks []coveredBlock, path string, line, column int) (anchor.Exclusion, bool) {
+	for _, block := range blocks {
+		after := line > block.startLine || line == block.startLine && column >= block.startCol
+		before := line < block.endLine || line == block.endLine && column <= block.endColumn
+		if block.exclusion.File == path && after && before {
+			return block.exclusion, true
 		}
 	}
 	return anchor.Exclusion{}, false

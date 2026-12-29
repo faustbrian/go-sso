@@ -74,6 +74,18 @@ func exclusionsFile(t *testing.T) string {
 	return path
 }
 
+// coverageFile is a profile in which Clamp's guarded return, line 6
+// columns 3 to 11, has no hits.
+func coverageFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "cover.out")
+	profile := "mode: set\nexample.com/mod/code.go:5.12,6.3 1 1\nexample.com/mod/code.go:6.3,6.11 1 0\nexample.com/mod/code.go:8.17,9.15 1 0\nexample.org/other/x.go:1.1,2.2 1 0\n"
+	if err := os.WriteFile(path, []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func noExclusions(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "exclusions")
@@ -94,6 +106,7 @@ func TestRunAppliesStatusRules(t *testing.T) {
 		mutant{ID: "code.go:Clamp:CONDITIONALS_NEGATION#2", Function: "Clamp", Type: "CONDITIONALS_NEGATION", Status: "NOT VIABLE", Line: 8},
 		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#1", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 6, Column: 10},
 		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#2", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 9, Column: 10},
+		mutant{ID: "code.go:Clamp:INVERT_NEGATIVES#3", Function: "Clamp", Type: "INVERT_NEGATIVES", Status: "NOT COVERED", Line: 6, Column: 12},
 		mutant{ID: "code.go:Clamp:ARITHMETIC_BASE#1", Function: "Clamp", Type: "ARITHMETIC_BASE", Status: "ERRORED", Line: 9, Column: 3},
 	)
 	livedID := stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "1")
@@ -110,7 +123,7 @@ func TestRunAppliesStatusRules(t *testing.T) {
 		expiredID+" invalid reviewer-a 2026-12-01 2027-03-01 another module's entry is ignored",
 	)
 	exclusions := exclusionsFile(t)
-	notes, findings, err := run("testdata", "mod", dispositions, exclusions, report, today)
+	notes, findings, err := run("testdata", "mod", dispositions, exclusions, coverageFile(t), report, today)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +139,7 @@ func TestRunAppliesStatusRules(t *testing.T) {
 		"disposition line 5 for " + staleID + " names no surviving mutant",
 		stable(t, "Clamp", "CONDITIONALS_BOUNDARY", "2") + " LIVED at mod/code.go:8:7 has no disposition",
 		"mod/code.go:9:10 code.go:Clamp:INVERT_NEGATIVES#2 ended NOT COVERED, which no disposition can accept",
+		"mod/code.go:6:12 code.go:Clamp:INVERT_NEGATIVES#3 ended NOT COVERED, which no disposition can accept",
 		"mod/code.go:9:3 code.go:Clamp:ARITHMETIC_BASE#1 ended ERRORED, which no disposition can accept",
 	}
 	slices.Sort(want)
@@ -151,7 +165,7 @@ func TestRunChecksDatesAndDrift(t *testing.T) {
 		"current": {id + " equivalent reviewer-a 2026-12-29 2026-12-30 reviewed today", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, findings, err := run("testdata", "mod", writeDispositions(t, tc.line), noExclusions(t), writeReport(t, 1, lived), today)
+			_, findings, err := run("testdata", "mod", writeDispositions(t, tc.line), noExclusions(t), coverageFile(t), writeReport(t, 1, lived), today)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,30 +182,36 @@ func TestRunRefusesBadInput(t *testing.T) {
 	good := writeReport(t, 1)
 	id := "mod/code.go:Clamp@00000000:CONDITIONALS_BOUNDARY#1"
 	none := noExclusions(t)
+	cover := coverageFile(t)
+	notProfile := writeDispositions(t, "not a profile")
+	badBlock := writeDispositions(t, "mode: set", "example.com/mod/code.go:6 1 0")
 	drifted := filepath.Join(t.TempDir(), "drifted")
 	if err := os.WriteFile(drifted, []byte("mod/code.go:Clamp@00000000+1#00000000  stale\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct {
-		report, dispositions, exclusions, want string
+		report, dispositions, exclusions, coverage, want string
 	}{
-		"schema":         {writeReport(t, 2), writeDispositions(t), none, "schema version 2"},
-		"report":         {filepath.Join(t.TempDir(), "absent"), writeDispositions(t), none, "no such file"},
-		"not json":       {writeDispositions(t, "{"), writeDispositions(t), none, "reading"},
-		"dispositions":   {good, filepath.Join(t.TempDir(), "absent"), none, "no such file"},
-		"short line":     {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2027-03-01"), none, "needs an ID"},
-		"kind":           {good, writeDispositions(t, id+" harmless reviewer-a 2026-12-01 2027-03-01 r"), none, "want equivalent"},
-		"review date":    {good, writeDispositions(t, id+" equivalent reviewer-a 12/01 2027-03-01 r"), none, "review date"},
-		"expiry date":    {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 never r"), none, "expiry"},
-		"expiry order":   {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2026-12-01 r"), none, "expires before"},
-		"repeated":       {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2027-03-01 r", id+" invalid reviewer-b 2026-12-01 2027-03-01 r"), none, "repeats"},
-		"mutant id":      {writeReport(t, 1, mutant{ID: "code.go:Other:X#1", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED"}), writeDispositions(t), none, "does not name"},
-		"exclusions":     {good, writeDispositions(t), filepath.Join(t.TempDir(), "absent"), "no such file"},
-		"drifted anchor": {good, writeDispositions(t), drifted, "drifted"},
-		"function":       {writeReport(t, 1, mutant{ID: "code.go:Gone:CONDITIONALS_BOUNDARY#1", Function: "Gone", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED"}), writeDispositions(t), none, "no single function"},
+		"schema":         {writeReport(t, 2), writeDispositions(t), none, cover, "schema version 2"},
+		"report":         {filepath.Join(t.TempDir(), "absent"), writeDispositions(t), none, cover, "no such file"},
+		"not json":       {writeDispositions(t, "{"), writeDispositions(t), none, cover, "reading"},
+		"dispositions":   {good, filepath.Join(t.TempDir(), "absent"), none, cover, "no such file"},
+		"short line":     {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2027-03-01"), none, cover, "needs an ID"},
+		"kind":           {good, writeDispositions(t, id+" harmless reviewer-a 2026-12-01 2027-03-01 r"), none, cover, "want equivalent"},
+		"review date":    {good, writeDispositions(t, id+" equivalent reviewer-a 12/01 2027-03-01 r"), none, cover, "review date"},
+		"expiry date":    {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 never r"), none, cover, "expiry"},
+		"expiry order":   {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2026-12-01 r"), none, cover, "expires before"},
+		"repeated":       {good, writeDispositions(t, id+" equivalent reviewer-a 2026-12-01 2027-03-01 r", id+" invalid reviewer-b 2026-12-01 2027-03-01 r"), none, cover, "repeats"},
+		"mutant id":      {writeReport(t, 1, mutant{ID: "code.go:Other:X#1", Function: "Clamp", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED"}), writeDispositions(t), none, cover, "does not name"},
+		"exclusions":     {good, writeDispositions(t), filepath.Join(t.TempDir(), "absent"), cover, "no such file"},
+		"drifted anchor": {good, writeDispositions(t), drifted, cover, "drifted"},
+		"coverage":       {good, writeDispositions(t), none, filepath.Join(t.TempDir(), "absent"), "no such file"},
+		"not a profile":  {good, writeDispositions(t), none, notProfile, "not a coverage profile"},
+		"bad block":      {good, writeDispositions(t), none, badBlock, "malformed block"},
+		"function":       {writeReport(t, 1, mutant{ID: "code.go:Gone:CONDITIONALS_BOUNDARY#1", Function: "Gone", Type: "CONDITIONALS_BOUNDARY", Status: "LIVED"}), writeDispositions(t), none, cover, "no single function"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := run("testdata", "mod", tc.dispositions, tc.exclusions, tc.report, today); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, _, err := run("testdata", "mod", tc.dispositions, tc.exclusions, tc.coverage, tc.report, today); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want %q", err, tc.want)
 			}
 		})
