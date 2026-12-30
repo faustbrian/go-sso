@@ -378,17 +378,23 @@ func fingerprints(path string) (map[string]string, error) {
 	}
 	lines := strings.Split(string(data), "\n")
 	prints, seen := map[string]string{}, map[string]int{}
+	write := func(h io.Writer, from, to token.Pos) {
+		for _, line := range lines[fset.Position(from).Line-1 : fset.Position(to).Line] {
+			if text := strings.TrimSpace(line); text != "" {
+				_, _ = io.WriteString(h, text+"\n")
+			}
+		}
+	}
 	add := func(name string, from, to token.Pos) {
 		seen[name]++
 		h := sha256.New()
-		for _, line := range lines[fset.Position(from).Line-1 : fset.Position(to).Line] {
-			if text := strings.TrimSpace(line); text != "" {
-				h.Write([]byte(text))
-				h.Write([]byte{'\n'})
-			}
-		}
+		write(h, from, to)
 		prints[name] = hex.EncodeToString(h.Sum(nil))[:8]
 	}
+	// gremlins names every mutant in a blank-identifier initializer "_" and
+	// numbers them across all of the file's blank specs, so those specs
+	// fingerprint as one unit, in source order and by content alone.
+	var blanks []*ast.ValueSpec
 	for _, decl := range parsed.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
@@ -404,10 +410,26 @@ func fingerprints(path string) (map[string]string, error) {
 			for _, spec := range d.Specs {
 				value := spec.(*ast.ValueSpec)
 				for _, name := range value.Names {
+					if name.Name == "_" {
+						blanks = append(blanks, value)
+						continue
+					}
 					add(name.Name, value.Pos(), value.End())
 				}
 			}
 		}
+	}
+	switch {
+	case len(blanks) > 0 && seen["_"] > 0:
+		// A function named _ would share that name with the blank specs;
+		// leave the name unfingerprinted so its mutants fail closed.
+		delete(prints, "_")
+	case len(blanks) > 0:
+		h := sha256.New()
+		for _, value := range blanks {
+			write(h, value.Pos(), value.End())
+		}
+		prints["_"] = hex.EncodeToString(h.Sum(nil))[:8]
 	}
 	for name, count := range seen {
 		if count > 1 {

@@ -343,3 +343,31 @@ func TestRunJudgesAConstantInitializerMutant(t *testing.T) {
 		t.Fatalf("notes %q, findings %q, err %v", notes, findings, err)
 	}
 }
+
+// gremlins names every blank-identifier initializer's mutant "_" and numbers
+// them across the file, so the file's blank specs share one fingerprint
+// that follows their content, not their position.
+func TestFingerprintsBlankValues(t *testing.T) {
+	write := func(source string) map[string]string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "blank.go")
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		prints, err := fingerprints(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prints
+	}
+	base := write("package blank\n\nvar _ = 1 + 2\n\nvar _ = 3 * 4\n")
+	moved := write("package blank\n\n// a comment above\n\nvar _ = 1 + 2\n\nfunc F() {}\n\nvar _ = 3 * 4\n")
+	edited := write("package blank\n\nvar _ = 1 + 2\n\nvar _ = 3 * 5\n")
+	if len(base["_"]) != 8 || base["_"] != moved["_"] || base["_"] == edited["_"] {
+		t.Fatalf("blank specs fingerprint %q, moved %q, edited %q", base["_"], moved["_"], edited["_"])
+	}
+	// Beside a function named _, the shared name fails closed.
+	if shared, ok := write("package blank\n\nvar _ = 1 + 2\n\nfunc _() { _ = 3 + 4 }\n")["_"]; ok {
+		t.Fatalf("a blank spec beside func _ was fingerprinted %q", shared)
+	}
+}
