@@ -99,6 +99,12 @@ func TestRPLogoutCallbackStateAndDescriptionBounds(t *testing.T) {
 	if _, err := ParseRPLogoutCallback("state=" + padded); !errors.Is(err, sso.ErrInvalidInput) {
 		t.Fatal("a state with nonzero padding bits was accepted", err)
 	}
+	// Base64 decoding skips line breaks, so 42 characters and an escaped LF
+	// pass the 43-character check yet decode to only 31 bytes.
+	short := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("\x01", rpLogoutStateSize-1)))
+	if _, err := ParseRPLogoutCallback("state=" + short + "%0A"); !errors.Is(err, sso.ErrInvalidInput) {
+		t.Fatal("a state decoding to 31 bytes was accepted", err)
+	}
 	if _, err := ParseRPLogoutCallback("state=" + canonical + "&error=access_denied&error_description=" + strings.Repeat("d", 1024)); err != nil {
 		t.Fatal("a 1024-byte description was refused", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -112,22 +113,26 @@ func (c *steppingClock) Now() time.Time {
 	return c.after
 }
 
-// rewindingClock reports the original time until the token endpoint has been
-// reached, then a time before the callback observation.
-type rewindingClock struct{ requests *atomic.Int32 }
+// handoffClock reports a time before the callback observation only to
+// readings taken directly by Service.handoff, and the original time to every
+// other reader, including ID-token validation.
+type handoffClock struct{}
 
-func (c rewindingClock) Now() time.Time {
-	if c.requests.Load() > 0 {
+func (handoffClock) Now() time.Time {
+	var callers [2]uintptr
+	frames := runtime.CallersFrames(callers[:runtime.Callers(2, callers[:])])
+	if frame, _ := frames.Next(); strings.HasSuffix(frame.Function, "oidc.(*Service).handoff") {
 		return signinNow.Add(-2 * time.Second)
 	}
 	return signinNow
 }
 
-// The token handoff re-admits the callback at its own clock reading: a
-// reading before the callback observation leaves the exchange unsettled.
+// The token handoff re-admits the callback at its own clock reading: only
+// that reading is before the callback observation, so only the handoff's
+// admission check can refuse, before the tokens are offered.
 func TestCompleteRefusesHandoffBeforeTheCallbackObservation(t *testing.T) {
 	f := newSigninFixture(t, signinClaims())
-	f.config.Clock = rewindingClock{requests: &f.requests}
+	f.config.Clock = handoffClock{}
 	s, err := oidc.New(f.config)
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +194,9 @@ func TestUserInfoRefusesANonOKResponseWithAValidBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := s.Complete(t.Context(), sso.ProtocolCallback{Transaction: f.config.Transaction, Payload: f.body(signinState, f.config.Profile.Issuer), MaximumBytes: 4096})
-	if err == nil || out.ProviderSubject != "" || calls.Load() != 1 || f.hooks.Load() != 0 {
+	// A UserInfo failure after the exchange leaves it unsettled; the server
+	// answered once, so the refusal is the response's status.
+	if !errors.Is(err, oidc.ErrExchangeUnsettled) || out.ProviderSubject != "" || calls.Load() != 1 || f.hooks.Load() != 0 {
 		t.Fatal("a non-OK UserInfo response was used", err)
 	}
 }
@@ -245,22 +252,37 @@ func TestUserInfoAcceptsTheDeclaredSizeLimit(t *testing.T) {
 // UserInfo keeps a transport's own TLS minimum: a TLS 1.3 minimum cannot
 // reach a TLS 1.2-only endpoint.
 func TestUserInfoKeepsTheTransportTLSMinimum(t *testing.T) {
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"sub":"signed-subject-9","name":"display name"}`)
-	}))
-	server.TLS = &tls.Config{MaxVersion: tls.VersionTLS12}
-	f := userInfoServer(t, func() map[string]any { c := signinClaims(); delete(c, "name"); return c }(), server)
-	transport := f.config.HTTPClient.Transport.(*http.Transport)
-	if transport.TLSClientConfig == nil {
-		t.Fatal("the fixture transport has no TLS configuration")
-	}
-	transport.TLSClientConfig.MinVersion = tls.VersionTLS13
-	s, err := oidc.New(f.config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := s.Complete(t.Context(), sso.ProtocolCallback{Transaction: f.config.Transaction, Payload: f.body(signinState, f.config.Profile.Issuer), MaximumBytes: 4096}); err == nil || out.ProviderSubject != "" || f.hooks.Load() != 0 {
-		t.Fatal("UserInfo lowered the transport's TLS minimum", err)
+	for _, minimum := range []uint16{0, tls.VersionTLS13} {
+		t.Run(tls.VersionName(minimum), func(t *testing.T) {
+			served := new(atomic.Int32)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				served.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"sub":"signed-subject-9","name":"display name"}`)
+			}))
+			server.TLS = &tls.Config{MaxVersion: tls.VersionTLS12}
+			f := userInfoServer(t, func() map[string]any { c := signinClaims(); delete(c, "name"); return c }(), server)
+			transport := f.config.HTTPClient.Transport.(*http.Transport)
+			if transport.TLSClientConfig == nil {
+				t.Fatal("the fixture transport has no TLS configuration")
+			}
+			transport.TLSClientConfig.MinVersion = minimum
+			s, err := oidc.New(f.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := s.Complete(t.Context(), sso.ProtocolCallback{Transaction: f.config.Transaction, Payload: f.body(signinState, f.config.Profile.Issuer), MaximumBytes: 4096})
+			if minimum == 0 {
+				// The control: without the minimum, TLS 1.2 completes.
+				if err != nil || out.ProviderSubject != "signed-subject-9" || served.Load() != 1 {
+					t.Fatal("the TLS 1.2 control did not complete", err)
+				}
+				return
+			}
+			// The handshake fails before any request reaches the server.
+			if !errors.Is(err, oidc.ErrExchangeUnsettled) || out.ProviderSubject != "" || served.Load() != 0 || f.hooks.Load() != 0 {
+				t.Fatal("UserInfo lowered the transport's TLS minimum", err)
+			}
+		})
 	}
 }
