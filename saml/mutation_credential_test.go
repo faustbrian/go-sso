@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"math/big"
 	"testing"
 	"time"
@@ -82,5 +83,27 @@ func TestSPSigningCredentialAcceptsExponentThree(t *testing.T) {
 	certificate := spCredentialCertificate(t, key, &key.PublicKey, now, now.Add(time.Hour), x509.KeyUsageDigitalSignature)
 	if _, err := saml.EncodeSPSigningCredential(t.Context(), spCredentialPKCS8(t, key), certificate, now); err != nil {
 		t.Fatal("an exponent-3 key was refused", err)
+	}
+}
+
+// A zero now is refused even beside a certificate whose validity starts at
+// the zero instant, which the certificate window alone would admit.
+func TestSPSigningCredentialRefusesAZeroNow(t *testing.T) {
+	key := spCredentialRSAKey(t, 2048)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "zero-start-sp.example"},
+		NotBefore: time.Time{}, NotAfter: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
+		KeyUsage: x509.KeyUsageDigitalSignature,
+	}
+	certificate, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := x509.ParseCertificate(certificate)
+	if err != nil || !parsed.NotBefore.IsZero() {
+		t.Fatal("the fixture does not start at the zero instant", err)
+	}
+	if bundle, err := saml.EncodeSPSigningCredential(t.Context(), spCredentialPKCS8(t, key), certificate, time.Time{}); err != saml.ErrInvalidInput || bundle != nil {
+		t.Fatal("a zero now was accepted", err)
 	}
 }

@@ -72,6 +72,16 @@ func TestGuardSAMLXMLAttributesCountsNamesExactly(t *testing.T) {
 	}
 }
 
+// An empty document needs no scan, so the guard returns nil without
+// consulting even a cancelled context.
+func TestGuardSAMLXMLAttributesEmptyDocument(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := guardSAMLXMLAttributes(canceled, nil); err != nil {
+		t.Fatal("an empty document was scanned", err)
+	}
+}
+
 // positiveSPDERInteger returns the unsigned magnitude of a canonical,
 // positive, primitive universal INTEGER, and nil for every other shape.
 func TestPositiveSPDERIntegerShapes(t *testing.T) {
@@ -232,8 +242,10 @@ func TestSPSigningCredentialLayoutBounds(t *testing.T) {
 			t.Errorf("%s: layout %t, want %t", name, got, tc.want)
 		}
 	}
-	// The wrapping rows hold only under a limit that admits the length.
-	if spSigningCredentialLayout(spSigningCredentialHeaderBytes+1, math.MaxUint32-spSigningCredentialHeaderBytes+1, 1, math.MaxInt, math.MaxInt) {
-		t.Error("a key length that wraps a 32-bit sum to the total was accepted")
+	// Under limits that admit them, a key of 2^32-16 bytes and a certificate
+	// of header+1 bytes sum, in 32 bits, to exactly header+1: the int64 sum
+	// still refuses them.
+	if spSigningCredentialLayout(spSigningCredentialHeaderBytes+1, math.MaxUint32-spSigningCredentialHeaderBytes+1, spSigningCredentialHeaderBytes+1, math.MaxInt, math.MaxInt) {
+		t.Error("lengths that wrap a 32-bit sum to the total were accepted")
 	}
 }
