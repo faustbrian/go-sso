@@ -43,6 +43,7 @@ import (
 	"go/token"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -306,6 +307,9 @@ func readDispositions(r io.Reader, root, module string) (map[string]disposition,
 		if !expiry.After(reviewed) {
 			return nil, fmt.Errorf("disposition line %d expires before it was reviewed", line)
 		}
+		if err := checkDispositionPath(root, id); err != nil {
+			return nil, fmt.Errorf("disposition line %d: %w", line, err)
+		}
 		if !inModule(root, id, module) {
 			continue
 		}
@@ -315,6 +319,33 @@ func readDispositions(r io.Reader, root, module string) (map[string]disposition,
 		entries[id] = disposition{line: line, kind: kind, reviewer: reviewer, reviewed: reviewed, expiry: expiry}
 	}
 	return entries, scanner.Err()
+}
+
+// checkDispositionPath refuses an ID whose file no module of the
+// repository could own: an absolute or unclean path, or a directory that
+// is not in the repository. Every module skips the entries of the others,
+// so without this check such an entry would settle nothing anywhere and
+// say so nowhere.
+func checkDispositionPath(root, id string) error {
+	file, mutant, ok := strings.Cut(id, ":")
+	if !ok || mutant == "" || !strings.HasSuffix(file, ".go") {
+		return fmt.Errorf("ID %q does not name a Go file and a mutant", id)
+	}
+	if strings.HasPrefix(file, "/") || filepath.IsAbs(file) || path.Clean(file) != file || file == ".." || strings.HasPrefix(file, "../") {
+		return fmt.Errorf("ID %q is not a clean repository-relative path", id)
+	}
+	dir := path.Dir(file)
+	if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil || !info.IsDir() {
+		return fmt.Errorf("ID %q names a directory that is not in the repository", id)
+	}
+	for d := dir; ; d = path.Dir(d) {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(d), "go.mod")); err == nil {
+			return nil
+		}
+		if d == "." {
+			return fmt.Errorf("ID %q is in no module", id)
+		}
+	}
 }
 
 // inModule reports whether a stable ID names a file of module. A module

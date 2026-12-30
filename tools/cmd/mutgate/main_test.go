@@ -234,6 +234,9 @@ func TestRunChecksTheRootModule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(root, "nested", "deeper"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -369,5 +372,54 @@ func TestFingerprintsBlankValues(t *testing.T) {
 	// Beside a function named _, the shared name fails closed.
 	if shared, ok := write("package blank\n\nvar _ = 1 + 2\n\nfunc _() { _ = 3 + 4 }\n")["_"]; ok {
 		t.Fatalf("a blank spec beside func _ was fingerprinted %q", shared)
+	}
+}
+
+// An ID that no module of the repository could own is an input error in
+// every module, not an entry each module silently skips.
+func TestReadDispositionsRefusesUnownedIDs(t *testing.T) {
+	root := t.TempDir()
+	for path, text := range map[string]string{"go.mod": "module example.com/root\n", "risk/go.mod": "module example.com/risk\n", "risk/x.go": "package risk\n"} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const tail = " equivalent reviewer-a 2026-12-01 2027-03-01 reason"
+	if _, err := readDispositions(strings.NewReader("risk/x.go:F@00000000:CONDITIONALS_BOUNDARY#1"+tail+"\n"), root, "risk"); err != nil {
+		t.Fatal("an owned ID was refused:", err)
+	}
+	for _, id := range []string{
+		filepath.ToSlash(filepath.Join(root, "risk/x.go")) + ":F@00000000:CONDITIONALS_BOUNDARY#1",
+		"/risk/x.go:F@00000000:CONDITIONALS_BOUNDARY#1",
+		"./risk/x.go:F@00000000:CONDITIONALS_BOUNDARY#1",
+		"risk/../risk/x.go:F@00000000:CONDITIONALS_BOUNDARY#1",
+		"../x.go:F@00000000:CONDITIONALS_BOUNDARY#1",
+		"Users/someone/risk/x.go:F@00000000:CONDITIONALS_BOUNDARY#1",
+		"risk/x.go@00000000RITHMETIC_BASE#2",
+		"risk/x.go:",
+		"risk/x.txt:F@00000000:CONDITIONALS_BOUNDARY#1",
+	} {
+		for _, module := range []string{".", "risk"} {
+			if _, err := readDispositions(strings.NewReader(id+tail+"\n"), root, module); err == nil {
+				t.Fatalf("module %q accepted %q", module, id)
+			}
+		}
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "y.go"), []byte("package y\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "loose"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readDispositions(strings.NewReader("loose/y.go:F@00000000:CONDITIONALS_BOUNDARY#1"+tail+"\n"), root, "risk"); err == nil {
+		t.Fatal("an ID in no module was accepted")
 	}
 }
