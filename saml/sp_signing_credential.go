@@ -150,15 +150,22 @@ func parseSPSigningCredentialBundle(ctx context.Context, bundle []byte, now time
 	}
 	keyBytes := binary.BigEndian.Uint32(bundle[8:12])
 	certificateBytes := binary.BigEndian.Uint32(bundle[12:16])
-	if keyBytes == 0 || keyBytes > maximumSPPrivateKeyBytes || certificateBytes == 0 || certificateBytes > maximumSPCertificateBytes {
+	if !spSigningCredentialLayout(len(bundle), keyBytes, certificateBytes, maximumSPPrivateKeyBytes, maximumSPCertificateBytes) {
 		return nil, nil, ErrInvalidInput
 	}
-	// Lengths are bounded before conversion and addition, including on 32-bit Go.
+	// The layout bounds keyBytes, so the conversion cannot overflow.
 	certificateOffset := spSigningCredentialHeaderBytes + int(keyBytes)
-	if certificateOffset+int(certificateBytes) != len(bundle) {
-		return nil, nil, ErrInvalidInput
-	}
 	return parseSPSigningCredential(ctx, bundle[spSigningCredentialHeaderBytes:certificateOffset], bundle[certificateOffset:], now)
+}
+
+// spSigningCredentialLayout reports whether a bundle of total bytes holds,
+// right after the header, a key of keyBytes and a certificate of
+// certificateBytes, each nonzero and within its limit. It computes in int64,
+// so no declared length can overflow the sum, including on 32-bit Go.
+func spSigningCredentialLayout(total int, keyBytes, certificateBytes uint32, keyLimit, certificateLimit int) bool {
+	return keyBytes != 0 && int64(keyBytes) <= int64(keyLimit) &&
+		certificateBytes != 0 && int64(certificateBytes) <= int64(certificateLimit) &&
+		int64(spSigningCredentialHeaderBytes)+int64(keyBytes)+int64(certificateBytes) == int64(total)
 }
 
 func parseSPSigningCredential(ctx context.Context, privateDER, certificateDER []byte, now time.Time) (*rsa.PrivateKey, *x509.Certificate, error) {
