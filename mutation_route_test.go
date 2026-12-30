@@ -54,8 +54,8 @@ func TestSelectDomainRouteChoiceBound(t *testing.T) {
 	for i := range choices {
 		choices[i] = makeRoute(t, sso.ProviderID(fmt.Sprintf("provider-%d", i)))
 	}
-	if _, err := sso.SelectDomainRoute(request, "provider-0", choices[:128], routeTime.Add(time.Second)); errors.Is(err, sso.ErrConflict) {
-		t.Fatal("128 choices were refused as a conflict")
+	if route, err := sso.SelectDomainRoute(request, "provider-0", choices[:128], routeTime.Add(time.Second)); err != nil || route.Value != "provider-0" {
+		t.Fatalf("128 choices did not select provider-0: %q, %v", route.Value, err)
 	}
 	if _, err := sso.SelectDomainRoute(request, "provider-0", choices, routeTime.Add(time.Second)); !errors.Is(err, sso.ErrConflict) {
 		t.Fatal("129 choices were not refused as a conflict", err)

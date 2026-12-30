@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/faustbrian/go-capability/v2"
 	organization "github.com/faustbrian/go-organization"
@@ -29,16 +28,33 @@ func (o swappingObserver) ObserveDomain(ctx context.Context, claim organization.
 // verified, even when the replacement is otherwise valid and its capability
 // still authorizes it.
 func TestDomainObserverRefusesAChallengeChangedUnderIt(t *testing.T) {
-	f := newDomainFlow(t, false)
-	result := f.challenge(t)
-	f.factory.authority.observer = swappingObserver{inner: f.observer, swap: func() {
-		for key, state := range f.store.states {
-			state.Challenge.IssuedAt = state.Challenge.IssuedAt.Add(-time.Second)
-			f.store.states[key] = state
-		}
-	}}
-	if out, err := f.service.VerifyDomain(t.Context(), result.Request()); err == nil || out.Proof != (organization.DomainProof{}) {
-		t.Fatal("a challenge changed under the observer was verified", err)
+	// The swap changes only the correlation ID, which no later observer
+	// check reads, so only the comparison with the invoking request can
+	// refuse it; an unchanged swap verifies.
+	for name, changed := range map[string]bool{"unchanged": false, "changed": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newDomainFlow(t, false)
+			result := f.challenge(t)
+			f.factory.authority.observer = swappingObserver{inner: f.observer, swap: func() {
+				if !changed {
+					return
+				}
+				for key, state := range f.store.states {
+					state.Challenge.CorrelationID = "correlation-changed"
+					f.store.states[key] = state
+				}
+			}}
+			out, err := f.service.VerifyDomain(t.Context(), result.Request())
+			if !changed {
+				if err != nil {
+					t.Fatal("an unchanged challenge was refused", err)
+				}
+				return
+			}
+			if !errors.Is(err, sso.ErrForbidden) || out.Proof != (organization.DomainProof{}) {
+				t.Fatal("a challenge changed under the observer was not refused as forbidden", err)
+			}
+		})
 	}
 }
 
