@@ -296,3 +296,50 @@ func TestInModuleStopsAtNestedModules(t *testing.T) {
 		}
 	}
 }
+
+// A mutant in a package-level constant or variable initializer is named
+// after the declared name, which fingerprints like a function: its own
+// spec's lines, apart from the other names in its block.
+func TestFingerprintsPackageLevelValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "values.go")
+	source := "package values\n\nconst Age = 3 + 4\n\nvar (\n\tLimit = 2 * 8\n\tOther = 1\n)\n\nfunc F() int { return 1 }\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prints, err := fingerprints(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Age", "Limit", "Other", "F"} {
+		if len(prints[name]) != 8 {
+			t.Fatalf("%s has no fingerprint: %v", name, prints)
+		}
+	}
+	if prints["Limit"] == prints["Other"] {
+		t.Fatal("two specs of one block share a fingerprint")
+	}
+}
+
+// A surviving mutant in a constant initializer is judged against its
+// disposition instead of stopping mutgate.
+func TestRunJudgesAConstantInitializerMutant(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "mod"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"go.mod": "module example.com/mod\n", "code.go": "package mod\n\nconst Age = 3 + 4\n"} {
+		if err := os.WriteFile(filepath.Join(root, "mod", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prints, err := fingerprints(filepath.Join(root, "mod", "code.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lived := mutant{ID: "code.go:Age:ARITHMETIC_BASE#1", Function: "Age", Type: "ARITHMETIC_BASE", Status: "LIVED", Line: 3, Column: 15}
+	dispositions := writeDispositions(t, "mod/code.go:Age@"+prints["Age"]+":ARITHMETIC_BASE#1 equivalent reviewer-a 2026-12-01 2027-03-01 the constant is unused in this test")
+	notes, findings, err := run(root, "mod", dispositions, noExclusions(t), coverageFile(t), writeReport(t, 1, lived), today)
+	if err != nil || len(notes) != 0 || len(findings) != 0 {
+		t.Fatalf("notes %q, findings %q, err %v", notes, findings, err)
+	}
+}

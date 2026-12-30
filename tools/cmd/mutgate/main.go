@@ -21,10 +21,11 @@
 //
 //	module/file.go:Func@function:MUTATOR#N  kind  reviewer  reviewed  expires  reason
 //
-// Func is the enclosing function, or Type.Method, and function the first 8
-// hex digits of the SHA-256 of its trimmed, non-blank lines, as in the
-// coverage anchors, so any edit to Func makes the entry stale and forces a
-// new review. MUTATOR#N is gremlins' own ordinal of that mutator inside Func.
+// Func is the enclosing function, or Type.Method, or the declared name of a
+// package-level constant or variable whose initializer holds the mutant,
+// and function the first 8 hex digits of the SHA-256 of its trimmed,
+// non-blank lines, as in the coverage anchors, so any edit to Func makes
+// the entry stale and forces a new review. MUTATOR#N is gremlins' own ordinal of that mutator inside Func.
 // kind is equivalent, invalid or infinite-loop; reviewed and expires are YYYY-MM-DD dates.
 // An entry fails when it has expired, is reviewed in the future, names no
 // surviving mutant of the module's report, or repeats another.
@@ -377,21 +378,36 @@ func fingerprints(path string) (map[string]string, error) {
 	}
 	lines := strings.Split(string(data), "\n")
 	prints, seen := map[string]string{}, map[string]int{}
-	for _, decl := range parsed.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-		name := functionName(fn)
+	add := func(name string, from, to token.Pos) {
 		seen[name]++
 		h := sha256.New()
-		for _, line := range lines[fset.Position(fn.Pos()).Line-1 : fset.Position(fn.End()).Line] {
+		for _, line := range lines[fset.Position(from).Line-1 : fset.Position(to).Line] {
 			if text := strings.TrimSpace(line); text != "" {
 				h.Write([]byte(text))
 				h.Write([]byte{'\n'})
 			}
 		}
 		prints[name] = hex.EncodeToString(h.Sum(nil))[:8]
+	}
+	for _, decl := range parsed.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				add(functionName(d), d.Pos(), d.End())
+			}
+		case *ast.GenDecl:
+			// gremlins names a mutant in a package-level constant or
+			// variable initializer after the declared name.
+			if d.Tok != token.CONST && d.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range d.Specs {
+				value := spec.(*ast.ValueSpec)
+				for _, name := range value.Names {
+					add(name.Name, value.Pos(), value.End())
+				}
+			}
+		}
 	}
 	for name, count := range seen {
 		if count > 1 {
