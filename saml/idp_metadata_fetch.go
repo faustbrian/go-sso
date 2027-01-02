@@ -46,7 +46,7 @@ func FetchIDPMetadata(ctx context.Context, sourceURL, expectedEntityID string, a
 		return IDPMetadata{}, ErrInvalidInput
 	}
 	egress, err := metadataFetchEgress(target, nil)
-	if err != nil || egress.ValidateURL(&target) != nil {
+	if !admitMetadataEgress(target, egress, err) {
 		return IDPMetadata{}, ErrInvalidInput
 	}
 	client, err := newMetadataFetchClient(egress, nil)
@@ -57,11 +57,41 @@ func FetchIDPMetadata(ctx context.Context, sourceURL, expectedEntityID string, a
 	return fetchMetadataWithClient(ctx, client, sourceURL, expectedEntityID, approvedSHA256)
 }
 
+// admitMetadataEgress reports whether the egress policy built for target
+// exists and admits target itself. Each refusal is its own check, so neither
+// can stand in for the other as an SSRF guard.
+func admitMetadataEgress(target url.URL, egress *httpclient.EgressPolicy, err error) bool {
+	if err != nil {
+		return false
+	}
+	if egress.ValidateURL(&target) != nil {
+		return false
+	}
+	return true
+}
+
+// approvedMetadataSource admits only an HTTPS URL without a fragment whose
+// host is a dotted DNS name, with no empty port and no IP literal. Each
+// refusal is a separate early return.
 func approvedMetadataSource(raw string) (url.URL, bool) {
+	if strings.Contains(raw, "#") {
+		return url.URL{}, false
+	}
 	target, valid := samlHTTPSURL(raw, maximumEndpointBytes, true)
+	if !valid {
+		return url.URL{}, false
+	}
 	host := target.Hostname()
-	if !valid || strings.Contains(raw, "#") || !strings.Contains(host, ".") || strings.HasSuffix(host, ".") ||
-		strings.HasSuffix(target.Host, ":") || net.ParseIP(host) != nil {
+	if !strings.Contains(host, ".") {
+		return url.URL{}, false
+	}
+	if strings.HasSuffix(host, ".") {
+		return url.URL{}, false
+	}
+	if strings.HasSuffix(target.Host, ":") {
+		return url.URL{}, false
+	}
+	if net.ParseIP(host) != nil {
 		return url.URL{}, false
 	}
 	return target, true
