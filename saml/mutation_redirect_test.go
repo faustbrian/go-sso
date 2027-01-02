@@ -74,7 +74,7 @@ func TestRedirectSigningKeyBounds(t *testing.T) {
 }
 
 // A signature returned with an error is refused even when it verifies, and a
-// redirect of exactly 8192 bytes is accepted.
+// redirect of exactly 8192 bytes is accepted while 8193 is refused.
 func TestSignRedirectRequestBounds(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -85,27 +85,26 @@ func TestSignRedirectRequestBounds(t *testing.T) {
 	if _, err := signRedirectRequest(t.Context(), endpoint, "request", "", failing, &key.PublicKey); !errors.Is(err, ErrSigning) {
 		t.Fatal("a signature returned with an error was used", err)
 	}
+	// The signed string excludes the endpoint (redirect.go:164-170) and the
+	// signer is deterministic, so padding the endpoint path moves the result
+	// length one byte at a time under a fixed signature.
 	signer := fixedSigner{key: key, public: &key.PublicKey}
-	length := func(encoded string) (int, error) {
-		result, err := signRedirectRequest(t.Context(), endpoint, encoded, "", signer, &key.PublicKey)
-		return len(result.String()), err
+	sign := func(path string) (url.URL, error) {
+		at := endpoint
+		at.Path = path
+		return signRedirectRequest(t.Context(), at, "request", "", signer, &key.PublicKey)
 	}
-	base, err := length("A")
+	base, err := sign(endpoint.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The escaped signature's length varies with its content, so search the
-	// encoded lengths near the target for one that lands on it exactly.
-	for size := maximumRedirectBytes - base - 32; size < maximumRedirectBytes-base+32; size++ {
-		got, err := length(strings.Repeat("A", size+1))
-		if got == maximumRedirectBytes || err == nil && got > maximumRedirectBytes {
-			if err != nil || got != maximumRedirectBytes {
-				t.Fatalf("a %d-byte redirect: %v", got, err)
-			}
-			return
-		}
+	exact := endpoint.Path + strings.Repeat("a", maximumRedirectBytes-len(base.String()))
+	if result, err := sign(exact); err != nil || len(result.String()) != maximumRedirectBytes {
+		t.Fatalf("a %d-byte redirect was refused: %v", len(result.String()), err)
 	}
-	t.Fatal("no encoded length produced an exactly 8192-byte redirect")
+	if _, err := sign(exact + "a"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal("a redirect of 8193 bytes was accepted", err)
+	}
 }
 
 // Authentication request IDs and times accept their exact bounds; ID
